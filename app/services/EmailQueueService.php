@@ -63,6 +63,30 @@ class EmailQueueService {
                 require_once $smtpFile;
             }
         }
+        if (!class_exists('MarketingSchedulerService')) {
+            $mssFile = defined('APPROOT') ? (APPROOT . '/services/MarketingSchedulerService.php') : (dirname(__DIR__) . '/MarketingSchedulerService.php');
+            if (file_exists($mssFile)) {
+                require_once $mssFile;
+            }
+        }
+
+        // Global 120-second dispatch interval enforcement
+        if ($rateLimitPerSec > 0 && class_exists('MarketingSchedulerService')) {
+            if (!MarketingSchedulerService::canDispatchNow($db)) {
+                $waitSec = MarketingSchedulerService::getSecondsUntilNextDispatch($db);
+                return [
+                    'processed'    => 0,
+                    'sent'         => 0,
+                    'failed'       => 0,
+                    'suppressed'   => 0,
+                    'throttled'    => 1,
+                    'wait_seconds' => $waitSec,
+                    'reason'       => "Global 120-second sending interval active ({$waitSec}s remaining)"
+                ];
+            }
+            // Enforce locking 1 item per dispatch iteration in live/paced mode
+            $batchSize = 1;
+        }
 
         // 1. Safe Row Locking to prevent double sends across concurrent workers
         $lockedItemIds = self::lockPendingQueueItems($batchSize, $worker);
@@ -253,7 +277,6 @@ class EmailQueueService {
                 'List-Unsubscribe' => "<{$oneClickUrl}>",
                 'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click',
                 'Feedback-ID' => "camp_{$item->campaign_id}:raptor:{$fromDomain}",
-                'Precedence' => 'bulk',
                 'X-Campaign-ID' => (string)$item->campaign_id,
                 'X-Recipient-ID' => (string)$item->recipient_id
             ];
@@ -279,9 +302,28 @@ class EmailQueueService {
                 $stats['sent']++;
                 WarmupScheduleService::recordSend($fromDomain);
 
-                // Update queue and recipient records
-                $db->prepare("UPDATE campaign_email_queue SET status = 'sent', locked_at = NULL, locked_by = NULL WHERE queue_id = :qid")
-                   ->execute([':qid' => $item->queue_id]);
+                // Record global dispatch timestamp to enforce the 120s interval across all campaigns
+                if (class_exists('MarketingSchedulerService')) {
+                    MarketingSchedulerService::recordGlobalDispatch(
+                        (int)$item->campaign_id,
+                        (int)$item->recipient_id,
+                        $cleanEmail,
+                        $result->getMessageId(),
+                        $db
+                    );
+                }
+
+                // Update queue and recipient records with dispatched_at and provider_response
+                $provMsgId = $result->getMessageId();
+                try {
+                    $db->prepare("UPDATE campaign_email_queue 
+                                  SET status = 'sent', dispatched_at = {$nowSql}, provider_response = :resp, locked_at = NULL, locked_by = NULL 
+                                  WHERE queue_id = :qid")
+                       ->execute([':resp' => $provMsgId, ':qid' => $item->queue_id]);
+                } catch (Throwable $t) {
+                    $db->prepare("UPDATE campaign_email_queue SET status = 'sent', locked_at = NULL, locked_by = NULL WHERE queue_id = :qid")
+                       ->execute([':qid' => $item->queue_id]);
+                }
 
                 $db->prepare("UPDATE campaign_recipients 
                               SET status = 'sent', sent_at = {$nowSql} 
@@ -315,16 +357,30 @@ class EmailQueueService {
                     };
                     $nextTry = date('Y-m-d H:i:s', strtotime("+{$delayMinutes} minutes"));
 
-                    $db->prepare("UPDATE campaign_email_queue 
-                                  SET status = 'pending', attempts = :att, scheduled_at = :next, last_error = :err, locked_at = NULL 
-                                  WHERE queue_id = :qid")
-                       ->execute([':att' => $newAttempts, ':next' => $nextTry, ':err' => $errorMsg, ':qid' => $item->queue_id]);
+                    try {
+                        $db->prepare("UPDATE campaign_email_queue 
+                                      SET status = 'pending', attempts = :att, scheduled_at = :next, last_error = :err, provider_response = :resp, locked_at = NULL 
+                                      WHERE queue_id = :qid")
+                           ->execute([':att' => $newAttempts, ':next' => $nextTry, ':err' => $errorMsg, ':resp' => $errorMsg, ':qid' => $item->queue_id]);
+                    } catch (Throwable $t) {
+                        $db->prepare("UPDATE campaign_email_queue 
+                                      SET status = 'pending', attempts = :att, scheduled_at = :next, last_error = :err, locked_at = NULL 
+                                      WHERE queue_id = :qid")
+                           ->execute([':att' => $newAttempts, ':next' => $nextTry, ':err' => $errorMsg, ':qid' => $item->queue_id]);
+                    }
                 } else {
                     // Permanent 5xx failure or max attempts exhausted
-                    $db->prepare("UPDATE campaign_email_queue 
-                                  SET status = 'failed', attempts = :att, last_error = :err, locked_at = NULL 
-                                  WHERE queue_id = :qid")
-                       ->execute([':att' => $newAttempts, ':err' => $errorMsg, ':qid' => $item->queue_id]);
+                    try {
+                        $db->prepare("UPDATE campaign_email_queue 
+                                      SET status = 'failed', attempts = :att, last_error = :err, provider_response = :resp, locked_at = NULL 
+                                      WHERE queue_id = :qid")
+                           ->execute([':att' => $newAttempts, ':err' => $errorMsg, ':resp' => $errorMsg, ':qid' => $item->queue_id]);
+                    } catch (Throwable $t) {
+                        $db->prepare("UPDATE campaign_email_queue 
+                                      SET status = 'failed', attempts = :att, last_error = :err, locked_at = NULL 
+                                      WHERE queue_id = :qid")
+                           ->execute([':att' => $newAttempts, ':err' => $errorMsg, ':qid' => $item->queue_id]);
+                    }
 
                     $db->prepare("UPDATE campaign_recipients 
                                   SET status = 'failed', bounce_reason = :err 

@@ -602,10 +602,21 @@ class CampaignBroadcast extends Model {
             $hasAb = (!empty($camp->subject_b) && $camp->ab_split_percent > 0);
             $abSplitCount = $hasAb ? (int)ceil(count($recipients) * ($camp->ab_split_percent / 100)) : 0;
             $seededCount = 0;
-            $pacingSeconds = (isset($camp->send_interval_seconds) && (int)$camp->send_interval_seconds > 0)
-                ? (int)$camp->send_interval_seconds 
+            $hasPacingCol = $this->hasCampaignColumn('send_interval_seconds');
+            $pacingSeconds = $hasPacingCol 
+                ? ((isset($camp->send_interval_seconds) && (int)$camp->send_interval_seconds > 0) ? (int)$camp->send_interval_seconds : 120)
                 : 0;
-            $baseTimestamp = time();
+            
+            // Calculate starting slot using Global 120s Scheduler across all campaigns
+            if ($hasPacingCol && !class_exists('MarketingSchedulerService')) {
+                $mssFile = defined('APPROOT') ? (APPROOT . '/services/MarketingSchedulerService.php') : (dirname(__DIR__) . '/services/MarketingSchedulerService.php');
+                if (file_exists($mssFile)) {
+                    require_once $mssFile;
+                }
+            }
+            $baseTimestamp = ($hasPacingCol && class_exists('MarketingSchedulerService'))
+                ? MarketingSchedulerService::calculateNextAvailableSlot($campaignId, $db)
+                : time();
 
             foreach ($recipients as $idx => $r) {
                 $cleanEmail = strtolower(trim($r->email));
@@ -699,15 +710,58 @@ class CampaignBroadcast extends Model {
      */
     public function resumeCampaign(int $campaignId, ?int $userId = null): array {
         $db = Database::getInstance()->getConnection();
-        $stmt = $db->prepare("UPDATE campaigns_broadcast SET status = 'queued', paused_reason = NULL WHERE campaign_id = :id AND status = 'paused'");
-        $stmt->execute([':id' => $campaignId]);
-        if ($stmt->rowCount() > 0) {
-            if (class_exists('CampaignAudit')) {
-                CampaignAudit::log($userId, 'campaign.resumed', 'campaign', $campaignId);
+        try {
+            $db->beginTransaction();
+            $stmt = $db->prepare("UPDATE campaigns_broadcast SET status = 'queued', paused_reason = NULL WHERE campaign_id = :id AND status = 'paused'");
+            $stmt->execute([':id' => $campaignId]);
+            if ($stmt->rowCount() > 0) {
+                // Re-align pending queue items to maintain strict 120s global pacing from current slot (if queue table supports scheduled_at)
+                $hasSchedCol = false;
+                try {
+                    $chk = $db->query("SELECT scheduled_at FROM campaign_email_queue LIMIT 0");
+                    $hasSchedCol = ($chk !== false);
+                } catch (Throwable $ignore) {
+                    $hasSchedCol = false;
+                }
+
+                if ($hasSchedCol) {
+                    if (!class_exists('MarketingSchedulerService')) {
+                        $mssFile = defined('APPROOT') ? (APPROOT . '/services/MarketingSchedulerService.php') : (dirname(__DIR__) . '/services/MarketingSchedulerService.php');
+                        if (file_exists($mssFile)) {
+                            require_once $mssFile;
+                        }
+                    }
+                    $startSlot = class_exists('MarketingSchedulerService')
+                        ? MarketingSchedulerService::calculateNextAvailableSlot($campaignId, $db)
+                        : time();
+
+                    $pStmt = $db->prepare("SELECT queue_id FROM campaign_email_queue WHERE campaign_id = :id AND status = 'pending' ORDER BY queue_id ASC");
+                    $pStmt->execute([':id' => $campaignId]);
+                    $pendingIds = $pStmt->fetchAll(PDO::FETCH_COLUMN) ?: [];
+
+                    $upStmt = $db->prepare("UPDATE campaign_email_queue SET scheduled_at = :sched, locked_at = NULL, locked_by = NULL WHERE queue_id = :qid");
+                    $offset = 0;
+                    foreach ($pendingIds as $qid) {
+                        $slotTime = gmdate('Y-m-d H:i:s', $startSlot + ($offset * 120));
+                        $upStmt->execute([':sched' => $slotTime, ':qid' => $qid]);
+                        $offset++;
+                    }
+                }
+
+                $db->commit();
+                if (class_exists('CampaignAudit')) {
+                    CampaignAudit::log($userId, 'campaign.resumed', 'campaign', $campaignId);
+                }
+                return ['success' => true];
             }
-            return ['success' => true];
+            $db->rollBack();
+            return ['success' => false, 'error' => 'Campaign is not currently paused.'];
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            return ['success' => false, 'error' => $e->getMessage()];
         }
-        return ['success' => false, 'error' => 'Campaign is not currently paused.'];
     }
 
     /**

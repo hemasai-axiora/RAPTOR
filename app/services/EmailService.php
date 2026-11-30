@@ -437,7 +437,6 @@ class EmailService
             }
         }
         $headers[] = "Content-Type: multipart/mixed; boundary=\"{$boundaryMixed}\"";
-        $headers[] = "X-Mailer: RaptorCRM-Mailer/2.0";
 
         // Body construct
         $body = "--{$boundaryMixed}\r\n";
@@ -510,7 +509,7 @@ class EmailService
         $lines[] = !empty($encodedToName) ? "To: {$encodedToName} <{$toEmail}>" : "To: <{$toEmail}>";
         $lines[] = "Reply-To: <{$effectiveReplyTo}>";
         $lines[] = "Subject: {$encodedSubject}";
-        $lines[] = "Message-ID: <" . md5(uniqid((string)mt_rand(), true)) . "@{$fromDomain}>";
+        $lines[] = "Message-ID: <" . gmdate('YmdHis') . "." . bin2hex(random_bytes(6)) . "@{$fromDomain}>";
         $lines[] = "MIME-Version: 1.0";
 
         // Inject custom headers (List-Unsubscribe, Feedback-ID, etc.)
@@ -525,7 +524,6 @@ class EmailService
         }
 
         $lines[] = "Content-Type: multipart/mixed; boundary=\"{$boundaryMixed}\"";
-        $lines[] = "X-Mailer: RaptorCRM-SMTP/2.0";
         $lines[] = "";
 
         // Alternative Part (Text + HTML)

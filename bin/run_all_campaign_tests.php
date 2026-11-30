@@ -33,6 +33,7 @@ $suites = [
     'Phase 8: Deliverability Intelligence (D-001–D-020 & UAT-01–32)' => 'bin/test_deliverability_intelligence.php',
     'Phase 9: Marketing & Bulk Email Audit' => 'bin/test_marketing_module_audit.php',
     'Phase 10: Strict SMTP Routing & Isolation' => 'bin/test_strict_smtp_routing.php',
+    'Phase 11: Global 120s Scheduler & Deliverability' => 'bin/test_global_120s_scheduler_and_deliverability.php',
     'Extensions: Next-Gen UI & Architecture' => 'bin/test_modernization_extensions.php',
     'Regression: Payroll Calculations'   => 'bin/test_payroll_pipeline.php'
 ];

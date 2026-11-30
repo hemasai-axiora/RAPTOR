@@ -96,6 +96,159 @@ $stats = $stats ?? [
         </div>
     <?php endif; ?>
 
+    <!-- Marketing Email Sending Scheduler & Live Queue Monitor (Section 4 & 5 Requirements) -->
+    <div class="card border-0 shadow-sm rounded-4 mb-4 bg-white overflow-hidden" style="border: 1px solid #e2e8f0 !important;">
+        <div class="card-header bg-white border-bottom p-3.5 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div class="d-flex align-items-center gap-2">
+                <div class="rounded-3 p-2 d-flex align-items-center justify-content-center" style="width: 36px; height: 36px; background: rgba(99, 102, 241, 0.1); color: #6366f1;">
+                    <i class="fa-solid fa-clock-rotate-left"></i>
+                </div>
+                <div>
+                    <h5 class="fw-bold mb-0 text-dark">Marketing Email Dispatcher &amp; Live Monitor</h5>
+                    <span class="text-secondary small">Strict 120-second minimum interval enforced globally across all marketing campaigns</span>
+                </div>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+                <?php if (($monitoring['sending_status'] ?? 'idle') === 'pacing'): ?>
+                    <span class="badge bg-warning-subtle text-warning border border-warning-subtle rounded-pill px-3 py-1.5 fw-semibold">
+                        <i class="fa-solid fa-hourglass-half fa-spin me-1"></i>Pacing: <?php echo (int)($monitoring['seconds_until_next'] ?? 0); ?>s remaining
+                    </span>
+                <?php elseif (($monitoring['sending_status'] ?? 'idle') === 'dispatching'): ?>
+                    <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-1.5 fw-semibold">
+                        <i class="fa-solid fa-bolt me-1"></i>Slot Ready / Dispatching
+                    </span>
+                <?php else: ?>
+                    <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle rounded-pill px-3 py-1.5 fw-semibold">
+                        <i class="fa-solid fa-check me-1"></i>Queue Idle
+                    </span>
+                <?php endif; ?>
+                <button class="btn btn-sm btn-outline-secondary rounded-pill px-3" type="button" data-bs-toggle="collapse" data-bs-target="#dispatchLogsCollapse" aria-expanded="false">
+                    <i class="fa-solid fa-list-check me-1"></i>Dispatch Logs (<?php echo count($monitoring['recent_logs'] ?? []); ?>)
+                </button>
+            </div>
+        </div>
+
+        <div class="card-body p-4">
+            <!-- 6 Monitor KPI Metrics Grid -->
+            <div class="row g-3 text-center mb-3">
+                <div class="col-6 col-sm-4 col-md-2">
+                    <div class="p-2.5 rounded-3 bg-light">
+                        <span class="text-secondary small d-block">Total Recipients</span>
+                        <span class="fw-bold fs-5 text-dark"><?php echo number_format($monitoring['total_recipients'] ?? 0); ?></span>
+                    </div>
+                </div>
+                <div class="col-6 col-sm-4 col-md-2">
+                    <div class="p-2.5 rounded-3 bg-light">
+                        <span class="text-secondary small d-block">Emails Sent</span>
+                        <span class="fw-bold fs-5 text-primary"><?php echo number_format($monitoring['emails_sent'] ?? 0); ?></span>
+                    </div>
+                </div>
+                <div class="col-6 col-sm-4 col-md-2">
+                    <div class="p-2.5 rounded-3 bg-light">
+                        <span class="text-secondary small d-block">Emails Pending</span>
+                        <span class="fw-bold fs-5 text-warning"><?php echo number_format($monitoring['emails_pending'] ?? 0); ?></span>
+                    </div>
+                </div>
+                <div class="col-6 col-sm-4 col-md-2">
+                    <div class="p-2.5 rounded-3 bg-light">
+                        <span class="text-secondary small d-block">Delivered (Confirmed)</span>
+                        <span class="fw-bold fs-5 text-success"><?php echo number_format($monitoring['emails_delivered'] ?? 0); ?></span>
+                    </div>
+                </div>
+                <div class="col-6 col-sm-4 col-md-2">
+                    <div class="p-2.5 rounded-3 bg-light">
+                        <span class="text-secondary small d-block">Emails Bounced</span>
+                        <span class="fw-bold fs-5 text-danger"><?php echo number_format($monitoring['emails_bounced'] ?? 0); ?></span>
+                    </div>
+                </div>
+                <div class="col-6 col-sm-4 col-md-2">
+                    <div class="p-2.5 rounded-3 bg-light">
+                        <span class="text-secondary small d-block">Emails Failed</span>
+                        <span class="fw-bold fs-5 text-danger"><?php echo number_format($monitoring['emails_failed'] ?? 0); ?></span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Progress & Scheduler Scheduling Details -->
+            <div class="row g-3 align-items-center pt-2">
+                <div class="col-md-6">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="small fw-semibold text-secondary">Campaign Queue Completion</span>
+                        <span class="small fw-bold text-dark"><?php echo ($monitoring['completion_percentage'] ?? 0); ?>%</span>
+                    </div>
+                    <div class="progress" style="height: 8px; border-radius: 6px;">
+                        <div class="progress-bar bg-primary" role="progressbar" style="width: <?php echo min(100, max(0, (float)($monitoring['completion_percentage'] ?? 0))); ?>%;" aria-valuenow="<?php echo ($monitoring['completion_percentage'] ?? 0); ?>" aria-valuemin="0" aria-valuemax="100"></div>
+                    </div>
+                </div>
+                <div class="col-md-3">
+                    <div class="small text-secondary"><i class="fa-regular fa-clock me-1 text-muted"></i>Last Email Sent:</div>
+                    <div class="small fw-semibold text-dark">
+                        <?php echo !empty($monitoring['last_sent_utc']) ? date('M j, Y g:i:s A', strtotime($monitoring['last_sent_utc'])) . ' UTC' : 'None yet'; ?>
+                    </div>
+                </div>
+                <div class="col-md-3">
+                    <div class="small text-secondary"><i class="fa-solid fa-hourglass-start me-1 text-muted"></i>Next Scheduled Email:</div>
+                    <div class="small fw-semibold text-dark">
+                        <?php echo !empty($monitoring['next_scheduled_utc']) ? date('M j, Y g:i:s A', strtotime($monitoring['next_scheduled_utc'])) . ' UTC' : 'Queue empty'; ?>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Collapsible Detailed Dispatch Logs (Section 5 Requirement) -->
+            <div class="collapse mt-3 pt-3 border-top" id="dispatchLogsCollapse">
+                <h6 class="fw-bold small text-secondary mb-2"><i class="fa-solid fa-clipboard-list me-1 text-primary"></i>Recent Email Dispatch Logs (UTC &amp; Local)</h6>
+                <?php if (empty($monitoring['recent_logs'])): ?>
+                    <p class="text-muted small mb-0">No email dispatches recorded in queue yet.</p>
+                <?php else: ?>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-hover align-middle mb-0" style="font-size: 0.8rem;">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Queue ID</th>
+                                    <th>Campaign</th>
+                                    <th>Recipient</th>
+                                    <th>Status</th>
+                                    <th>Attempts</th>
+                                    <th>Dispatched (UTC)</th>
+                                    <th>Scheduled (UTC)</th>
+                                    <th>Provider Response / Error</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($monitoring['recent_logs'] as $log): ?>
+                                    <tr>
+                                        <td>#<?php echo htmlspecialchars((string)$log['queue_id']); ?></td>
+                                        <td><?php echo htmlspecialchars($log['campaign_name'] ?? ('Campaign #' . $log['campaign_id'])); ?></td>
+                                        <td class="font-monospace"><?php echo htmlspecialchars($log['recipient_email']); ?></td>
+                                        <td>
+                                            <?php
+                                            $stBadge = match ($log['status']) {
+                                                'sent' => 'success',
+                                                'processing' => 'info',
+                                                'failed' => 'danger',
+                                                default => 'warning'
+                                            };
+                                            ?>
+                                            <span class="badge bg-<?php echo $stBadge; ?>-subtle text-<?php echo $stBadge; ?> rounded-pill px-2 py-0.5">
+                                                <?php echo htmlspecialchars($log['status']); ?>
+                                            </span>
+                                        </td>
+                                        <td><?php echo htmlspecialchars((string)$log['attempts']); ?></td>
+                                        <td><?php echo !empty($log['dispatch_timestamp']) ? htmlspecialchars($log['dispatch_timestamp']) : '-'; ?></td>
+                                        <td><?php echo htmlspecialchars($log['scheduled_at']); ?></td>
+                                        <td class="text-truncate" style="max-width: 200px;" title="<?php echo htmlspecialchars($log['provider_response'] ?: ($log['last_error'] ?? '')); ?>">
+                                            <?php echo htmlspecialchars($log['provider_response'] ?: ($log['last_error'] ?? 'OK')); ?>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                <?php endif; ?>
+            </div>
+        </div>
+    </div>
+
     <!-- 4 Modern KPI Cards (FlowMail reference design) -->
     <div class="row g-3 mb-4">
         <!-- Total Campaigns -->
@@ -299,13 +452,49 @@ $stats = $stats ?? [
                                             <i class="fa-solid fa-chart-line me-2 text-info"></i>Detailed Analytics
                                         </a>
                                     </li>
-                                    <?php if ($c->status === 'draft' || $c->status === 'paused' || $c->status === 'failed' || ($c->status === 'completed' && $sent === 0)): ?>
+                                    <?php if ($c->status === 'draft' || $c->status === 'failed' || ($c->status === 'completed' && $sent === 0)): ?>
                                         <li>
-                                            <form method="POST" action="index.php?route=email_campaigns/campaignLaunch" onsubmit="return confirm('Launch broadcast for <?php echo htmlspecialchars(addslashes($c->name)); ?> now?');">
+                                            <form method="POST" action="index.php?route=email_campaigns/campaignLaunch" onsubmit="return confirm('Start campaign broadcast for <?php echo htmlspecialchars(addslashes($c->name)); ?> now with strict 120s dispatch interval?');">
                                                 <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
                                                 <input type="hidden" name="campaign_id" value="<?php echo $c->campaign_id; ?>">
                                                 <button type="submit" class="dropdown-item small text-success fw-medium">
-                                                    <i class="fa-solid fa-paper-plane me-2 text-success"></i>Launch / Dispatch Now
+                                                    <i class="fa-solid fa-play me-2 text-success"></i>Start Campaign
+                                                </button>
+                                            </form>
+                                        </li>
+                                    <?php endif; ?>
+
+                                    <?php if ($c->status === 'sending' || $c->status === 'queued'): ?>
+                                        <li>
+                                            <form method="POST" action="index.php?route=email_campaigns/campaignPause" onsubmit="return confirm('Pause campaign broadcast for <?php echo htmlspecialchars(addslashes($c->name)); ?>?');">
+                                                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+                                                <input type="hidden" name="campaign_id" value="<?php echo $c->campaign_id; ?>">
+                                                <button type="submit" class="dropdown-item small text-warning fw-medium">
+                                                    <i class="fa-solid fa-pause me-2 text-warning"></i>Pause Campaign
+                                                </button>
+                                            </form>
+                                        </li>
+                                    <?php endif; ?>
+
+                                    <?php if ($c->status === 'paused'): ?>
+                                        <li>
+                                            <form method="POST" action="index.php?route=email_campaigns/campaignResume" onsubmit="return confirm('Resume campaign broadcast for <?php echo htmlspecialchars(addslashes($c->name)); ?> with strict 120s pacing?');">
+                                                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+                                                <input type="hidden" name="campaign_id" value="<?php echo $c->campaign_id; ?>">
+                                                <button type="submit" class="dropdown-item small text-success fw-medium">
+                                                    <i class="fa-solid fa-play me-2 text-success"></i>Resume Campaign
+                                                </button>
+                                            </form>
+                                        </li>
+                                    <?php endif; ?>
+
+                                    <?php if ($c->status === 'sending' || $c->status === 'queued' || $c->status === 'paused'): ?>
+                                        <li>
+                                            <form method="POST" action="index.php?route=email_campaigns/campaignCancel" onsubmit="return confirm('Stop and cancel this active campaign permanently? Remaining queued emails will be discarded.');">
+                                                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+                                                <input type="hidden" name="campaign_id" value="<?php echo $c->campaign_id; ?>">
+                                                <button type="submit" class="dropdown-item small text-danger fw-medium">
+                                                    <i class="fa-solid fa-stop me-2 text-danger"></i>Stop Campaign
                                                 </button>
                                             </form>
                                         </li>

@@ -281,11 +281,22 @@ class EmailCampaignsController extends Controller {
         $totalPages = (int)ceil($totalCount / $limit);
         $broadcastStats = $this->campaignModel->getBroadcastStats();
 
+        if (!class_exists('MarketingSchedulerService')) {
+            $mss = defined('APPROOT') ? (APPROOT . '/services/MarketingSchedulerService.php') : (__DIR__ . '/../services/MarketingSchedulerService.php');
+            if (file_exists($mss)) {
+                require_once $mss;
+            }
+        }
+        $monitoringData = class_exists('MarketingSchedulerService')
+            ? MarketingSchedulerService::getGlobalMonitoringData()
+            : [];
+
         $data = [
             'title' => 'Email Campaigns & Broadcasts | Raptor CRM',
             'active_tab' => 'email_campaigns_broadcasts',
             'campaigns' => $campaigns,
             'stats' => $broadcastStats,
+            'monitoring' => $monitoringData,
             'total_count' => $totalCount,
             'current_page' => $page,
             'total_pages' => $totalPages,
@@ -652,12 +663,35 @@ class EmailCampaignsController extends Controller {
         $res = $this->campaignModel->resumeCampaign($campaignId, (int)($_SESSION['user_id'] ?? 0));
 
         if ($res['success']) {
-            $_SESSION['flash_success'] = 'Campaign resumed successfully. Processing queued emails...';
-            EmailQueueService::processBatch(50, 10);
+            $_SESSION['flash_success'] = 'Campaign resumed successfully. Strict 120s global dispatch interval will continue processing queued emails.';
+            EmailQueueService::processBatch(1, 1);
         } else {
             $_SESSION['flash_error'] = 'Failed to resume campaign: ' . ($res['error'] ?? 'Unknown error');
         }
         $this->redirect('index.php?route=email_campaigns/campaignEdit&id=' . $campaignId);
+    }
+
+    /**
+     * AJAX Endpoint: Live Marketing Email Monitoring Telemetry
+     */
+    public function queueMonitor() {
+        $this->requireAuth();
+        header('Content-Type: application/json');
+
+        if (!class_exists('MarketingSchedulerService')) {
+            $mss = defined('APPROOT') ? (APPROOT . '/services/MarketingSchedulerService.php') : (__DIR__ . '/../services/MarketingSchedulerService.php');
+            if (file_exists($mss)) {
+                require_once $mss;
+            }
+        }
+
+        $campaignId = isset($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : null;
+        $data = class_exists('MarketingSchedulerService')
+            ? MarketingSchedulerService::getGlobalMonitoringData($campaignId)
+            : [];
+
+        echo json_encode(array_merge(['success' => true], $data));
+        exit();
     }
 
     /**
