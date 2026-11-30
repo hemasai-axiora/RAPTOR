@@ -100,6 +100,8 @@ class EmailQueueService {
         $warmupSelect = $hasWarmupCol ? 'c.is_warmup_enabled,' : '1 as is_warmup_enabled,';
         $hasPacingCol = self::hasCampaignColumn('send_interval_seconds');
         $pacingSelect = $hasPacingCol ? 'c.send_interval_seconds,' : '120 as send_interval_seconds,';
+        $hasIntentCol = self::hasCampaignColumn('communication_intent');
+        $intentSelect = $hasIntentCol ? 'c.communication_intent,' : "'promotional' as communication_intent,";
 
         $sql = "SELECT q.*, 
                        r.email as recipient_email, 
@@ -120,6 +122,7 @@ class EmailQueueService {
                        c.track_clicks,
                        {$warmupSelect}
                        {$pacingSelect}
+                       {$intentSelect}
                        c.status as campaign_status,
                        c.bounced_count,
                        c.complained_count,
@@ -272,14 +275,20 @@ class EmailQueueService {
                 }
             }
 
+            $isPersonalStyle = (($item->communication_intent ?? 'promotional') === 'personal_style');
+
             // Construct RFC 8058 & anti-spam deliverability headers
             $headers = [
-                'List-Unsubscribe' => "<{$oneClickUrl}>",
-                'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click',
                 'Feedback-ID' => "camp_{$item->campaign_id}:raptor:{$fromDomain}",
                 'X-Campaign-ID' => (string)$item->campaign_id,
                 'X-Recipient-ID' => (string)$item->recipient_id
             ];
+
+            // Attach List-Unsubscribe for promotional broadcasts (exempting personal-style to land in Primary Inbox)
+            if (!$isPersonalStyle) {
+                $headers['List-Unsubscribe'] = "<{$oneClickUrl}>";
+                $headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+            }
 
             $messagePayload = [
                 'to' => $cleanEmail,
