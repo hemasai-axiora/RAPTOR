@@ -50,10 +50,26 @@ class TrackingService {
     }
 
     /**
+     * Resolve the public HTTPS base URL for email tracking, preventing localhost links.
+     */
+    public static function getPublicBaseUrl(): string {
+        $base = defined('URLROOT') ? URLROOT : '';
+        if (empty($base) || str_contains($base, 'localhost') || str_contains($base, '127.0.0.1')) {
+            $configured = (function_exists('env') ? env('APP_URL') : getenv('APP_URL')) ?: (function_exists('env') ? env('URLROOT') : getenv('URLROOT'));
+            if ($configured && !str_contains($configured, 'localhost')) {
+                $base = rtrim($configured, '/');
+            } elseif (file_exists('/var/www/raptor') || (defined('APP_ENV') && APP_ENV === 'production') || getenv('APP_ENV') === 'production') {
+                $base = 'https://www.agsraptor.com/public';
+            }
+        }
+        return rtrim($base, '/');
+    }
+
+    /**
      * Build the tracking pixel URL for a recipient.
      */
     public static function buildPixelUrl(string $token): string {
-        $base = defined('URLROOT') ? URLROOT : '';
+        $base = self::getPublicBaseUrl();
         return $base . '/index.php?route=campaign_tracking/open&t=' . urlencode($token);
     }
 
@@ -61,7 +77,7 @@ class TrackingService {
      * Build signed click redirect URL.
      */
     public static function buildClickUrl(string $token, string $targetUrl): string {
-        $base = defined('URLROOT') ? URLROOT : '';
+        $base = self::getPublicBaseUrl();
         $signed = self::signUrl($targetUrl);
         return $base . '/index.php?route=campaign_tracking/click&t=' . urlencode($token) . '&p=' . urlencode($signed);
     }
