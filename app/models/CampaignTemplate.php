@@ -755,11 +755,6 @@ HTML;
                 <strong style="color: #0f172a;">Axiora Global Solutions Pvt. Ltd.</strong><br />
                 <span style="font-size: 13px; color: #64748b;">Cyber City, Hyderabad, India</span>
               </p>
-
-              <p style="margin-top: 36px; padding-top: 16px; border-top: 1px solid #e2e8f0; font-size: 12px; color: #94a3b8; line-height: 18px;">
-                You received this email because you are connected with Axiora Global Solutions.<br />
-                If you prefer not to receive these invitations, you can <a href="{{unsubscribe_url}}" style="color: #64748b; text-decoration: underline;">unsubscribe</a>.
-              </p>
             </td>
           </tr>
         </table>
