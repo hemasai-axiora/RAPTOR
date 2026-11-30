@@ -63,10 +63,26 @@ class UnsubscribeService {
     }
 
     /**
+     * Resolve the public HTTPS base URL for email unsubscribes, preventing localhost links.
+     */
+    public static function getPublicBaseUrl(): string {
+        $base = defined('URLROOT') ? URLROOT : '';
+        if (empty($base) || str_contains($base, 'localhost') || str_contains($base, '127.0.0.1')) {
+            $configured = (function_exists('env') ? env('APP_URL') : getenv('APP_URL')) ?: (function_exists('env') ? env('URLROOT') : getenv('URLROOT'));
+            if ($configured && !str_contains($configured, 'localhost')) {
+                $base = rtrim($configured, '/');
+            } elseif (file_exists('/var/www/raptor') || (defined('APP_ENV') && APP_ENV === 'production') || getenv('APP_ENV') === 'production') {
+                $base = 'https://www.agsraptor.com/public';
+            }
+        }
+        return rtrim($base, '/');
+    }
+
+    /**
      * Generate complete unsubscribe URL.
      */
     public static function buildUnsubscribeUrl(string $token, int $campaignId = 0, int $listId = 0): string {
-        $base = defined('URLROOT') ? URLROOT : '';
+        $base = self::getPublicBaseUrl();
         $params = [
             'route' => 'unsubscribe/view',
             'token' => $token
@@ -84,7 +100,7 @@ class UnsubscribeService {
      * Generate RFC 8058 One-Click POST URL.
      */
     public static function buildOneClickUrl(string $token): string {
-        $base = defined('URLROOT') ? URLROOT : '';
+        $base = self::getPublicBaseUrl();
         return $base . '/index.php?route=unsubscribe/rfc8058&token=' . urlencode($token);
     }
 
