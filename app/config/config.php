@@ -61,7 +61,10 @@ if ($host) {
     $detected_urlroot = $protocol . '://' . $host . $dir;
     define('URLROOT', $detected_urlroot);
 } else {
-    define('URLROOT', env('URLROOT', 'http://localhost:8080/public'));
+    $defaultHost = (file_exists('/var/www/raptor') || env('APP_ENV') === 'production')
+        ? 'https://www.agsraptor.com/public'
+        : 'http://localhost:8080/public';
+    define('URLROOT', env('URLROOT', env('APP_URL', $defaultHost)));
 }
 define('SITENAME', env('SITENAME', 'RAPTOR'));
 define('APP_VERSION', env('APP_VERSION', '2.2.0'));
