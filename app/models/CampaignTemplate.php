@@ -728,23 +728,17 @@ HTML;
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Startup &amp; Business Workshop — From Idea Validation to Scale</title>
 </head>
-<body style="margin: 0; padding: 0; background-color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
-  <table border="0" cellpadding="0" cellspacing="0" width="100%" style="table-layout: fixed; background-color: #f8fafc; padding: 20px 0;">
+<body style="margin: 0; padding: 0; background-color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b;">
+  <table border="0" cellpadding="0" cellspacing="0" width="100%" style="table-layout: fixed; background-color: #ffffff; padding: 24px 0;">
     <tr>
       <td align="center">
-        <table border="0" cellpadding="0" cellspacing="0" width="600" style="max-width: 600px; width: 100%; background-color: #ffffff; border-radius: 8px; overflow: hidden; border: 1px solid #e2e8f0;">
+        <table border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 600px; width: 100%; text-align: left; padding: 0 16px;">
           <tr>
-            <td style="padding: 25px 30px; background-color: #0f172a; text-align: left;">
-              <span style="color: #38bdf8; font-size: 12px; font-weight: bold; text-transform: uppercase; letter-spacing: 1px;">Executive Workshop</span>
-              <h2 style="color: #ffffff; margin: 6px 0 0; font-size: 20px;">Startup &amp; Business Growth Roadmap</h2>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding: 30px; color: #334155; font-size: 15px; line-height: 24px;">
-              <p style="margin-top: 0;">Dear Aspiring Founder / Entrepreneur / Business Leader,</p>
-              <p>Every great enterprise begins with a strategic vision. Axiora Global Solutions invites you to our comprehensive session: <strong>Startup &amp; Business Workshop — From Idea Validation to Scale</strong>.</p>
+            <td style="font-size: 15px; line-height: 24px; color: #334155;">
+              <p style="margin-top: 0; font-size: 16px; color: #0f172a;">Hi {{first_name}},</p>
+              <p>Every great business begins with a vision. Axiora Global Solutions invites you to our practical session: <strong>Startup &amp; Business Workshop — From Idea Validation to Scale</strong>.</p>
               
-              <p style="font-weight: bold; color: #0f172a; margin: 20px 0 8px;">Key Learning Objectives:</p>
+              <p style="font-weight: 600; color: #0f172a; margin: 20px 0 8px;">Key Learning Objectives:</p>
               <ul style="padding-left: 20px; color: #475569; margin: 0 0 20px;">
                 <li style="margin-bottom: 6px;">Validate your business model and target market dynamics.</li>
                 <li style="margin-bottom: 6px;">Structure capital allocation, operational planning, and forecasting.</li>
@@ -752,21 +746,20 @@ HTML;
                 <li style="margin-bottom: 6px;">Identify the 10 critical scaling stages for long-term viability.</li>
               </ul>
 
-              <table border="0" cellpadding="0" cellspacing="0" style="margin: 24px 0;">
-                <tr>
-                  <td align="center" style="border-radius: 6px; background-color: #2563eb;">
-                    <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="font-size: 14px; font-weight: bold; color: #ffffff; text-decoration: none; padding: 12px 24px; display: inline-block;">Register for the Workshop Session</a>
-                  </td>
-                </tr>
-              </table>
+              <p style="margin: 24px 0;">
+                <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="background-color: #2563eb; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 6px; font-weight: 600; display: inline-block; font-size: 14px;">Register for the Workshop Session</a>
+              </p>
 
-              <p style="margin: 20px 0 0; color: #64748b; font-size: 14px;">Best regards,<br /><strong style="color: #1e293b;">Axiora Global Solutions Pvt. Ltd.</strong></p>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding: 20px 30px; background-color: #f1f5f9; border-top: 1px solid #e2e8f0; text-align: center; color: #94a3b8; font-size: 12px; line-height: 18px;">
-              <p style="margin: 0 0 6px;">{{company_address}}</p>
-              <p style="margin: 0;"><a href="{{unsubscribe_url}}" style="color: #64748b; text-decoration: underline;">Unsubscribe from event invitations</a> &bull; &copy; {{current_year}} Axiora Global Solutions.</p>
+              <p style="margin-top: 24px; color: #334155;">
+                Best regards,<br />
+                <strong style="color: #0f172a;">Axiora Global Solutions Pvt. Ltd.</strong><br />
+                <span style="font-size: 13px; color: #64748b;">Cyber City, Hyderabad, India</span>
+              </p>
+
+              <p style="margin-top: 36px; padding-top: 16px; border-top: 1px solid #e2e8f0; font-size: 12px; color: #94a3b8; line-height: 18px;">
+                You received this email because you are connected with Axiora Global Solutions.<br />
+                If you prefer not to receive these invitations, you can <a href="{{unsubscribe_url}}" style="color: #64748b; text-decoration: underline;">unsubscribe</a>.
+              </p>
             </td>
           </tr>
         </table>
