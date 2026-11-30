@@ -73,15 +73,17 @@ do {
     try {
         $stats = EmailQueueService::processBatch($batchSize, $rateLimit, $workerId);
 
-        if ($stats['processed'] > 0) {
+        if ($stats['processed'] > 0 || !empty($stats['throttled'])) {
+            $throttleMsg = !empty($stats['wait_seconds']) ? " (120s Pacing: {$stats['wait_seconds']}s remaining)" : "";
             echo sprintf(
-                "[%s] Batch: Processed: %d, Sent: %d, Failed: %d, Suppressed: %d, Throttled: %d\n",
+                "[%s] Dispatch: Processed: %d, Sent: %d, Failed: %d, Suppressed: %d, Throttled: %d%s\n",
                 date('Y-m-d H:i:s'),
                 $stats['processed'],
                 $stats['sent'],
                 $stats['failed'],
                 $stats['suppressed'],
-                $stats['throttled']
+                $stats['throttled'],
+                $throttleMsg
             );
         }
 
@@ -91,8 +93,18 @@ do {
             break;
         }
 
-        // In daemon mode: if no items were processed, sleep before polling again
-        if ($stats['processed'] === 0) {
+        // In daemon mode:
+        // If an email was sent, wait the mandatory 120-second interval before dispatching the next item
+        if ($stats['sent'] > 0) {
+            echo "[" . date('Y-m-d H:i:s') . "] Pacing: Waiting 120 seconds before next scheduled email dispatch...\n";
+            sleep(120);
+        } elseif (!empty($stats['wait_seconds']) && $stats['wait_seconds'] > 0) {
+            // Wait remaining seconds of global interval
+            $w = min(120, max(1, (int)$stats['wait_seconds']));
+            echo "[" . date('Y-m-d H:i:s') . "] Pacing: Waiting {$w}s for global interval slot...\n";
+            sleep($w);
+        } elseif ($stats['processed'] === 0) {
+            // Queue is empty: sleep poll interval
             sleep($sleepSec);
         }
     } catch (Throwable $e) {
