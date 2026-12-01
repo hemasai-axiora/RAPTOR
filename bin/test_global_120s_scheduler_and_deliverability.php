@@ -590,6 +590,17 @@ require __DIR__ . '/../migrations/0076_workshop_single_link_minimal_personal.php
 $singleLinkWs = $testDb->query("SELECT * FROM campaign_templates WHERE name = 'Workshop Registration Invitation (Startup & Business Workshop)' LIMIT 1")->fetch(PDO::FETCH_OBJ);
 $assertCondition($singleLinkWs && strpos($singleLinkWs->html_content, 'chat.whatsapp.com') === false && strpos($singleLinkWs->html_content, 'forms.office.com/r/zGPmq1YAaJ') !== false, 'Migration 0076 keeps single registration link and removes secondary WhatsApp group URL');
 
+// Verify Migration 0077 switches all templates from 640px mobile-clamped div to full desktop fluid width
+require __DIR__ . '/../migrations/0077_desktop_fluid_width_all_templates.php';
+$allFluid = $testDb->query("SELECT template_id, name, html_content FROM campaign_templates WHERE communication_intent = 'personal_style'")->fetchAll(PDO::FETCH_OBJ);
+$hasClampedMobile = false;
+foreach ($allFluid as $ft) {
+    if (stripos($ft->html_content, 'max-width: 640px') !== false || stripos($ft->html_content, 'max-width:640px') !== false) {
+        $hasClampedMobile = true;
+    }
+}
+$assertCondition(!$hasClampedMobile && count($allFluid) === 4, 'Migration 0077 removes mobile max-width: 640px clamp across all 4 personal outreach templates');
+
 echo "\n====================================================================\n";
 echo "  SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";

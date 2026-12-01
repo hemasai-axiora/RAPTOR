@@ -252,7 +252,7 @@ document.addEventListener('DOMContentLoaded', function() {
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 </head>
 <body style="margin:0;padding:0;background-color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;">
-  <div style="max-width:640px;padding:16px 8px;font-size:15px;line-height:1.65;color:#1e293b;">
+  <div style="width:100%;padding:8px 4px;font-size:15px;line-height:1.65;color:#1e293b;">
 ${htmlLines.join('\n')}
   </div>
 </body>
