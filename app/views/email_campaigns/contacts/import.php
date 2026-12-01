@@ -32,8 +32,16 @@
                         <div class="p-4 border border-2 border-dashed rounded text-center bg-light">
                             <i class="fa-solid fa-file-csv fs-1 text-primary mb-3"></i>
                             <h6 class="fw-bold">Upload Contacts Spreadsheet (.csv)</h6>
-                            <p class="small text-muted mb-3">Ensure your CSV includes an <code>email</code> column. Optional columns: <code>first_name</code>, <code>last_name</code>, <code>company</code>.</p>
+                            <p class="small text-muted mb-3">You can upload a file with <strong>only email IDs</strong> (<code>email</code> column or one email per line), or include optional columns: <code>first_name</code>, <code>last_name</code>, <code>company</code>.</p>
                             <input type="file" name="csv_file" class="form-control form-control-sm mx-auto" style="max-width: 380px;" accept=".csv" required>
+                            <div class="d-flex flex-wrap justify-content-center gap-2 mt-3">
+                                <a href="index.php?route=email_campaigns/downloadSampleCsv&format=email_only" class="btn btn-sm btn-outline-primary">
+                                    <i class="fa-solid fa-download me-1"></i>Download Sample CSV (Email Only)
+                                </a>
+                                <a href="index.php?route=email_campaigns/downloadSampleCsv&format=full" class="btn btn-sm btn-outline-secondary">
+                                    <i class="fa-solid fa-table me-1"></i>Download Full Sample CSV
+                                </a>
+                            </div>
                         </div>
                     </div>
                 </div>

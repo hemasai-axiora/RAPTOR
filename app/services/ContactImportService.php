@@ -76,6 +76,30 @@ class ContactImportService {
     }
 
     /**
+     * Build downloadable sample CSV template content.
+     *
+     * @param string $mode 'email_only' or 'full'
+     * @return array{filename: string, content: string}
+     */
+    public static function getSampleCsvContent(string $mode = 'email_only'): array {
+        if ($mode === 'full') {
+            return [
+                'filename' => 'raptor_sample_contacts_full.csv',
+                'content'  => "email,first_name,last_name,company\r\n"
+                            . "arjun.sharma@example.com,Arjun,Sharma,Acme Ventures\r\n"
+                            . "priya.nair@example.com,Priya,Nair,Nova Labs\r\n"
+            ];
+        }
+
+        return [
+            'filename' => 'raptor_sample_emails_only.csv',
+            'content'  => "email\r\n"
+                        . "founder1@example.com\r\n"
+                        . "founder2@example.com\r\n"
+        ];
+    }
+
+    /**
      * Process an uploaded CSV file.
      * 
      * @param string $filePath Full path to uploaded CSV file
@@ -111,10 +135,25 @@ class ContactImportService {
 
         // Locate email column
         $emailColIdx = null;
-        foreach (['email', 'e-mail', 'email_address', 'mail', 'email address'] as $alias) {
+        foreach (['email', 'e-mail', 'email_address', 'mail', 'email address', 'mail id', 'mail_id', 'email id', 'email_id'] as $alias) {
             if (isset($headerMap[$alias])) {
                 $emailColIdx = $headerMap[$alias];
                 break;
+            }
+        }
+
+        // Fallback: support headerless CSVs containing raw email IDs starting on line 1
+        $isHeaderless = false;
+        if ($emailColIdx === null) {
+            foreach ($header as $colIdx => $cellVal) {
+                $cleanCell = strtolower(trim(preg_replace('/[\x{FEFF}]/u', '', (string)$cellVal)));
+                if ($cleanCell !== '' && filter_var($cleanCell, FILTER_VALIDATE_EMAIL)) {
+                    $emailColIdx = $colIdx;
+                    $isHeaderless = true;
+                    $headerMap = [];
+                    rewind($handle);
+                    break;
+                }
             }
         }
 
@@ -146,7 +185,7 @@ class ContactImportService {
         $consentNotes = $options['consent_notes'] ?? 'CSV Batch Import';
         $ip = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
 
-        $rowNum = 1;
+        $rowNum = $isHeaderless ? 0 : 1;
         while (($row = fgetcsv($handle)) !== false) {
             $rowNum++;
             if (empty(array_filter($row))) {
@@ -154,7 +193,7 @@ class ContactImportService {
             }
 
             $rawEmail = $row[$emailColIdx] ?? '';
-            $cleanEmail = strtolower(trim($rawEmail));
+            $cleanEmail = strtolower(trim(preg_replace('/[\x{FEFF}]/u', '', (string)$rawEmail)));
 
             // 1. Basic Syntax Check
             if (empty($cleanEmail) || !filter_var($cleanEmail, FILTER_VALIDATE_EMAIL)) {

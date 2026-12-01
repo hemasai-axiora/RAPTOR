@@ -384,6 +384,37 @@ $segmentModel->deleteSegment($segId);
 assertCondition(empty($segmentModel->getById($segId)), 'Segment successfully deleted');
 
 // -----------------------------------------------------------------------------
+// TEST GROUP 7: EMAIL-ONLY SAMPLE CSV & HEADERLESS MAIL-ID IMPORT
+// -----------------------------------------------------------------------------
+echo "\n[GROUP 7] Email-Only Sample CSV & Headerless Mail-ID Import:\n";
+
+$sampleEmailOnly = ContactImportService::getSampleCsvContent('email_only');
+assertCondition(
+    $sampleEmailOnly['filename'] === 'raptor_sample_emails_only.csv'
+    && strpos($sampleEmailOnly['content'], "email\r\nfounder1@example.com") === 0,
+    'getSampleCsvContent(email_only) generates clean email-only CSV template'
+);
+
+$sampleFull = ContactImportService::getSampleCsvContent('full');
+assertCondition(
+    $sampleFull['filename'] === 'raptor_sample_contacts_full.csv'
+    && strpos($sampleFull['content'], 'email,first_name,last_name,company') === 0,
+    'getSampleCsvContent(full) generates full-column CSV template'
+);
+
+$emailOnlyPath = __DIR__ . DIRECTORY_SEPARATOR . 'test_email_only_' . bin2hex(random_bytes(4)) . '.csv';
+file_put_contents($emailOnlyPath, "mail id\r\nonlymail1@example.com\r\nonlymail2@example.com\r\n");
+$emailOnlyRes = ContactImportService::processCsv($emailOnlyPath, ['check_mx' => false], 1);
+if (file_exists($emailOnlyPath)) unlink($emailOnlyPath);
+assertCondition($emailOnlyRes['success'] === true && $emailOnlyRes['imported'] === 2, 'CSV with only "mail id" column imports cleanly');
+
+$headerlessPath = __DIR__ . DIRECTORY_SEPARATOR . 'test_headerless_' . bin2hex(random_bytes(4)) . '.csv';
+file_put_contents($headerlessPath, "headerless1@example.com\r\nheaderless2@example.com\r\n");
+$headerlessRes = ContactImportService::processCsv($headerlessPath, ['check_mx' => false], 1);
+if (file_exists($headerlessPath)) unlink($headerlessPath);
+assertCondition($headerlessRes['success'] === true && $headerlessRes['imported'] === 2, 'Headerless mail-ID-only CSV imports row 1 onward cleanly');
+
+// -----------------------------------------------------------------------------
 // SUMMARY
 // -----------------------------------------------------------------------------
 echo "\n====================================================================\n";
