@@ -105,7 +105,12 @@ $stats = $stats ?? [
                 </div>
                 <div>
                     <h5 class="fw-bold mb-0 text-dark">Marketing Email Dispatcher &amp; Live Monitor</h5>
-                    <span class="text-secondary small">Strict 120-second minimum interval enforced globally across all marketing campaigns</span>
+                    <?php $domTelemetry = $monitoring['domain_telemetry'] ?? []; ?>
+                    <?php if (count($domTelemetry) > 1): ?>
+                        <span class="text-secondary small">Multi-domain parallel dispatch active across <strong><?php echo count($domTelemetry); ?> domains</strong> (120s anti-burst spacing per domain)</span>
+                    <?php else: ?>
+                        <span class="text-secondary small">Strict 120-second minimum interval enforced per domain across all marketing campaigns</span>
+                    <?php endif; ?>
                 </div>
             </div>
             <div class="d-flex align-items-center gap-2">
@@ -193,6 +198,26 @@ $stats = $stats ?? [
                     </div>
                 </div>
             </div>
+
+            <?php if (count($domTelemetry) > 1): ?>
+                <div class="mt-3 pt-3 border-top">
+                    <div class="small fw-semibold text-secondary mb-2"><i class="fa-solid fa-arrows-rotate text-primary me-1"></i>Per-Domain Warm-Up &amp; Parallel Pacing</div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <?php foreach ($domTelemetry as $dt): ?>
+                            <?php $domSec = (int)($dt['seconds_until_next'] ?? 0); ?>
+                            <span class="badge bg-light text-dark border px-2 py-1 fw-normal">
+                                <strong class="font-monospace"><?php echo htmlspecialchars((string)$dt['domain_name']); ?></strong>
+                                &bull; <?php echo (int)($dt['sent_today'] ?? 0); ?>/<?php echo (int)($dt['daily_cap'] ?? 50); ?>
+                                <?php if ($domSec > 0): ?>
+                                    <span class="text-warning ms-1">(<?php echo $domSec; ?>s)</span>
+                                <?php else: ?>
+                                    <span class="text-success ms-1">(Ready)</span>
+                                <?php endif; ?>
+                            </span>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+            <?php endif; ?>
 
             <!-- Collapsible Detailed Dispatch Logs (Section 5 Requirement) -->
             <div class="collapse mt-3 pt-3 border-top" id="dispatchLogsCollapse">

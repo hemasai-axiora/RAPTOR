@@ -42,23 +42,26 @@ class WarmupScheduleService {
         $db = Database::getInstance()->getConnection();
         $today = date('Y-m-d');
         $domainId = self::resolveDomainId($cleanDomain);
+        $status = self::getDailyStatus($cleanDomain);
+        $stage = (int)($status['stage'] ?? 1);
+        $cap = (int)($status['daily_cap'] ?? 50);
 
         $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
         if ($driver === 'sqlite') {
             $sql = 'INSERT INTO campaign_warmup_schedules (domain_id, current_stage, daily_cap, sent_today, date_stamp)
-                    VALUES (:did, 1, 50, 1, :today)
+                    VALUES (:did, :stage, :cap, 1, :today)
                     ON CONFLICT(domain_id, date_stamp) DO UPDATE SET 
                         sent_today = sent_today + 1';
         } else {
             $sql = 'INSERT INTO campaign_warmup_schedules (domain_id, current_stage, daily_cap, sent_today, date_stamp)
-                    VALUES (:did, 1, 50, 1, :today)
+                    VALUES (:did, :stage, :cap, 1, :today)
                     ON DUPLICATE KEY UPDATE 
                         sent_today = sent_today + 1';
         }
 
         try {
             $stmt = $db->prepare($sql);
-            $stmt->execute([':did' => $domainId, ':today' => $today]);
+            $stmt->execute([':did' => $domainId, ':stage' => $stage, ':cap' => $cap, ':today' => $today]);
         } catch (Throwable $e) {}
     }
 

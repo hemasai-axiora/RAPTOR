@@ -193,6 +193,145 @@
             </table>
         </div>
     </div>
+
+    <!-- Multi-Domain Sender Rotation Pool -->
+    <?php
+        $telemetryByDomain = [];
+        foreach (($domain_telemetry ?? []) as $dt) {
+            $telemetryByDomain[strtolower((string)($dt['domain_name'] ?? ''))] = $dt;
+        }
+        $poolList = $sender_pool ?? [];
+        $activePoolCount = count(array_filter($poolList, fn($s) => !empty($s->is_active)));
+    ?>
+    <div class="card border-0 shadow-sm rounded-3 mt-4">
+        <div class="card-header bg-transparent border-bottom py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+                <h5 class="card-title mb-0 fw-semibold">
+                    <i class="fa-solid fa-arrows-rotate text-primary me-2"></i>Multi-Domain Sender Rotation Pool
+                </h5>
+                <div class="small text-secondary mt-1">
+                    Each active domain enforces its own independent 120s interval &amp; warm-up daily quota (<strong><?php echo $activePoolCount; ?> active sender(s)</strong> = up to <?php echo number_format($activePoolCount * 720); ?> parallel slots/24h once warmed).
+                </div>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm px-3" data-bs-toggle="modal" data-bs-target="#addPoolSenderModal">
+                <i class="fa-solid fa-plus me-1"></i>Add Pool Sender
+            </button>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>From Email</th>
+                        <th>From Name</th>
+                        <th>Reply-To</th>
+                        <th>Warm-Up &amp; Daily Quota</th>
+                        <th>Per-Domain Pacing</th>
+                        <th>Status</th>
+                        <th class="text-end">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php if (empty($poolList)): ?>
+                        <tr>
+                            <td colspan="7" class="text-center py-4 text-secondary small">
+                                No pool senders configured yet. Add verified SES sender addresses across your outreach domains to rotate campaigns in parallel.
+                            </td>
+                        </tr>
+                    <?php else: ?>
+                        <?php foreach ($poolList as $ps): ?>
+                            <?php
+                                $domKey = strtolower(trim((string)($ps->domain_name ?? '')));
+                                $dt = $telemetryByDomain[$domKey] ?? null;
+                                $stage = $dt['warmup_stage'] ?? 1;
+                                $sentToday = $dt['sent_today'] ?? 0;
+                                $dailyCap = !empty($ps->daily_cap_override) ? (int)$ps->daily_cap_override : ($dt['daily_cap'] ?? 50);
+                                $cooldown = (int)($dt['seconds_until_next'] ?? 0);
+                            ?>
+                            <tr>
+                                <td class="font-monospace fw-semibold"><?php echo htmlspecialchars($ps->from_email); ?></td>
+                                <td><?php echo htmlspecialchars($ps->from_name); ?></td>
+                                <td class="font-monospace small text-muted"><?php echo htmlspecialchars($ps->reply_to ?: 'Same as From'); ?></td>
+                                <td>
+                                    <span class="badge bg-info-subtle text-info border">Stage <?php echo (int)$stage; ?></span>
+                                    <span class="small ms-1 text-dark fw-medium"><?php echo (int)$sentToday; ?> / <?php echo number_format((int)$dailyCap); ?> today</span>
+                                </td>
+                                <td>
+                                    <?php if ($cooldown > 0): ?>
+                                        <span class="badge bg-warning-subtle text-warning border"><?php echo $cooldown; ?>s cooldown</span>
+                                    <?php else: ?>
+                                        <span class="badge bg-success-subtle text-success border">Slot Ready</span>
+                                    <?php endif; ?>
+                                </td>
+                                <td>
+                                    <?php if (!empty($ps->is_active)): ?>
+                                        <span class="badge bg-success">Active</span>
+                                    <?php else: ?>
+                                        <span class="badge bg-secondary">Paused</span>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="text-end">
+                                    <div class="d-inline-flex gap-1">
+                                        <form method="POST" action="index.php?route=email_campaigns/senderPoolToggle" class="d-inline">
+                                            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+                                            <input type="hidden" name="sender_id" value="<?php echo (int)$ps->sender_id; ?>">
+                                            <button type="submit" class="btn btn-sm btn-outline-secondary" title="Toggle Active/Paused">
+                                                <i class="fa-solid <?php echo !empty($ps->is_active) ? 'fa-pause' : 'fa-play'; ?>"></i>
+                                            </button>
+                                        </form>
+                                        <form method="POST" action="index.php?route=email_campaigns/senderPoolDelete" class="d-inline" onsubmit="return confirm('Remove <?php echo htmlspecialchars($ps->from_email); ?> from rotation pool?');">
+                                            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+                                            <input type="hidden" name="sender_id" value="<?php echo (int)$ps->sender_id; ?>">
+                                            <button type="submit" class="btn btn-sm btn-outline-danger" title="Remove Sender">
+                                                <i class="fa-solid fa-trash"></i>
+                                            </button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: Add Pool Sender Identity -->
+<div class="modal fade" id="addPoolSenderModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <form method="POST" action="index.php?route=email_campaigns/senderPoolAdd">
+            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold"><i class="fa-solid fa-arrows-rotate text-primary me-2"></i>Add Sender to Rotation Pool</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label fw-medium">Verified Sender Email <span class="text-danger">*</span></label>
+                        <input type="email" name="from_email" class="form-control font-monospace" placeholder="outreach@yourseconddomain.in" required>
+                        <div class="form-text">Domain must be verified in your AWS SES identity before sending live mail.</div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-medium">From Display Name</label>
+                        <input type="text" name="from_name" class="form-control" value="Axiora Global Solutions" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-medium">Reply-To Address</label>
+                        <input type="email" name="reply_to" class="form-control font-monospace" placeholder="contacts@axioraglobalsolutions.com" value="contacts@axioraglobalsolutions.com">
+                    </div>
+                    <div class="mb-0">
+                        <label class="form-label fw-medium">Custom Daily Cap Override (Optional)</label>
+                        <input type="number" name="daily_cap_override" min="10" max="10000" class="form-control" placeholder="Leave blank to follow automatic Warm-Up Stage cap">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary px-3"><i class="fa-solid fa-plus me-1"></i>Add to Pool</button>
+                </div>
+            </div>
+        </form>
+    </div>
 </div>
 
 <!-- Modal: Add Sending Domain -->

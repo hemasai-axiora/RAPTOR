@@ -70,7 +70,13 @@ class EmailQueueService {
             }
         }
 
-        // Global 120-second dispatch interval enforcement with cross-process mutex lock
+        // Multi-domain parallel dispatch mode: when pending items span >1 domain or a campaign
+        // enables use_domain_rotation, each domain maintains its own independent 120s cooldown & lock.
+        if ($rateLimitPerSec > 0 && class_exists('MarketingSchedulerService') && self::isMultiDomainDispatchPending($db, $nowSql)) {
+            return self::processMultiDomainBatch($batchSize, $rateLimitPerSec, $worker, $db, $nowSql);
+        }
+
+        // Global 120-second dispatch interval enforcement with cross-process mutex lock (single-domain legacy mode)
         $acquiredGlobalLock = false;
         if ($rateLimitPerSec > 0 && class_exists('MarketingSchedulerService')) {
             $acquiredGlobalLock = MarketingSchedulerService::acquireLock($worker, $db);
@@ -112,50 +118,7 @@ class EmailQueueService {
         }
 
         // 2. Fetch locked items with full campaign, recipient, and contact data
-        $inClause = implode(',', array_map('intval', $lockedItemIds));
-        $hasWarmupCol = self::hasCampaignColumn('is_warmup_enabled');
-        $warmupSelect = $hasWarmupCol ? 'c.is_warmup_enabled,' : '1 as is_warmup_enabled,';
-        $hasPacingCol = self::hasCampaignColumn('send_interval_seconds');
-        $pacingSelect = $hasPacingCol ? 'c.send_interval_seconds,' : '120 as send_interval_seconds,';
-        $hasIntentCol = self::hasCampaignColumn('communication_intent');
-        $intentSelect = $hasIntentCol ? 'c.communication_intent,' : "'promotional' as communication_intent,";
-
-        $sql = "SELECT q.*, 
-                       r.email as recipient_email, 
-                       r.subject_variant, 
-                       r.unsubscribe_token,
-                       r.status as recipient_status,
-                       c.campaign_id,
-                       c.name as campaign_name,
-                       c.subject_a,
-                       c.subject_b,
-                       c.preheader,
-                       c.from_name,
-                       c.from_email,
-                       c.reply_to,
-                       c.html_content,
-                       c.plain_text_content,
-                       c.track_opens,
-                       c.track_clicks,
-                       {$warmupSelect}
-                       {$pacingSelect}
-                       {$intentSelect}
-                       c.status as campaign_status,
-                       c.bounced_count,
-                       c.complained_count,
-                       c.sent_count,
-                       cnt.first_name,
-                       cnt.last_name,
-                       cnt.company_name,
-                       cnt.custom_fields
-                FROM campaign_email_queue q
-                JOIN campaign_recipients r ON q.recipient_id = r.recipient_id
-                JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
-                LEFT JOIN campaign_contacts cnt ON r.contact_id = cnt.contact_id
-                WHERE q.queue_id IN ({$inClause})
-                ORDER BY q.priority ASC, q.scheduled_at ASC";
-
-        $items = $db->query($sql)->fetchAll(PDO::FETCH_OBJ);
+        $items = self::fetchLockedQueueItems($lockedItemIds, $db);
 
         $stats = [
             'processed' => 0,
@@ -186,258 +149,7 @@ class EmailQueueService {
         $delayMicroseconds = $rateLimitPerSec > 0 ? (int)(1000000 / $rateLimitPerSec) : 0;
 
         foreach ($items as $item) {
-            $stats['processed']++;
-
-            try {
-                // -----------------------------------------------------------------
-                // Check A: Campaign Status & Auto-Pause Safeguards
-                // -----------------------------------------------------------------
-            if ($item->campaign_status === CampaignBroadcast::STATUS_PAUSED || $item->campaign_status === CampaignBroadcast::STATUS_CANCELLED) {
-                self::unlockQueueItem((int)$item->queue_id);
-                continue;
-            }
-
-            // Evaluate live deliverability thresholds (> 2% bounce or > 0.1% complaint)
-            if (self::shouldAutoPauseCampaign($item)) {
-                self::autoPauseCampaign((int)$item->campaign_id, 'Deliverability safeguard: Bounce/Complaint threshold breached during sending.');
-                self::unlockQueueItem((int)$item->queue_id);
-                continue;
-            }
-
-            // -----------------------------------------------------------------
-            // Check B: Idempotency Verification
-            // -----------------------------------------------------------------
-            if ($item->recipient_status === 'sent' || $item->recipient_status === 'delivered') {
-                // Already sent by another thread or previously; mark queue item complete
-                $db->prepare("UPDATE campaign_email_queue SET status = 'sent', locked_at = NULL WHERE queue_id = :qid")
-                   ->execute([':qid' => $item->queue_id]);
-                continue;
-            }
-
-            // -----------------------------------------------------------------
-            // Check C: Global Suppression Firewall (Checked immediately before send)
-            // -----------------------------------------------------------------
-            $cleanEmail = strtolower(trim($item->recipient_email));
-            if ($suppressionModel->isSuppressed($cleanEmail)) {
-                $stats['suppressed']++;
-                $db->prepare("UPDATE campaign_email_queue SET status = 'cancelled', last_error = 'Globally Suppressed', locked_at = NULL WHERE queue_id = :qid")
-                   ->execute([':qid' => $item->queue_id]);
-                $db->prepare("UPDATE campaign_recipients SET status = 'failed' WHERE recipient_id = :rid")
-                   ->execute([':rid' => $item->recipient_id]);
-                continue;
-            }
-
-            // -----------------------------------------------------------------
-            // Check D: Domain Warm-Up Daily Cap (If Warmup Mode Enabled)
-            // -----------------------------------------------------------------
-            $isWarmup = !isset($item->is_warmup_enabled) || (bool)$item->is_warmup_enabled;
-            if ($isWarmup) {
-                $fromDomain = substr(strrchr($item->from_email, "@"), 1);
-                if (!WarmupScheduleService::canSend($fromDomain)) {
-                    $stats['throttled']++;
-                    // Reschedule for next day 09:00 UTC
-                    $tomorrow = date('Y-m-d 09:00:00', strtotime('+1 day'));
-                    $db->prepare("UPDATE campaign_email_queue SET status = 'pending', scheduled_at = :next, locked_at = NULL WHERE queue_id = :qid")
-                       ->execute([':next' => $tomorrow, ':qid' => $item->queue_id]);
-                    continue;
-                }
-            }
-
-            // -----------------------------------------------------------------
-            // 3. Render Content & Personalize Merge Tags
-            // -----------------------------------------------------------------
-            $subject = ($item->subject_variant === 'B' && !empty($item->subject_b)) ? $item->subject_b : $item->subject_a;
-
-            $unsubToken = $item->unsubscribe_token ?: UnsubscribeService::generateToken((int)$item->campaign_id, (int)$item->recipient_id, $cleanEmail);
-            $unsubUrl = UnsubscribeService::buildUnsubscribeUrl($unsubToken, (int)$item->campaign_id);
-            $oneClickUrl = UnsubscribeService::buildOneClickUrl($unsubToken);
-
-            $contactData = [
-                'first_name' => $item->first_name,
-                'last_name' => $item->last_name,
-                'company_name' => $item->company_name,
-                'email' => $cleanEmail,
-                'custom_fields' => $item->custom_fields
-            ];
-
-            $context = [
-                'unsubscribe_url' => $unsubUrl,
-                'company_address' => 'Axiora Global Solutions, Cyber City, Hyderabad, India'
-            ];
-
-            $renderedHtml = CampaignTemplate::renderMergeTags($item->html_content, $contactData, $context);
-            $renderedPlain = CampaignTemplate::renderMergeTags($item->plain_text_content, $contactData, $context);
-            $renderedSubject = CampaignTemplate::renderMergeTags($subject, $contactData, $context);
-
-            $intent = $item->communication_intent ?? 'promotional';
-            $isPersonalStyle = ($intent === 'personal_style');
-            $isOperational = ($intent === 'operational');
-
-            // Inject open tracking pixel and click tracking links for promotional/tracked mail.
-            // Personal-style outreach intentionally keeps direct HTTPS URLs without tracking redirects/pixels
-            // to maximize Primary Inbox placement.
-            $trackOpens = isset($item->track_opens) ? (bool)$item->track_opens : true;
-            $trackClicks = isset($item->track_clicks) ? (bool)$item->track_clicks : true;
-            if (!$isPersonalStyle && ($trackOpens || $trackClicks)) {
-                $renderedHtml = TrackingService::injectTracking($renderedHtml, $unsubToken, $trackOpens, $trackClicks);
-            }
-
-            // Ensure CAN-SPAM / GDPR compliance physical postal address footer for promotional broadcasts
-            if (!$isPersonalStyle && !$isOperational) {
-                $hasAddressInRendered = (stripos($renderedHtml, 'Cyber City') !== false ||
-                                         stripos($renderedHtml, 'Hyderabad') !== false ||
-                                         preg_match('/\b(?:suite|street|road|st|ave|blvd|lane|floor|building|box|city|india|usa|state|pin|zip)\b/i', $renderedHtml));
-                if (!$hasAddressInRendered && !empty($context['company_address'])) {
-                    $complianceFooter = '<div style="margin-top:24px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:12px;color:#718096;text-align:center;">'
-                        . htmlspecialchars($context['company_address'])
-                        . ' | <a href="' . htmlspecialchars($unsubUrl) . '" style="color:#4a5568;text-decoration:underline;">Unsubscribe</a>'
-                        . '</div>';
-                    if (stripos($renderedHtml, '</body>') !== false) {
-                        $renderedHtml = str_ireplace('</body>', $complianceFooter . '</body>', $renderedHtml);
-                    } else {
-                        $renderedHtml .= $complianceFooter;
-                    }
-                }
-            }
-
-            // Construct headers cleanly according to communication intent
-            if ($isPersonalStyle) {
-                $headers = [];
-            } else {
-                $headers = [
-                    'Feedback-ID' => "camp_{$item->campaign_id}:raptor:{$fromDomain}",
-                    'X-Campaign-ID' => (string)$item->campaign_id,
-                    'X-Recipient-ID' => (string)$item->recipient_id
-                ];
-
-                // Attach List-Unsubscribe for promotional broadcasts
-                if (!$isOperational) {
-                    $headers['List-Unsubscribe'] = "<{$oneClickUrl}>";
-                    $headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
-                }
-            }
-
-            $messagePayload = [
-                'to' => $cleanEmail,
-                'to_name' => trim(($item->first_name ?? '') . ' ' . ($item->last_name ?? '')),
-                'from_email' => $item->from_email,
-                'from_name' => $item->from_name,
-                'reply_to' => $item->reply_to,
-                'subject' => $renderedSubject,
-                'html' => $renderedHtml,
-                'text' => $renderedPlain,
-                'headers' => $headers
-            ];
-
-            // -----------------------------------------------------------------
-            // 4. Dispatch through Provider Adapter
-            // -----------------------------------------------------------------
-            $result = $mailer->send($messagePayload);
-
-            if ($result->isSuccess()) {
-                $stats['sent']++;
-                WarmupScheduleService::recordSend($fromDomain);
-
-                // Record global dispatch timestamp to enforce the 120s interval across all campaigns
-                if (class_exists('MarketingSchedulerService')) {
-                    MarketingSchedulerService::recordGlobalDispatch(
-                        (int)$item->campaign_id,
-                        (int)$item->recipient_id,
-                        $cleanEmail,
-                        $result->getMessageId(),
-                        $db
-                    );
-                }
-
-                // Update queue and recipient records with dispatched_at and provider_response
-                $provMsgId = $result->getMessageId();
-                try {
-                    $db->prepare("UPDATE campaign_email_queue 
-                                  SET status = 'sent', dispatched_at = {$nowSql}, provider_response = :resp, locked_at = NULL, locked_by = NULL 
-                                  WHERE queue_id = :qid")
-                       ->execute([':resp' => $provMsgId, ':qid' => $item->queue_id]);
-                } catch (Throwable $t) {
-                    $db->prepare("UPDATE campaign_email_queue SET status = 'sent', locked_at = NULL, locked_by = NULL WHERE queue_id = :qid")
-                       ->execute([':qid' => $item->queue_id]);
-                }
-
-                $db->prepare("UPDATE campaign_recipients 
-                              SET status = 'sent', sent_at = {$nowSql} 
-                              WHERE recipient_id = :rid")
-                   ->execute([':rid' => $item->recipient_id]);
-
-                // Update campaign counters
-                $db->prepare("UPDATE campaigns_broadcast 
-                              SET sent_count = sent_count + 1, status = CASE WHEN status = 'queued' THEN 'sending' ELSE status END 
-                              WHERE campaign_id = :cid")
-                   ->execute([':cid' => $item->campaign_id]);
-
-                // Log event
-                self::logQueueEvent((int)$item->campaign_id, (int)$item->recipient_id, 'sent', [
-                    'provider_message_id' => $result->getMessageId(),
-                    'provider' => $mailer->getName()
-                ]);
-            } else {
-                $stats['failed']++;
-                $errorMsg = $result->getErrorMessage();
-                $stats['last_error'] = $errorMsg;
-                $isTransient = $result->isTransient();
-                $newAttempts = (int)$item->attempts + 1;
-
-                if ($isTransient && $newAttempts < (int)$item->max_attempts) {
-                    // Exponential backoff: attempt 1 -> 5m, attempt 2 -> 30m, attempt 3 -> 2h
-                    $delayMinutes = match ($newAttempts) {
-                        1 => 5,
-                        2 => 30,
-                        default => 120
-                    };
-                    $nextTry = ($driver === 'sqlite')
-                        ? date('Y-m-d H:i:s', strtotime("+{$delayMinutes} minutes"))
-                        : gmdate('Y-m-d H:i:s', strtotime("+{$delayMinutes} minutes"));
-
-                    try {
-                        $db->prepare("UPDATE campaign_email_queue 
-                                      SET status = 'pending', attempts = :att, scheduled_at = :next, last_error = :err, provider_response = :resp, locked_at = NULL 
-                                      WHERE queue_id = :qid")
-                           ->execute([':att' => $newAttempts, ':next' => $nextTry, ':err' => $errorMsg, ':resp' => $errorMsg, ':qid' => $item->queue_id]);
-                    } catch (Throwable $t) {
-                        $db->prepare("UPDATE campaign_email_queue 
-                                      SET status = 'pending', attempts = :att, scheduled_at = :next, last_error = :err, locked_at = NULL 
-                                      WHERE queue_id = :qid")
-                           ->execute([':att' => $newAttempts, ':next' => $nextTry, ':err' => $errorMsg, ':qid' => $item->queue_id]);
-                    }
-                } else {
-                    // Permanent 5xx failure or max attempts exhausted
-                    try {
-                        $db->prepare("UPDATE campaign_email_queue 
-                                      SET status = 'failed', attempts = :att, last_error = :err, provider_response = :resp, locked_at = NULL 
-                                      WHERE queue_id = :qid")
-                           ->execute([':att' => $newAttempts, ':err' => $errorMsg, ':resp' => $errorMsg, ':qid' => $item->queue_id]);
-                    } catch (Throwable $t) {
-                        $db->prepare("UPDATE campaign_email_queue 
-                                      SET status = 'failed', attempts = :att, last_error = :err, locked_at = NULL 
-                                      WHERE queue_id = :qid")
-                           ->execute([':att' => $newAttempts, ':err' => $errorMsg, ':qid' => $item->queue_id]);
-                    }
-
-                    $db->prepare("UPDATE campaign_recipients 
-                                  SET status = 'failed', bounce_reason = :err 
-                                  WHERE recipient_id = :rid")
-                       ->execute([':err' => $errorMsg, ':rid' => $item->recipient_id]);
-                }
-            }
-            } catch (Throwable $itemErr) {
-                $stats['failed']++;
-                $errorMsg = $itemErr->getMessage();
-                $stats['last_error'] = $errorMsg;
-                $db->prepare("UPDATE campaign_email_queue SET status = 'failed', last_error = :err, locked_at = NULL, locked_by = NULL WHERE queue_id = :qid")
-                   ->execute([':err' => $errorMsg, ':qid' => $item->queue_id]);
-            }
-
-            // Domain-level rate pacing
-            if ($delayMicroseconds > 0) {
-                usleep($delayMicroseconds);
-            }
+            self::dispatchLockedQueueItem($item, $mailer, $suppressionModel, $db, $driver, $nowSql, $stats, $delayMicroseconds);
         }
 
         // Finalize completed campaigns if queue is now empty
@@ -614,31 +326,501 @@ class EmailQueueService {
         } catch (Throwable $e) {}
     }
 
-    private static function hasCampaignColumn(string $column): bool {
-        static $cols = null;
-        if ($cols === null) {
-            $cols = [];
+    private static array $schemaCache = [];
+
+    public static function resetSchemaCache(): void {
+        self::$schemaCache = [];
+    }
+
+    private static function hasTableColumn(string $table, string $column): bool {
+        if (!isset(self::$schemaCache[$table])) {
+            self::$schemaCache[$table] = [];
             try {
                 $db = Database::getInstance()->getConnection();
                 $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
                 if ($driver === 'sqlite') {
-                    $stmt = $db->query("PRAGMA table_info(campaigns_broadcast)");
+                    $stmt = $db->query("PRAGMA table_info({$table})");
                     if ($stmt) {
                         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                            $cols[$row['name']] = true;
+                            self::$schemaCache[$table][$row['name']] = true;
                         }
                     }
                 } else {
-                    $stmt = $db->query("SHOW COLUMNS FROM campaigns_broadcast");
+                    $stmt = $db->query("SHOW COLUMNS FROM {$table}");
                     if ($stmt) {
                         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                            $cols[$row['Field']] = true;
+                            self::$schemaCache[$table][$row['Field']] = true;
                         }
                     }
                 }
             } catch (Throwable $e) {}
         }
-        return isset($cols[$column]);
+        return isset(self::$schemaCache[$table][$column]);
+    }
+
+    private static function hasCampaignColumn(string $column): bool {
+        return self::hasTableColumn('campaigns_broadcast', $column);
+    }
+
+    private static function hasQueueColumn(string $column): bool {
+        return self::hasTableColumn('campaign_email_queue', $column);
+    }
+
+    private static function isMultiDomainDispatchPending(PDO $db, string $nowSql): bool {
+        if (!self::hasQueueColumn('assigned_domain')) {
+            return false;
+        }
+        try {
+            $hasRotCol = self::hasCampaignColumn('use_domain_rotation');
+            $rotSelect = $hasRotCol ? 'MAX(COALESCE(c.use_domain_rotation, 0)) AS has_rot' : '0 AS has_rot';
+            $sql = "SELECT COUNT(DISTINCT LOWER(COALESCE(NULLIF(q.assigned_domain, ''), SUBSTR(c.from_email, INSTR(c.from_email, '@') + 1)))) AS dom_cnt,
+                           {$rotSelect}
+                    FROM campaign_email_queue q
+                    JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
+                    WHERE q.status = 'pending' AND q.scheduled_at <= {$nowSql}
+                      AND c.status NOT IN ('paused', 'cancelled')";
+            $row = $db->query($sql)->fetch(PDO::FETCH_ASSOC);
+            if ($row && ((int)($row['dom_cnt'] ?? 0) > 1 || (int)($row['has_rot'] ?? 0) > 0)) {
+                return true;
+            }
+        } catch (Throwable $e) {}
+        return false;
+    }
+
+    private static function processMultiDomainBatch(int $batchSize, int $rateLimitPerSec, string $worker, PDO $db, string $nowSql): array {
+        $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $stats = [
+            'processed' => 0,
+            'sent' => 0,
+            'failed' => 0,
+            'suppressed' => 0,
+            'throttled' => 0
+        ];
+
+        $mailer = MailerFactory::getAdapter();
+        if ($mailer instanceof SmtpAdapter) {
+            $mktConfig = class_exists('EmailService') ? EmailService::getMarketingConfig() : ['enabled' => false];
+            if (empty($mktConfig['enabled']) || empty($mktConfig['host'])) {
+                $disabledErr = $mktConfig['error'] ?? 'Marketing SMTP is disabled or unconfigured in Global Settings. Delivery halted.';
+                $stats['error'] = $disabledErr;
+                return $stats;
+            }
+        }
+
+        $hasPacingCol = self::hasCampaignColumn('send_interval_seconds');
+        $pacingExpr = $hasPacingCol ? 'MIN(COALESCE(c.send_interval_seconds, 120))' : '120';
+
+        $dueDomains = $db->query("
+            SELECT LOWER(COALESCE(NULLIF(q.assigned_domain, ''), SUBSTR(c.from_email, INSTR(c.from_email, '@') + 1))) AS eff_domain,
+                   {$pacingExpr} AS interval_sec
+            FROM campaign_email_queue q
+            JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
+            WHERE q.status = 'pending' AND q.scheduled_at <= {$nowSql}
+              AND c.status NOT IN ('paused', 'cancelled')
+            GROUP BY eff_domain
+            ORDER BY MIN(q.priority) ASC, MIN(q.scheduled_at) ASC
+        ")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        if (empty($dueDomains)) {
+            return $stats;
+        }
+
+        $suppressionModel = new CampaignSuppression();
+        $delayMicroseconds = $rateLimitPerSec > 0 ? (int)(1000000 / $rateLimitPerSec) : 0;
+        $maxDispatch = max(1, $batchSize);
+        $minWait = 0;
+
+        foreach ($dueDomains as $domRow) {
+            if ($stats['sent'] >= $maxDispatch) {
+                break;
+            }
+            $dom = trim((string)($domRow['eff_domain'] ?? ''));
+            if ($dom === '') {
+                continue;
+            }
+
+            $intervalSec = max(MarketingSchedulerService::GLOBAL_INTERVAL_SECONDS, (int)($domRow['interval_sec'] ?? 120));
+            if (!MarketingSchedulerService::acquireDomainLock($dom, $worker, $db)) {
+                $minWait = ($minWait === 0) ? 5 : min($minWait, 5);
+                continue;
+            }
+
+            try {
+                $domWait = MarketingSchedulerService::getSecondsUntilNextDomainDispatch($dom, $intervalSec, $db);
+                if ($domWait > 0) {
+                    $minWait = ($minWait === 0) ? $domWait : min($minWait, $domWait);
+                    continue;
+                }
+
+                $lockedId = self::lockNextQueueItemForDomain($dom, $worker, $db, $nowSql);
+                if ($lockedId === null) {
+                    continue;
+                }
+
+                $items = self::fetchLockedQueueItems([$lockedId], $db);
+                foreach ($items as $item) {
+                    self::dispatchLockedQueueItem($item, $mailer, $suppressionModel, $db, $driver, $nowSql, $stats, $delayMicroseconds);
+                }
+            } finally {
+                MarketingSchedulerService::releaseDomainLock($dom, $worker, $db);
+            }
+        }
+
+        self::checkAndMarkCompletedCampaigns();
+
+        if ($stats['sent'] === 0 && $stats['processed'] === 0 && $minWait > 0) {
+            $stats['throttled'] = 1;
+            $stats['wait_seconds'] = $minWait;
+            $stats['reason'] = "Per-domain 120-second intervals active (next domain ready in {$minWait}s)";
+        }
+
+        return $stats;
+    }
+
+    private static function lockNextQueueItemForDomain(string $domain, string $worker, PDO $db, string $nowSql): ?int {
+        $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+        try {
+            $staleThreshold = ($driver === 'sqlite') ? "datetime('now', '-5 minutes')" : "DATE_SUB(UTC_TIMESTAMP(), INTERVAL 5 MINUTE)";
+            $db->exec("UPDATE campaign_email_queue SET status = 'pending', locked_at = NULL, locked_by = NULL WHERE status = 'processing' AND locked_at < {$staleThreshold}");
+        } catch (Throwable $e) {}
+
+        $domExpr = "LOWER(COALESCE(NULLIF(q.assigned_domain, ''), SUBSTR(c.from_email, INSTR(c.from_email, '@') + 1)))";
+        if ($driver === 'mysql') {
+            try {
+                $db->beginTransaction();
+                $stmt = $db->prepare("SELECT q.queue_id FROM campaign_email_queue q
+                                      JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
+                                      WHERE q.status = 'pending' AND q.scheduled_at <= UTC_TIMESTAMP()
+                                        AND c.status NOT IN ('paused', 'cancelled')
+                                        AND {$domExpr} = :dom
+                                      ORDER BY q.priority ASC, q.scheduled_at ASC
+                                      LIMIT 1 FOR UPDATE SKIP LOCKED");
+                $stmt->execute([':dom' => $domain]);
+                $qid = $stmt->fetchColumn();
+                if ($qid) {
+                    $db->prepare("UPDATE campaign_email_queue SET status = 'processing', locked_at = UTC_TIMESTAMP(), locked_by = :worker WHERE queue_id = :qid")
+                       ->execute([':worker' => $worker, ':qid' => $qid]);
+                    $db->commit();
+                    return (int)$qid;
+                }
+                $db->commit();
+                return null;
+            } catch (Throwable $e) {
+                if ($db->inTransaction()) {
+                    $db->rollBack();
+                }
+            }
+        }
+
+        $sel = $db->prepare("SELECT q.queue_id FROM campaign_email_queue q
+                             JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
+                             WHERE q.status = 'pending' AND q.scheduled_at <= {$nowSql}
+                               AND c.status NOT IN ('paused', 'cancelled')
+                               AND {$domExpr} = :dom
+                             ORDER BY q.priority ASC, q.scheduled_at ASC
+                             LIMIT 1");
+        $sel->execute([':dom' => $domain]);
+        $qid = $sel->fetchColumn();
+        if (!$qid) {
+            return null;
+        }
+        $up = $db->prepare("UPDATE campaign_email_queue SET status = 'processing', locked_at = {$nowSql}, locked_by = :worker WHERE queue_id = :qid AND status = 'pending'");
+        $up->execute([':worker' => $worker, ':qid' => $qid]);
+        return ($up->rowCount() > 0) ? (int)$qid : null;
+    }
+
+    private static function fetchLockedQueueItems(array $lockedItemIds, PDO $db): array {
+        $inClause = implode(',', array_map('intval', $lockedItemIds));
+        $hasWarmupCol = self::hasCampaignColumn('is_warmup_enabled');
+        $warmupSelect = $hasWarmupCol ? 'c.is_warmup_enabled,' : '1 as is_warmup_enabled,';
+        $hasPacingCol = self::hasCampaignColumn('send_interval_seconds');
+        $pacingSelect = $hasPacingCol ? 'c.send_interval_seconds,' : '120 as send_interval_seconds,';
+        $hasIntentCol = self::hasCampaignColumn('communication_intent');
+        $intentSelect = $hasIntentCol ? 'c.communication_intent,' : "'promotional' as communication_intent,";
+
+        $sql = "SELECT q.*, 
+                       r.email as recipient_email, 
+                       r.subject_variant, 
+                       r.unsubscribe_token,
+                       r.status as recipient_status,
+                       c.campaign_id,
+                       c.name as campaign_name,
+                       c.subject_a,
+                       c.subject_b,
+                       c.preheader,
+                       c.from_name,
+                       c.from_email,
+                       c.reply_to,
+                       c.html_content,
+                       c.plain_text_content,
+                       c.track_opens,
+                       c.track_clicks,
+                       {$warmupSelect}
+                       {$pacingSelect}
+                       {$intentSelect}
+                       c.status as campaign_status,
+                       c.bounced_count,
+                       c.complained_count,
+                       c.sent_count,
+                       cnt.first_name,
+                       cnt.last_name,
+                       cnt.company_name,
+                       cnt.custom_fields
+                FROM campaign_email_queue q
+                JOIN campaign_recipients r ON q.recipient_id = r.recipient_id
+                JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
+                LEFT JOIN campaign_contacts cnt ON r.contact_id = cnt.contact_id
+                WHERE q.queue_id IN ({$inClause})
+                ORDER BY q.priority ASC, q.scheduled_at ASC";
+
+        return $db->query($sql)->fetchAll(PDO::FETCH_OBJ) ?: [];
+    }
+
+    private static function dispatchLockedQueueItem(
+        object $item,
+        MailerAdapterInterface $mailer,
+        CampaignSuppression $suppressionModel,
+        PDO $db,
+        string $driver,
+        string $nowSql,
+        array &$stats,
+        int $delayMicroseconds
+    ): void {
+        $stats['processed']++;
+
+        $effectiveFromEmail = !empty($item->assigned_from_email) ? trim((string)$item->assigned_from_email) : trim((string)$item->from_email);
+        $effectiveFromName  = !empty($item->assigned_from_name) ? trim((string)$item->assigned_from_name) : trim((string)$item->from_name);
+        $effectiveReplyTo   = !empty($item->assigned_reply_to) ? trim((string)$item->assigned_reply_to) : ($item->reply_to ?? '');
+        $fromDomain = !empty($item->assigned_domain)
+            ? strtolower(trim((string)$item->assigned_domain))
+            : strtolower(trim((string)substr(strrchr($effectiveFromEmail, "@") ?: '', 1)));
+
+        try {
+            if ($item->campaign_status === CampaignBroadcast::STATUS_PAUSED || $item->campaign_status === CampaignBroadcast::STATUS_CANCELLED) {
+                self::unlockQueueItem((int)$item->queue_id);
+                return;
+            }
+
+            if (self::shouldAutoPauseCampaign($item)) {
+                self::autoPauseCampaign((int)$item->campaign_id, 'Deliverability safeguard: Bounce/Complaint threshold breached during sending.');
+                self::unlockQueueItem((int)$item->queue_id);
+                return;
+            }
+
+            if ($item->recipient_status === 'sent' || $item->recipient_status === 'delivered') {
+                $db->prepare("UPDATE campaign_email_queue SET status = 'sent', locked_at = NULL WHERE queue_id = :qid")
+                   ->execute([':qid' => $item->queue_id]);
+                return;
+            }
+
+            $cleanEmail = strtolower(trim($item->recipient_email));
+            if ($suppressionModel->isSuppressed($cleanEmail)) {
+                $stats['suppressed']++;
+                $db->prepare("UPDATE campaign_email_queue SET status = 'cancelled', last_error = 'Globally Suppressed', locked_at = NULL WHERE queue_id = :qid")
+                   ->execute([':qid' => $item->queue_id]);
+                $db->prepare("UPDATE campaign_recipients SET status = 'failed' WHERE recipient_id = :rid")
+                   ->execute([':rid' => $item->recipient_id]);
+                return;
+            }
+
+            $isWarmup = !isset($item->is_warmup_enabled) || (bool)$item->is_warmup_enabled;
+            if ($isWarmup && $fromDomain !== '') {
+                if (!WarmupScheduleService::canSend($fromDomain)) {
+                    $stats['throttled']++;
+                    $tomorrow = gmdate('Y-m-d 09:00:00', strtotime('+1 day'));
+                    $db->prepare("UPDATE campaign_email_queue SET status = 'pending', scheduled_at = :next, locked_at = NULL WHERE queue_id = :qid")
+                       ->execute([':next' => $tomorrow, ':qid' => $item->queue_id]);
+                    return;
+                }
+            }
+
+            $subject = ($item->subject_variant === 'B' && !empty($item->subject_b)) ? $item->subject_b : $item->subject_a;
+            $unsubToken = $item->unsubscribe_token ?: UnsubscribeService::generateToken((int)$item->campaign_id, (int)$item->recipient_id, $cleanEmail);
+            $unsubUrl = UnsubscribeService::buildUnsubscribeUrl($unsubToken, (int)$item->campaign_id);
+            $oneClickUrl = UnsubscribeService::buildOneClickUrl($unsubToken);
+
+            $contactData = [
+                'first_name' => $item->first_name,
+                'last_name' => $item->last_name,
+                'company_name' => $item->company_name,
+                'email' => $cleanEmail,
+                'custom_fields' => $item->custom_fields
+            ];
+            $context = [
+                'unsubscribe_url' => $unsubUrl,
+                'company_address' => 'Axiora Global Solutions, Cyber City, Hyderabad, India'
+            ];
+
+            $renderedHtml = CampaignTemplate::renderMergeTags($item->html_content, $contactData, $context);
+            $renderedPlain = CampaignTemplate::renderMergeTags($item->plain_text_content, $contactData, $context);
+            $renderedSubject = CampaignTemplate::renderMergeTags($subject, $contactData, $context);
+
+            $intent = $item->communication_intent ?? 'promotional';
+            $isPersonalStyle = ($intent === 'personal_style');
+            $isOperational = ($intent === 'operational');
+
+            $trackOpens = isset($item->track_opens) ? (bool)$item->track_opens : true;
+            $trackClicks = isset($item->track_clicks) ? (bool)$item->track_clicks : true;
+            if (!$isPersonalStyle && ($trackOpens || $trackClicks)) {
+                $renderedHtml = TrackingService::injectTracking($renderedHtml, $unsubToken, $trackOpens, $trackClicks);
+            }
+
+            if (!$isPersonalStyle && !$isOperational) {
+                $hasAddressInRendered = (stripos($renderedHtml, 'Cyber City') !== false ||
+                                         stripos($renderedHtml, 'Hyderabad') !== false ||
+                                         preg_match('/\b(?:suite|street|road|st|ave|blvd|lane|floor|building|box|city|india|usa|state|pin|zip)\b/i', $renderedHtml));
+                if (!$hasAddressInRendered && !empty($context['company_address'])) {
+                    $complianceFooter = '<div style="margin-top:24px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:12px;color:#718096;text-align:center;">'
+                        . htmlspecialchars($context['company_address'])
+                        . ' | <a href="' . htmlspecialchars($unsubUrl) . '" style="color:#4a5568;text-decoration:underline;">Unsubscribe</a>'
+                        . '</div>';
+                    if (stripos($renderedHtml, '</body>') !== false) {
+                        $renderedHtml = str_ireplace('</body>', $complianceFooter . '</body>', $renderedHtml);
+                    } else {
+                        $renderedHtml .= $complianceFooter;
+                    }
+                }
+            }
+
+            if ($isPersonalStyle) {
+                $headers = [];
+            } else {
+                $headers = [
+                    'Feedback-ID' => "camp_{$item->campaign_id}:raptor:{$fromDomain}",
+                    'X-Campaign-ID' => (string)$item->campaign_id,
+                    'X-Recipient-ID' => (string)$item->recipient_id
+                ];
+                if (!$isOperational) {
+                    $headers['List-Unsubscribe'] = "<{$oneClickUrl}>";
+                    $headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+                }
+            }
+
+            $messagePayload = [
+                'to' => $cleanEmail,
+                'to_name' => trim(($item->first_name ?? '') . ' ' . ($item->last_name ?? '')),
+                'from_email' => $effectiveFromEmail,
+                'from_name' => $effectiveFromName,
+                'reply_to' => $effectiveReplyTo,
+                'subject' => $renderedSubject,
+                'html' => $renderedHtml,
+                'text' => $renderedPlain,
+                'headers' => $headers
+            ];
+
+            $result = $mailer->send($messagePayload);
+
+            if ($result->isSuccess()) {
+                $stats['sent']++;
+                if ($fromDomain !== '') {
+                    WarmupScheduleService::recordSend($fromDomain);
+                }
+
+                if (class_exists('MarketingSchedulerService')) {
+                    if ($fromDomain !== '') {
+                        MarketingSchedulerService::recordDomainDispatch(
+                            $fromDomain,
+                            (int)$item->campaign_id,
+                            (int)$item->recipient_id,
+                            $cleanEmail,
+                            $result->getMessageId(),
+                            $db
+                        );
+                    }
+                    MarketingSchedulerService::recordGlobalDispatch(
+                        (int)$item->campaign_id,
+                        (int)$item->recipient_id,
+                        $cleanEmail,
+                        $result->getMessageId(),
+                        $db
+                    );
+                }
+
+                $provMsgId = $result->getMessageId();
+                try {
+                    $db->prepare("UPDATE campaign_email_queue 
+                                  SET status = 'sent', dispatched_at = {$nowSql}, provider_response = :resp, locked_at = NULL, locked_by = NULL 
+                                  WHERE queue_id = :qid")
+                       ->execute([':resp' => $provMsgId, ':qid' => $item->queue_id]);
+                } catch (Throwable $t) {
+                    $db->prepare("UPDATE campaign_email_queue SET status = 'sent', locked_at = NULL, locked_by = NULL WHERE queue_id = :qid")
+                       ->execute([':qid' => $item->queue_id]);
+                }
+
+                $db->prepare("UPDATE campaign_recipients 
+                              SET status = 'sent', sent_at = {$nowSql} 
+                              WHERE recipient_id = :rid")
+                   ->execute([':rid' => $item->recipient_id]);
+
+                $db->prepare("UPDATE campaigns_broadcast 
+                              SET sent_count = sent_count + 1, status = CASE WHEN status = 'queued' THEN 'sending' ELSE status END 
+                              WHERE campaign_id = :cid")
+                   ->execute([':cid' => $item->campaign_id]);
+
+                self::logQueueEvent((int)$item->campaign_id, (int)$item->recipient_id, 'sent', [
+                    'provider_message_id' => $result->getMessageId(),
+                    'provider' => $mailer->getName(),
+                    'from_email' => $effectiveFromEmail,
+                    'domain' => $fromDomain
+                ]);
+            } else {
+                $stats['failed']++;
+                $errorMsg = $result->getErrorMessage();
+                $stats['last_error'] = $errorMsg;
+                $isTransient = $result->isTransient();
+                $newAttempts = (int)$item->attempts + 1;
+
+                if ($isTransient && $newAttempts < (int)$item->max_attempts) {
+                    $delayMinutes = match ($newAttempts) {
+                        1 => 5,
+                        2 => 30,
+                        default => 120
+                    };
+                    $nextTry = ($driver === 'sqlite')
+                        ? date('Y-m-d H:i:s', strtotime("+{$delayMinutes} minutes"))
+                        : gmdate('Y-m-d H:i:s', strtotime("+{$delayMinutes} minutes"));
+
+                    try {
+                        $db->prepare("UPDATE campaign_email_queue 
+                                      SET status = 'pending', attempts = :att, scheduled_at = :next, last_error = :err, provider_response = :resp, locked_at = NULL 
+                                      WHERE queue_id = :qid")
+                           ->execute([':att' => $newAttempts, ':next' => $nextTry, ':err' => $errorMsg, ':resp' => $errorMsg, ':qid' => $item->queue_id]);
+                    } catch (Throwable $t) {
+                        $db->prepare("UPDATE campaign_email_queue 
+                                      SET status = 'pending', attempts = :att, scheduled_at = :next, last_error = :err, locked_at = NULL 
+                                      WHERE queue_id = :qid")
+                           ->execute([':att' => $newAttempts, ':next' => $nextTry, ':err' => $errorMsg, ':qid' => $item->queue_id]);
+                    }
+                } else {
+                    try {
+                        $db->prepare("UPDATE campaign_email_queue 
+                                      SET status = 'failed', attempts = :att, last_error = :err, provider_response = :resp, locked_at = NULL 
+                                      WHERE queue_id = :qid")
+                           ->execute([':att' => $newAttempts, ':err' => $errorMsg, ':resp' => $errorMsg, ':qid' => $item->queue_id]);
+                    } catch (Throwable $t) {
+                        $db->prepare("UPDATE campaign_email_queue 
+                                      SET status = 'failed', attempts = :att, last_error = :err, locked_at = NULL 
+                                      WHERE queue_id = :qid")
+                           ->execute([':att' => $newAttempts, ':err' => $errorMsg, ':qid' => $item->queue_id]);
+                    }
+
+                    $db->prepare("UPDATE campaign_recipients 
+                                  SET status = 'failed', bounce_reason = :err 
+                                  WHERE recipient_id = :rid")
+                       ->execute([':err' => $errorMsg, ':rid' => $item->recipient_id]);
+                }
+            }
+        } catch (Throwable $itemErr) {
+            $stats['failed']++;
+            $errorMsg = $itemErr->getMessage();
+            $stats['last_error'] = $errorMsg;
+            $db->prepare("UPDATE campaign_email_queue SET status = 'failed', last_error = :err, locked_at = NULL, locked_by = NULL WHERE queue_id = :qid")
+               ->execute([':err' => $errorMsg, ':qid' => $item->queue_id]);
+        }
+
+        if ($delayMicroseconds > 0) {
+            usleep($delayMicroseconds);
+        }
     }
 }
 
