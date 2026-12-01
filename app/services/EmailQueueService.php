@@ -252,42 +252,52 @@ class EmailQueueService {
             $renderedPlain = CampaignTemplate::renderMergeTags($item->plain_text_content, $contactData, $context);
             $renderedSubject = CampaignTemplate::renderMergeTags($subject, $contactData, $context);
 
-            // Inject open tracking pixel and click tracking links if enabled
+            $intent = $item->communication_intent ?? 'promotional';
+            $isPersonalStyle = ($intent === 'personal_style');
+            $isOperational = ($intent === 'operational');
+
+            // Inject open tracking pixel and click tracking links for promotional/tracked mail.
+            // Personal-style outreach intentionally keeps direct HTTPS URLs without tracking redirects/pixels
+            // to maximize Primary Inbox placement.
             $trackOpens = isset($item->track_opens) ? (bool)$item->track_opens : true;
             $trackClicks = isset($item->track_clicks) ? (bool)$item->track_clicks : true;
-            if ($trackOpens || $trackClicks) {
+            if (!$isPersonalStyle && ($trackOpens || $trackClicks)) {
                 $renderedHtml = TrackingService::injectTracking($renderedHtml, $unsubToken, $trackOpens, $trackClicks);
             }
 
-            // Ensure CAN-SPAM / GDPR compliance physical postal address footer is included
-            $hasAddressInRendered = (stripos($renderedHtml, 'Cyber City') !== false ||
-                                     stripos($renderedHtml, 'Hyderabad') !== false ||
-                                     preg_match('/\b(?:suite|street|road|st|ave|blvd|lane|floor|building|box|city|india|usa|state|pin|zip)\b/i', $renderedHtml));
-            if (!$hasAddressInRendered && !empty($context['company_address'])) {
-                $complianceFooter = '<div style="margin-top:24px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:12px;color:#718096;text-align:center;">'
-                    . htmlspecialchars($context['company_address'])
-                    . ' | <a href="' . htmlspecialchars($unsubUrl) . '" style="color:#4a5568;text-decoration:underline;">Unsubscribe</a>'
-                    . '</div>';
-                if (stripos($renderedHtml, '</body>') !== false) {
-                    $renderedHtml = str_ireplace('</body>', $complianceFooter . '</body>', $renderedHtml);
-                } else {
-                    $renderedHtml .= $complianceFooter;
+            // Ensure CAN-SPAM / GDPR compliance physical postal address footer for promotional broadcasts
+            if (!$isPersonalStyle && !$isOperational) {
+                $hasAddressInRendered = (stripos($renderedHtml, 'Cyber City') !== false ||
+                                         stripos($renderedHtml, 'Hyderabad') !== false ||
+                                         preg_match('/\b(?:suite|street|road|st|ave|blvd|lane|floor|building|box|city|india|usa|state|pin|zip)\b/i', $renderedHtml));
+                if (!$hasAddressInRendered && !empty($context['company_address'])) {
+                    $complianceFooter = '<div style="margin-top:24px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:12px;color:#718096;text-align:center;">'
+                        . htmlspecialchars($context['company_address'])
+                        . ' | <a href="' . htmlspecialchars($unsubUrl) . '" style="color:#4a5568;text-decoration:underline;">Unsubscribe</a>'
+                        . '</div>';
+                    if (stripos($renderedHtml, '</body>') !== false) {
+                        $renderedHtml = str_ireplace('</body>', $complianceFooter . '</body>', $renderedHtml);
+                    } else {
+                        $renderedHtml .= $complianceFooter;
+                    }
                 }
             }
 
-            $isPersonalStyle = (($item->communication_intent ?? 'promotional') === 'personal_style');
+            // Construct headers cleanly according to communication intent
+            if ($isPersonalStyle) {
+                $headers = [];
+            } else {
+                $headers = [
+                    'Feedback-ID' => "camp_{$item->campaign_id}:raptor:{$fromDomain}",
+                    'X-Campaign-ID' => (string)$item->campaign_id,
+                    'X-Recipient-ID' => (string)$item->recipient_id
+                ];
 
-            // Construct RFC 8058 & anti-spam deliverability headers
-            $headers = [
-                'Feedback-ID' => "camp_{$item->campaign_id}:raptor:{$fromDomain}",
-                'X-Campaign-ID' => (string)$item->campaign_id,
-                'X-Recipient-ID' => (string)$item->recipient_id
-            ];
-
-            // Attach List-Unsubscribe for promotional broadcasts (exempting personal-style to land in Primary Inbox)
-            if (!$isPersonalStyle) {
-                $headers['List-Unsubscribe'] = "<{$oneClickUrl}>";
-                $headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+                // Attach List-Unsubscribe for promotional broadcasts
+                if (!$isOperational) {
+                    $headers['List-Unsubscribe'] = "<{$oneClickUrl}>";
+                    $headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+                }
             }
 
             $messagePayload = [
@@ -438,9 +448,11 @@ class EmailQueueService {
         if ($driver === 'mysql') {
             try {
                 $db->beginTransaction();
-                $stmt = $db->prepare("SELECT queue_id FROM campaign_email_queue 
-                                      WHERE status = 'pending' AND scheduled_at <= NOW() 
-                                      ORDER BY priority ASC, scheduled_at ASC 
+                $stmt = $db->prepare("SELECT q.queue_id FROM campaign_email_queue q
+                                      JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
+                                      WHERE q.status = 'pending' AND q.scheduled_at <= NOW()
+                                        AND c.status NOT IN ('paused', 'cancelled')
+                                      ORDER BY q.priority ASC, q.scheduled_at ASC
                                       LIMIT :lim FOR UPDATE SKIP LOCKED");
                 $stmt->bindValue(':lim', $limit, PDO::PARAM_INT);
                 $stmt->execute();
@@ -463,9 +475,11 @@ class EmailQueueService {
         $up = $db->prepare("UPDATE campaign_email_queue 
                             SET status = 'processing', locked_at = {$nowSql}, locked_by = :worker 
                             WHERE queue_id IN (
-                                SELECT queue_id FROM campaign_email_queue 
-                                WHERE status = 'pending' AND scheduled_at <= {$nowSql} 
-                                ORDER BY priority ASC, scheduled_at ASC 
+                                SELECT q.queue_id FROM campaign_email_queue q
+                                JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
+                                WHERE q.status = 'pending' AND q.scheduled_at <= {$nowSql}
+                                  AND c.status NOT IN ('paused', 'cancelled')
+                                ORDER BY q.priority ASC, q.scheduled_at ASC
                                 LIMIT :lim
                             )");
         $up->bindValue(':worker', $worker, PDO::PARAM_STR);

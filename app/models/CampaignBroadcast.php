@@ -218,8 +218,8 @@ class CampaignBroadcast extends Model {
             $plainTextContent = CampaignTemplate::htmlToPlainText($htmlContent);
         }
 
-        // Auto-attach compliance footer if missing in promotional/marketing emails
-        if ($communicationIntent !== 'operational') {
+        // Auto-attach compliance footer ONLY for promotional/marketing broadcasts (exempt personal_style & operational)
+        if ($communicationIntent === 'promotional') {
             $hasUnsubHtml = (strpos($htmlContent, '{{unsubscribe_url}}') !== false) ||
                             (stripos($htmlContent, 'unsubscribe') !== false && preg_match('/<a[^>]*href=[^>]*>.*?unsubscribe.*?<\/a>/is', $htmlContent));
             if (!$hasUnsubHtml && !empty($htmlContent)) {
@@ -509,8 +509,8 @@ class CampaignBroadcast extends Model {
             ];
         }
 
-        // Auto-ensure compliance unsubscribe and postal address footer on launch if missing
-        if (($camp->communication_intent ?? 'promotional') !== 'operational') {
+        // Auto-ensure compliance unsubscribe and postal address footer on launch ONLY for promotional broadcasts
+        if (($camp->communication_intent ?? 'promotional') === 'promotional') {
             $hasUnsub = (strpos($camp->html_content, '{{unsubscribe_url}}') !== false) ||
                         (stripos($camp->html_content, 'unsubscribe') !== false && preg_match('/<a[^>]*href=[^>]*>.*?unsubscribe.*?<\/a>/is', $camp->html_content));
             $hasAddress = (strpos($camp->html_content, '{{company_address}}') !== false) ||

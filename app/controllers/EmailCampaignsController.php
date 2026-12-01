@@ -433,11 +433,12 @@ class EmailCampaignsController extends Controller {
 
         $campaignId = (int)($_POST['campaign_id'] ?? 0);
         $testEmail = strtolower(trim($_POST['test_email'] ?? ''));
-        $campaign = $this->campaignModel->getById($campaignId);
+        $campaign = $campaignId > 0 ? $this->campaignModel->getById($campaignId) : null;
 
-        if (!$campaign) {
+        $liveHtml = trim((string)($_POST['html_content'] ?? ''));
+        if (!$campaign && empty($liveHtml)) {
             header('Content-Type: application/json');
-            echo json_encode(['success' => false, 'error' => 'Campaign not found']);
+            echo json_encode(['success' => false, 'error' => 'Campaign not found or content is empty.']);
             exit();
         }
 
@@ -446,6 +447,17 @@ class EmailCampaignsController extends Controller {
             echo json_encode(['success' => false, 'error' => 'Please provide a valid test recipient email address.']);
             exit();
         }
+
+        $effectiveHtml    = !empty($liveHtml) ? $_POST['html_content'] : ($campaign->html_content ?? '');
+        $effectivePlain   = !empty(trim((string)($_POST['plain_text_content'] ?? '')))
+            ? $_POST['plain_text_content']
+            : (!empty($liveHtml) ? CampaignTemplate::htmlToPlainText($effectiveHtml) : ($campaign->plain_text_content ?? ''));
+        $effectiveSubject = !empty(trim((string)($_POST['subject_a'] ?? ''))) ? trim($_POST['subject_a']) : ($campaign->subject_a ?? 'Test Campaign Email');
+        $effectiveFrom    = !empty(trim((string)($_POST['from_email'] ?? ''))) ? trim($_POST['from_email']) : ($campaign->from_email ?? 'contacts@axioraglobalsolutions.in');
+        $effectiveName    = !empty(trim((string)($_POST['from_name'] ?? ''))) ? trim($_POST['from_name']) : ($campaign->from_name ?? 'Axiora Global Solutions');
+        $effectiveReplyTo = !empty(trim((string)($_POST['reply_to'] ?? ''))) ? trim($_POST['reply_to']) : ($campaign->reply_to ?? 'contacts@axioraglobalsolutions.com');
+        $effectiveIntent  = trim((string)($_POST['communication_intent'] ?? ($campaign->communication_intent ?? 'promotional')));
+        $isPersonalStyle  = ($effectiveIntent === 'personal_style');
 
         // Render sample merge tags for test preview
         $sampleContact = [
@@ -460,12 +472,12 @@ class EmailCampaignsController extends Controller {
         $testUnsubUrl = UnsubscribeService::buildUnsubscribeUrl($testToken, $campaignId);
         $testOneClickUrl = UnsubscribeService::buildOneClickUrl($testToken);
 
-        $renderedHtml = CampaignTemplate::renderMergeTags($campaign->html_content, $sampleContact, [
+        $renderedHtml = CampaignTemplate::renderMergeTags($effectiveHtml, $sampleContact, [
             'unsubscribe_url' => $testUnsubUrl,
             'company_address' => 'Axiora Global Solutions, Cyber City, Hyderabad, India'
         ]);
 
-        $renderedPlain = CampaignTemplate::renderMergeTags($campaign->plain_text_content, $sampleContact, [
+        $renderedPlain = CampaignTemplate::renderMergeTags($effectivePlain, $sampleContact, [
             'unsubscribe_url' => $testUnsubUrl,
             'company_address' => 'Axiora Global Solutions, Cyber City, Hyderabad, India'
         ]);
@@ -477,21 +489,24 @@ class EmailCampaignsController extends Controller {
         $mailer = MailerFactory::getAdapter();
 
         try {
+            $headers = ($isPersonalStyle || $effectiveIntent === 'operational')
+                ? []
+                : [
+                    'X-Raptor-Test-Send' => '1',
+                    'List-Unsubscribe' => "<{$testOneClickUrl}>",
+                    'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click'
+                ];
+
             $messagePayload = [
                 'to' => $testEmail,
                 'to_name' => 'Test Recipient',
-                'from_email' => $campaign->from_email,
-                'from_name' => $campaign->from_name,
-                'reply_to' => $campaign->reply_to,
-                'subject' => '[TEST] ' . $campaign->subject_a,
+                'from_email' => $effectiveFrom,
+                'from_name' => $effectiveName,
+                'reply_to' => $effectiveReplyTo,
+                'subject' => ($isPersonalStyle ? $effectiveSubject : ('[TEST] ' . $effectiveSubject)),
                 'html' => $renderedHtml,
                 'text' => $renderedPlain,
-                'headers' => [
-                    'X-Raptor-Test-Send' => '1',
-                    'Precedence' => 'bulk',
-                    'List-Unsubscribe' => "<{$testOneClickUrl}>",
-                    'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click'
-                ]
+                'headers' => $headers
             ];
 
             $result = $mailer->send($messagePayload);
@@ -507,7 +522,7 @@ class EmailCampaignsController extends Controller {
             $sendError = $e->getMessage();
         }
 
-        if ($sent) {
+        if ($sent && $campaignId > 0 && $campaign) {
             // Record test send in campaign checklist
             $db = Database::getInstance()->getConnection();
             $db->prepare('UPDATE campaigns_broadcast 
@@ -1287,6 +1302,7 @@ PROMPT;
             $newId = $this->templateModel->saveTemplate([
                 'name' => $template->name . ' (Copy)',
                 'category' => $template->category,
+                'communication_intent' => $template->communication_intent ?? 'promotional',
                 'subject_default' => $template->subject_default,
                 'html_content' => $template->html_content,
                 'plain_text_content' => $template->plain_text_content

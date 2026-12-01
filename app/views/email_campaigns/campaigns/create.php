@@ -26,6 +26,7 @@
 
     <form method="POST" action="index.php?route=email_campaigns/campaignSave" id="campaign-form">
         <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+        <input type="hidden" name="template_id" id="camp_template_id" value="<?php echo htmlspecialchars((string)($campaign->template_id ?? '')); ?>">
         <?php if ($campaign): ?>
             <input type="hidden" name="campaign_id" value="<?php echo $campaign->campaign_id; ?>">
         <?php endif; ?>
@@ -229,11 +230,19 @@
                                 <button class="btn btn-outline-secondary btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown">
                                     <i class="fa-solid fa-file-import me-1"></i>Load Template
                                 </button>
-                                <ul class="dropdown-menu dropdown-menu-end">
+                                <ul class="dropdown-menu dropdown-menu-end" style="max-height: 360px; overflow-y: auto;">
                                     <?php foreach ($templates as $t): ?>
                                         <li>
-                                            <a class="dropdown-item btn-load-tpl" href="#" data-id="<?php echo $t->template_id; ?>" data-html="<?php echo htmlspecialchars($t->html_content); ?>" data-plain="<?php echo htmlspecialchars($t->plain_text_content); ?>">
-                                                <?php echo htmlspecialchars($t->name); ?>
+                                            <a class="dropdown-item btn-load-tpl d-flex justify-content-between align-items-center gap-2" href="#"
+                                               data-id="<?php echo $t->template_id; ?>"
+                                               data-subject="<?php echo htmlspecialchars($t->subject_default ?? ''); ?>"
+                                               data-intent="<?php echo htmlspecialchars($t->communication_intent ?? 'promotional'); ?>"
+                                               data-html="<?php echo htmlspecialchars($t->html_content); ?>"
+                                               data-plain="<?php echo htmlspecialchars($t->plain_text_content); ?>">
+                                                <span><?php echo htmlspecialchars($t->name); ?></span>
+                                                <?php if (($t->communication_intent ?? '') === 'personal_style'): ?>
+                                                    <span class="badge bg-success-subtle text-success" style="font-size:0.68rem;">Personal Inbox</span>
+                                                <?php endif; ?>
                                             </a>
                                         </li>
                                     <?php endforeach; ?>
@@ -315,7 +324,7 @@
                                             <i class="fa-solid fa-wand-magic-sparkles me-1"></i>Convert Text / Draft to Clean Email HTML
                                         </button>
                                     </div>
-                                    <textarea name="html_content" id="camp_html" rows="20" class="form-control font-monospace small" required><?php echo htmlspecialchars($campaign->html_content ?? CampaignTemplate::getPrebuiltTemplateAnnouncement()); ?></textarea>
+                                    <textarea name="html_content" id="camp_html" rows="20" class="form-control font-monospace small"><?php echo htmlspecialchars($campaign->html_content ?? CampaignTemplate::getPrebuiltTemplateAnnouncement()); ?></textarea>
                                     <div class="form-text small mt-1 text-muted"><i class="fa-solid fa-circle-info me-1"></i>Paste plain text or raw HTML above and click <strong>Convert Text to Clean Email HTML</strong> to auto-wrap it into a responsive, mobile-optimized template with RFC 8058 unsubscribe tags.</div>
                                 </div>
                             </div>
@@ -877,6 +886,24 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         const bodyContent = htmlLines.join('\n');
+        const intentEl = document.getElementById('communication_intent');
+        const intent = intentEl ? intentEl.value : 'promotional';
+
+        if (intent === 'personal_style') {
+            return `<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Message</title>
+</head>
+<body style="margin:0;padding:0;background-color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;">
+    <div style="max-width:640px;padding:16px 8px;font-size:15px;line-height:1.65;color:#1e293b;">
+${bodyContent}
+    </div>
+</body>
+</html>`;
+        }
 
         return `<!DOCTYPE html>
 <html>
@@ -971,21 +998,48 @@ ${bodyContent}
         });
     }
 
-    // Load starter template  – also parse into visual blocks if possible
+    // Load starter template – sync HTML, plain text, subject, intent, and visual canvas cleanly
     document.querySelectorAll('.btn-load-tpl').forEach(item => {
         item.addEventListener('click', function(e) {
             e.preventDefault();
-            const html  = this.getAttribute('data-html');
-            const plain = this.getAttribute('data-plain');
+            const tplId   = this.getAttribute('data-id') || '';
+            const html    = this.getAttribute('data-html') || '';
+            const plain   = this.getAttribute('data-plain') || '';
+            const subject = this.getAttribute('data-subject') || '';
+            const intent  = this.getAttribute('data-intent') || '';
+
+            const tplIdInput = document.getElementById('camp_template_id');
+            if (tplIdInput) tplIdInput.value = tplId;
+
             htmlArea.value  = html;
             plainArea.value = plain;
+
+            if (subject && subjectA) {
+                subjectA.value = subject;
+                evaluateSubjectA();
+            }
+
+            const intentEl = document.getElementById('communication_intent');
+            if (intent && intentEl) {
+                intentEl.value = intent;
+            }
+
             updateCampPreview();
-            // Try to seed visual canvas from loaded template HTML
-            if (typeof veParseHtmlToBlocks === 'function') {
-                const parsed = veParseHtmlToBlocks(html);
-                if (parsed && parsed.length) {
-                    emailBlocks = parsed;
-                    veRenderCanvas();
+
+            // Seed visual canvas if block-based, or reset cleanly so stale blocks don't overwrite personal templates
+            let parsed = [];
+            if (typeof window.veParseHtmlToBlocks === 'function') {
+                parsed = window.veParseHtmlToBlocks(html) || [];
+            }
+            if (typeof window.veResetBlocks === 'function') {
+                window.veResetBlocks(parsed);
+            }
+
+            // Switch to HTML Source tab for clean personal templates so content is immediately visible
+            if (!parsed || parsed.length === 0) {
+                const htmlTabBtn = document.getElementById('c-html-tab');
+                if (htmlTabBtn && window.bootstrap && bootstrap.Tab) {
+                    new bootstrap.Tab(htmlTabBtn).show();
                 }
             }
         });
@@ -1160,6 +1214,11 @@ ${bodyContent}
     }
 
     function ensureComplianceFooter() {
+        const intentEl = document.getElementById('communication_intent');
+        const intent = intentEl ? intentEl.value : 'promotional';
+        if (intent === 'personal_style' || intent === 'operational') {
+            return; // Personal-style 1-to-1 correspondence & operational notices omit bulk unsubscribe footers
+        }
         if (htmlArea && htmlArea.value && htmlArea.value.trim()) {
             const val = htmlArea.value.trim();
             if (!val.includes('{{unsubscribe_url}}') && !val.toLowerCase().includes('unsubscribe')) {
@@ -1184,7 +1243,20 @@ ${bodyContent}
 
     const campaignFormEl = document.getElementById('campaign-form');
     if (campaignFormEl) {
-        campaignFormEl.addEventListener('submit', function() {
+        campaignFormEl.addEventListener('submit', function(e) {
+            if (htmlArea && !htmlArea.value.trim() && plainArea && plainArea.value.trim()) {
+                htmlArea.value = convertRawTextToEmailHtml(plainArea.value);
+                updateCampPreview();
+            }
+            if (htmlArea && !htmlArea.value.trim()) {
+                e.preventDefault();
+                const htmlTabBtn = document.getElementById('c-html-tab');
+                if (htmlTabBtn && window.bootstrap && bootstrap.Tab) {
+                    new bootstrap.Tab(htmlTabBtn).show();
+                }
+                alert('Please enter email content or load a template before saving.');
+                return;
+            }
             ensureComplianceFooter();
         });
     }
@@ -2022,8 +2094,14 @@ ${bodyContent}
             return blocks;
         }
 
-        // Expose for btn-load-tpl handler
+        // Expose helpers for btn-load-tpl handler
         window.veParseHtmlToBlocks = veParseHtmlToBlocks;
+        window.veRenderCanvas = veRenderCanvas;
+        window.veResetBlocks = function(newBlocks) {
+            emailBlocks = Array.isArray(newBlocks) ? newBlocks : [];
+            veEditingId = null;
+            veRenderCanvas();
+        };
         window.emailBlocks = emailBlocks; // keep reference
 
         // ── Init: if editing an existing campaign, seed from stored HTML ───────

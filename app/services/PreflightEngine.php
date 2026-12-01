@@ -215,8 +215,8 @@ class RuleD004SuppressionExclusion implements MarketingRule {
  */
 class RuleD005OneClickHeaders implements MarketingRule {
     public function evaluate(PreflightContext $context): array {
-        if ($context->communicationIntent === 'operational') {
-            return []; // Essential operational notices are exempt from List-Unsubscribe bulk headers
+        if ($context->communicationIntent === 'operational' || $context->communicationIntent === 'personal_style') {
+            return []; // Personal-style 1-to-1 and operational notices omit bulk List-Unsubscribe headers
         }
 
         // Test simulation hook
@@ -244,7 +244,7 @@ class RuleD005OneClickHeaders implements MarketingRule {
  */
 class RuleD006UnsubscribeLink implements MarketingRule {
     public function evaluate(PreflightContext $context): array {
-        if ($context->communicationIntent === 'operational') {
+        if ($context->communicationIntent === 'operational' || $context->communicationIntent === 'personal_style') {
             return [];
         }
 
