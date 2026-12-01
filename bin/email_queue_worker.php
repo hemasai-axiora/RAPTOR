@@ -31,6 +31,7 @@ require_once __DIR__ . '/../app/services/UnsubscribeService.php';
 require_once __DIR__ . '/../app/services/WarmupScheduleService.php';
 require_once __DIR__ . '/../app/services/TrackingService.php';
 require_once __DIR__ . '/../app/services/EmailService.php';
+require_once __DIR__ . '/../app/services/MarketingSchedulerService.php';
 require_once __DIR__ . '/../app/services/EmailQueueService.php';
 
 // Load Mailers
@@ -90,6 +91,24 @@ do {
         gc_collect_cycles();
 
         if ($isOnce) {
+            // If cron landed just seconds before the 120s boundary (e.g. 1..20s remaining),
+            // wait cleanly and dispatch on the exact 120s mark instead of waiting another 60s cron tick.
+            if (empty($stats['sent']) && !empty($stats['throttled']) && !empty($stats['wait_seconds']) && (int)$stats['wait_seconds'] > 0 && (int)$stats['wait_seconds'] <= 20) {
+                $w = (int)$stats['wait_seconds'] + 1;
+                echo "[" . date('Y-m-d H:i:s') . "] Pacing boundary: waiting {$w}s for exact 120s slot...\n";
+                sleep($w);
+                $stats2 = EmailQueueService::processBatch($batchSize, $rateLimit, $workerId);
+                if (!empty($stats2['processed']) || !empty($stats2['sent'])) {
+                    echo sprintf(
+                        "[%s] Dispatch (Boundary Aligned): Processed: %d, Sent: %d, Failed: %d, Suppressed: %d\n",
+                        date('Y-m-d H:i:s'),
+                        $stats2['processed'],
+                        $stats2['sent'],
+                        $stats2['failed'],
+                        $stats2['suppressed']
+                    );
+                }
+            }
             break;
         }
 

@@ -198,11 +198,13 @@ class MarketingSchedulerService {
             }
         }
 
-        // 2. Check maximum scheduled_at among currently pending queue items across ALL campaigns
+        // 2. Check maximum scheduled_at among currently pending queue items across active campaigns
         try {
-            $sql = "SELECT MAX(scheduled_at) FROM campaign_email_queue WHERE status = 'pending'";
+            $sql = "SELECT MAX(q.scheduled_at) FROM campaign_email_queue q
+                    JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
+                    WHERE q.status = 'pending' AND c.status NOT IN ('paused', 'cancelled', 'failed', 'completed')";
             if ($excludeCampaignId !== null && $excludeCampaignId > 0) {
-                $sql .= " AND campaign_id != " . (int)$excludeCampaignId;
+                $sql .= " AND q.campaign_id != " . (int)$excludeCampaignId;
             }
             $stmt = $db->query($sql);
             $maxPending = $stmt ? $stmt->fetchColumn() : null;
@@ -226,7 +228,8 @@ class MarketingSchedulerService {
     public static function acquireLock(string $workerId, ?PDO $pdo = null): bool {
         $db = self::getDb($pdo);
         $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
-        $staleThreshold = ($driver === 'sqlite') ? "datetime('now', '-2 minutes')" : "DATE_SUB(NOW(), INTERVAL 2 MINUTE)";
+        $nowSql = ($driver === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+        $staleThreshold = ($driver === 'sqlite') ? "datetime('now', '-2 minutes')" : "DATE_SUB(UTC_TIMESTAMP(), INTERVAL 2 MINUTE)";
 
         try {
             // Auto-recover stale locks
@@ -235,7 +238,7 @@ class MarketingSchedulerService {
                        WHERE is_locked = 1 AND locked_at < {$staleThreshold}");
 
             $stmt = $db->prepare("UPDATE campaign_global_dispatch_state 
-                                  SET is_locked = 1, locked_by = :worker, locked_at = " . (($driver === 'sqlite') ? "datetime('now')" : "NOW()") . " 
+                                  SET is_locked = 1, locked_by = :worker, locked_at = {$nowSql} 
                                   WHERE state_id = 1 AND is_locked = 0");
             $stmt->execute([':worker' => $workerId]);
             return $stmt->rowCount() > 0;

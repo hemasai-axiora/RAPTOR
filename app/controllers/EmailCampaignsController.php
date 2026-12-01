@@ -579,20 +579,29 @@ class EmailCampaignsController extends Controller {
         $res = $this->campaignModel->launchCampaign($campaignId, (int)($_SESSION['user_id'] ?? 0));
 
         if ($res['success']) {
-            // Process the first queued item immediately (non-bulk safe dispatch)
+            // Process the first queued item immediately if the global 120s window is open
             // Subsequent queued items are spaced 120 seconds apart according to scheduled_at
             $batchResult = EmailQueueService::processBatch(1, 1);
-            $dispatchedCount = $batchResult['sent'] ?? 0;
-            $failedCount = $batchResult['failed'] ?? 0;
-            $lastErr = $batchResult['last_error'] ?? null;
+            $dispatchedCount = (int)($batchResult['sent'] ?? 0);
+            $failedCount = (int)($batchResult['failed'] ?? 0);
+            $throttledCount = (int)($batchResult['throttled'] ?? 0);
+            $lastErr = $batchResult['last_error'] ?? ($batchResult['error'] ?? null);
 
             if ($dispatchedCount > 0 && $failedCount === 0) {
-                $_SESSION['flash_success'] = "Campaign verified & launched! 1st message dispatched safely via SMTP/SES. Remaining recipients are scheduled with strict 120s pacing (non-bulk delivery).";
+                $_SESSION['flash_success'] = "Campaign verified & launched! 1st message dispatched safely via SMTP/SES. Remaining recipients are scheduled with strict 120s pacing.";
             } elseif ($dispatchedCount > 0 && $failedCount > 0) {
                 $errNote = $lastErr ? " (Provider message: {$lastErr})" : "";
                 $_SESSION['flash_warning'] = "Campaign launched with partial delivery: {$dispatchedCount} message(s) dispatched, but {$failedCount} deferred/rejected by provider{$errNote}. Review Deliverability Health.";
+            } elseif ($failedCount === 0 && empty($batchResult['error'])) {
+                // Global 120s scheduler throttled immediate dispatch or scheduled behind an active queue slot
+                $waitSec = (int)($batchResult['wait_seconds'] ?? 0);
+                if ($waitSec <= 0 && class_exists('MarketingSchedulerService')) {
+                    $waitSec = MarketingSchedulerService::getSecondsUntilNextDispatch();
+                }
+                $waitNote = $waitSec > 0 ? " ({$waitSec}s remaining until next dispatch)" : "";
+                $_SESSION['flash_success'] = "Campaign verified & queued! Global 120-second scheduler is active{$waitNote} — emails will dispatch automatically in 120s intervals.";
             } else {
-                // 0 dispatched, all failed
+                // 0 dispatched and an actual SMTP/provider failure occurred
                 $errNote = $lastErr ? ": {$lastErr}" : " - recipient messages rejected or deferred by provider";
                 $_SESSION['flash_error'] = "Campaign was launched, but email dispatch failed{$errNote}. Please verify your SMTP credentials in Settings > Marketing SMTP.";
             }

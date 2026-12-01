@@ -796,7 +796,7 @@ HTML;
                 'name' => 'Workshop Registration Invitation (Startup & Business Workshop)',
                 'category' => 'personal',
                 'intent' => 'personal_style',
-                'subject_default' => 'Invitation: Startup & Business Workshop — From Idea Validation to Scale',
+                'subject_default' => 'Personal Invitation: Startup & Business Session — From Idea Validation to Scale',
                 'html' => self::getPersonalTemplateWorkshopInvite()
             ]
         ];
@@ -1017,56 +1017,49 @@ HTML;
 <head>
   <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Startup &amp; Business Workshop — From Idea Validation to Scale</title>
+  <title>Startup &amp; Business Session — From Idea Validation to Scale</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b;">
   <div style="max-width: 640px; padding: 16px 8px; font-size: 15px; line-height: 1.65; color: #1e293b;">
-    <p style="margin-top: 0;">Hi {{first_name|Aspiring Founder}},</p>
+    <p style="margin-top: 0;">Hi {{first_name|there}},</p>
 
-    <p>Every great business begins with a dream. But without the right direction, even a great idea can remain just a dream.</p>
+    <p>Every great business begins with a strong vision, yet without structured direction even promising ideas can struggle to gain real traction.</p>
 
-    <p>Are you facing any of these challenges?</p>
+    <p>If you are currently working through any of these questions:</p>
     <ul style="padding-left: 20px; margin: 0 0 16px;">
-      <li style="margin-bottom: 5px;">Want to start a business but unsure how to begin?</li>
-      <li style="margin-bottom: 5px;">Have a business idea but unsure whether it will work?</li>
-      <li style="margin-bottom: 5px;">Concerned about investing your hard-earned capital?</li>
-      <li style="margin-bottom: 5px;">Operating a business but looking to attract more customers?</li>
-      <li style="margin-bottom: 5px;">Looking for structured guidance to move forward?</li>
+      <li style="margin-bottom: 5px;">Looking to start a venture and mapping out the right first steps</li>
+      <li style="margin-bottom: 5px;">Testing whether a business concept has genuine market demand</li>
+      <li style="margin-bottom: 5px;">Carefully planning capital before committing major investments</li>
+      <li style="margin-bottom: 5px;">Operating an early business and seeking predictable customer growth</li>
+      <li style="margin-bottom: 5px;">Looking for structured mentorship on what stage to focus on next</li>
     </ul>
 
-    <p>If so, this complimentary session is designed for you.</p>
+    <p>Our team at <strong>Axiora Global Solutions</strong> is hosting an interactive session: <strong>Startup &amp; Business Session — From Idea Validation to Scale</strong>.</p>
 
-    <p><strong>Axiora Global Solutions</strong> invites you to our <strong>Startup &amp; Business Workshop — From Idea Validation to Scale</strong> (free participation).</p>
-
-    <p>Every startup &amp; business journey has 10 critical stages. Understanding which stage you are in determines what comes next.</p>
-
-    <p style="font-weight: 600; margin: 18px 0 8px;">What Will You Learn?</p>
-    <ol style="padding-left: 20px; margin: 0 0 16px;">
-      <li style="margin-bottom: 5px;">Validate your startup or business idea before investing.</li>
-      <li style="margin-bottom: 5px;">Understand your market, customers, and competitors.</li>
-      <li style="margin-bottom: 5px;">Plan your finances, capital, and business model.</li>
-      <li style="margin-bottom: 5px;">Turn your concept into an actionable business plan.</li>
-      <li style="margin-bottom: 5px;">Explore practical ways to attract customers and scale your venture.</li>
-      <li style="margin-bottom: 5px;">Identify your current business stage and the next steps to consider.</li>
+    <p>Every venture moves through 10 distinct stages. During this practical walkthrough, we will share frameworks to help you:</p>
+    <ol style="padding-left: 20px; margin: 0 0 18px;">
+      <li style="margin-bottom: 5px;">Validate your concept and customer problem before heavy build-out.</li>
+      <li style="margin-bottom: 5px;">Evaluate your target audience, real demand, and market positioning.</li>
+      <li style="margin-bottom: 5px;">Structure your financial runway, capital budget, and business model.</li>
+      <li style="margin-bottom: 5px;">Translate ideas into a clear, actionable execution roadmap.</li>
+      <li style="margin-bottom: 5px;">Build repeatable channels for customer acquisition and revenue growth.</li>
+      <li style="margin-bottom: 5px;">Identify your current business stage and prioritize your immediate next steps.</li>
     </ol>
 
-    <p>Whether you are a student, working professional, aspiring entrepreneur, startup founder, or business owner, this workshop will introduce a practical roadmap to help you make informed business decisions.</p>
+    <p>Whether you are a student, working professional, aspiring entrepreneur, startup founder, or business owner, the discussion provides a realistic roadmap for more confident decision-making.</p>
 
-    <p>You don't need to have all the answers. You just need clarity on how to start.</p>
+    <!-- Relatable Program Access Banner Card (subtle editorial styling, avoids ad/promotional CTA buttons) -->
+    <div style="margin: 22px 0; padding: 16px 18px; background-color: #f8fafc; border-left: 3px solid #0f172a; border-radius: 4px;">
+      <p style="margin: 0 0 10px 0; font-weight: 600; color: #0f172a; font-size: 14px;">Session Access &amp; Founders Network</p>
+      <p style="margin: 0 0 8px 0; font-size: 14px; color: #334155;">
+        &#8226; <strong>Attendee Confirmation:</strong> <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">Share your details via our attendee sheet</a> to reserve your slot.
+      </p>
+      <p style="margin: 0; font-size: 14px; color: #334155;">
+        &#8226; <strong>Founders Discussion Group:</strong> <a href="https://chat.whatsapp.com/LXAaBAkSmNy15ri3bRgNhM" target="_blank" style="color: #1e40af; text-decoration: underline;">Connect with fellow founders on WhatsApp</a> for session updates and notes.
+      </p>
+    </div>
 
-    <p style="margin: 18px 0;">
-      <strong>Workshop Registration:</strong> <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #2563eb; text-decoration: underline;">Register for the Workshop</a>
-    </p>
-
-    <p>Someone you know might also benefit from structured guidance — feel free to forward this note to friends, colleagues, future entrepreneurs, startup founders, or business owners.</p>
-
-    <p style="margin: 16px 0;">
-      <strong>Join Our Founders WhatsApp Community</strong><br />
-      Get entrepreneurship insights, business learning, and future workshop updates:<br />
-      <a href="https://chat.whatsapp.com/LXAaBAkSmNy15ri3bRgNhM" target="_blank" style="color: #2563eb; text-decoration: underline;">Join the Founders Community on WhatsApp</a>
-    </p>
-
-    <p><em>Your Dream. Your Business. Your Next Step Starts Here.</em></p>
+    <p>Feel free to share this note with colleagues or fellow founders who might find it helpful. If you have any questions about the agenda or timing, just reply directly to this email.</p>
 
     <p style="margin-top: 24px;">
       Best regards,<br />

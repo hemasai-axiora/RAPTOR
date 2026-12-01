@@ -552,6 +552,16 @@ $assertCondition(strpos($pHtml, 'campaign_tracking/open') === false, 'Personal-s
 $assertCondition(strpos($pHtml, 'campaign_tracking/click') === false, 'Personal-style dispatch preserves direct HTTPS links without redirect wrappers');
 $assertCondition(strpos($pHtml, 'https://forms.office.com/r/zGPmq1YAaJ') !== false, 'Personal-style dispatch preserves direct workshop registration URL');
 
+// Verify Migration 0074 updates Workshop template cleanly & lock mutex blocks concurrent workers
+require __DIR__ . '/../migrations/0074_update_workshop_personal_inbox_template.php';
+$updatedWs = $testDb->query("SELECT * FROM campaign_templates WHERE name = 'Workshop Registration Invitation (Startup & Business Workshop)' LIMIT 1")->fetch(PDO::FETCH_OBJ);
+$assertCondition($updatedWs && strpos($updatedWs->html_content, 'Session Access') !== false, 'Migration 0074 applies editorial Session Access card formatting to Workshop template');
+
+$testDb->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now', '-125 seconds'), is_locked = 1, locked_by = 'worker_other', locked_at = datetime('now') WHERE state_id = 1");
+$concurrentRes = EmailQueueService::processBatch(1, 5, 'worker_competing');
+$assertCondition($concurrentRes['throttled'] === 1 && $concurrentRes['sent'] === 0, 'Global mutex prevents competing concurrent workers from double-sending within 120s');
+$testDb->exec("UPDATE campaign_global_dispatch_state SET is_locked = 0, locked_by = NULL, locked_at = NULL WHERE state_id = 1");
+
 echo "\n====================================================================\n";
 echo "  SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";

@@ -110,15 +110,15 @@ $stats = $stats ?? [
             </div>
             <div class="d-flex align-items-center gap-2">
                 <?php if (($monitoring['sending_status'] ?? 'idle') === 'pacing'): ?>
-                    <span class="badge bg-warning-subtle text-warning border border-warning-subtle rounded-pill px-3 py-1.5 fw-semibold">
-                        <i class="fa-solid fa-hourglass-half fa-spin me-1"></i>Pacing: <?php echo (int)($monitoring['seconds_until_next'] ?? 0); ?>s remaining
+                    <span id="pacing-status-pill" data-remaining="<?php echo (int)($monitoring['seconds_until_next'] ?? 0); ?>" data-pending="<?php echo (int)($monitoring['emails_pending'] ?? 0); ?>" class="badge bg-warning-subtle text-warning border border-warning-subtle rounded-pill px-3 py-1.5 fw-semibold">
+                        <i class="fa-solid fa-hourglass-half fa-spin me-1"></i>Pacing: <span id="pacing-seconds-val"><?php echo (int)($monitoring['seconds_until_next'] ?? 0); ?></span>s remaining
                     </span>
                 <?php elseif (($monitoring['sending_status'] ?? 'idle') === 'dispatching'): ?>
-                    <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-1.5 fw-semibold">
+                    <span id="pacing-status-pill" data-remaining="0" data-pending="<?php echo (int)($monitoring['emails_pending'] ?? 0); ?>" class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-1.5 fw-semibold">
                         <i class="fa-solid fa-bolt me-1"></i>Slot Ready / Dispatching
                     </span>
                 <?php else: ?>
-                    <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle rounded-pill px-3 py-1.5 fw-semibold">
+                    <span id="pacing-status-pill" data-remaining="0" data-pending="0" class="badge bg-secondary-subtle text-secondary border border-secondary-subtle rounded-pill px-3 py-1.5 fw-semibold">
                         <i class="fa-solid fa-check me-1"></i>Queue Idle
                     </span>
                 <?php endif; ?>
@@ -637,3 +637,27 @@ $stats = $stats ?? [
         color: #4f46e5 !important;
     }
 </style>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const pill = document.getElementById('pacing-status-pill');
+    const secVal = document.getElementById('pacing-seconds-val');
+    if (!pill) return;
+
+    let remaining = parseInt(pill.getAttribute('data-remaining') || '0', 10);
+    const pending = parseInt(pill.getAttribute('data-pending') || '0', 10);
+    if (pending <= 0) return;
+
+    const timer = setInterval(function() {
+        if (remaining > 0) {
+            remaining--;
+            if (secVal) secVal.textContent = remaining;
+            if (remaining === 0) {
+                pill.className = 'badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-1.5 fw-semibold';
+                pill.innerHTML = '<i class="fa-solid fa-bolt me-1"></i>Slot Ready — Dispatching...';
+                setTimeout(function() { window.location.reload(); }, 4000);
+            }
+        }
+    }, 1000);
+});
+</script>
