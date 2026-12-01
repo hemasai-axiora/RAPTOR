@@ -113,10 +113,21 @@ do {
         }
 
         // In daemon mode:
-        // If an email was sent, wait the mandatory 120-second interval before dispatching the next item
+        // Wait for the next ready domain interval (adaptive across multi-domain pools, 120s max)
         if ($stats['sent'] > 0) {
-            echo "[" . date('Y-m-d H:i:s') . "] Pacing: Waiting 120 seconds before next scheduled email dispatch...\n";
-            sleep(120);
+            $sleepInterval = 120;
+            if (class_exists('MarketingSchedulerService')) {
+                $telemetry = MarketingSchedulerService::getDomainPacingTelemetry();
+                if (count($telemetry) > 1) {
+                    $minDomainWait = 120;
+                    foreach ($telemetry as $dt) {
+                        $minDomainWait = min($minDomainWait, (int)($dt['seconds_until_next'] ?? 120));
+                    }
+                    $sleepInterval = max($sleepSec, min(120, $minDomainWait));
+                }
+            }
+            echo "[" . date('Y-m-d H:i:s') . "] Pacing: Waiting {$sleepInterval}s before next domain slot...\n";
+            sleep($sleepInterval);
         } elseif (!empty($stats['wait_seconds']) && $stats['wait_seconds'] > 0) {
             // Wait remaining seconds of global interval
             $w = min(120, max(1, (int)$stats['wait_seconds']));

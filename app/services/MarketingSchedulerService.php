@@ -367,6 +367,8 @@ class MarketingSchedulerService {
             $recentLogs = $db->query($sql)->fetchAll(PDO::FETCH_ASSOC) ?: [];
         } catch (Throwable $e) {}
 
+        $domainTelemetry = self::getDomainPacingTelemetry($db);
+
         return [
             'total_recipients'       => $totalRecipients,
             'emails_sent'            => $totalSent,
@@ -380,7 +382,263 @@ class MarketingSchedulerService {
             'seconds_until_next'     => $secondsUntilNext,
             'sending_status'         => $sendingStatus,
             'interval_seconds'       => self::GLOBAL_INTERVAL_SECONDS,
-            'recent_logs'            => $recentLogs
+            'recent_logs'            => $recentLogs,
+            'domain_telemetry'       => $domainTelemetry,
+            'active_domain_count'    => count($domainTelemetry)
         ];
+    }
+
+    // =========================================================================
+    // PER-DOMAIN PARALLEL PACING & ATOMIC DOMAIN DISPATCH LOCKS
+    // =========================================================================
+
+    public static function normalizeDomain(string $domain): string {
+        $d = strtolower(trim($domain));
+        if (str_contains($d, '@')) {
+            $d = strtolower(trim((string)substr(strrchr($d, '@') ?: '', 1)));
+        }
+        return $d;
+    }
+
+    public static function getLastDomainDispatchedAt(string $domain, ?PDO $pdo = null): ?string {
+        $cleanDomain = self::normalizeDomain($domain);
+        if ($cleanDomain === '') {
+            return null;
+        }
+        $db = self::getDb($pdo);
+
+        try {
+            $stmt = $db->prepare("SELECT last_dispatched_at FROM campaign_domain_dispatch_state WHERE domain_name = :dom LIMIT 1");
+            $stmt->execute([':dom' => $cleanDomain]);
+            $val = $stmt->fetchColumn();
+            if ($val) {
+                return (string)$val;
+            }
+        } catch (Throwable $e) {}
+
+        try {
+            $stmt = $db->prepare("SELECT MAX(dispatched_at) FROM campaign_email_queue WHERE status = 'sent' AND LOWER(assigned_domain) = :dom");
+            $stmt->execute([':dom' => $cleanDomain]);
+            $val = $stmt->fetchColumn();
+            if ($val) {
+                return (string)$val;
+            }
+        } catch (Throwable $e) {}
+
+        return null;
+    }
+
+    public static function getSecondsUntilNextDomainDispatch(string $domain, int $intervalSeconds = self::GLOBAL_INTERVAL_SECONDS, ?PDO $pdo = null): int {
+        $interval = max(self::GLOBAL_INTERVAL_SECONDS, $intervalSeconds);
+        $lastSent = self::getLastDomainDispatchedAt($domain, $pdo);
+        if (!$lastSent) {
+            return 0;
+        }
+
+        $lastTimestamp = strtotime($lastSent . ' UTC');
+        if ($lastTimestamp === false) {
+            $lastTimestamp = strtotime($lastSent);
+        }
+
+        $elapsed = time() - (int)$lastTimestamp;
+        if ($elapsed >= $interval) {
+            return 0;
+        }
+        return max(0, $interval - $elapsed);
+    }
+
+    public static function canDispatchDomainNow(string $domain, int $intervalSeconds = self::GLOBAL_INTERVAL_SECONDS, ?PDO $pdo = null): bool {
+        return self::getSecondsUntilNextDomainDispatch($domain, $intervalSeconds, $pdo) === 0;
+    }
+
+    public static function acquireDomainLock(string $domain, string $workerId, ?PDO $pdo = null): bool {
+        $cleanDomain = self::normalizeDomain($domain);
+        if ($cleanDomain === '') {
+            return false;
+        }
+        $db = self::getDb($pdo);
+        $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $nowSql = ($driver === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+        $staleThreshold = ($driver === 'sqlite') ? "datetime('now', '-2 minutes')" : "DATE_SUB(UTC_TIMESTAMP(), INTERVAL 2 MINUTE)";
+
+        try {
+            if ($driver === 'sqlite') {
+                $db->prepare("INSERT OR IGNORE INTO campaign_domain_dispatch_state (domain_name, is_locked) VALUES (:dom, 0)")
+                   ->execute([':dom' => $cleanDomain]);
+            } else {
+                $db->prepare("INSERT INTO campaign_domain_dispatch_state (domain_name, is_locked) VALUES (:dom, 0) ON DUPLICATE KEY UPDATE domain_name = domain_name")
+                   ->execute([':dom' => $cleanDomain]);
+            }
+
+            $db->exec("UPDATE campaign_domain_dispatch_state SET is_locked = 0, locked_by = NULL, locked_at = NULL WHERE is_locked = 1 AND locked_at < {$staleThreshold}");
+
+            $stmt = $db->prepare("UPDATE campaign_domain_dispatch_state
+                                  SET is_locked = 1, locked_by = :worker, locked_at = {$nowSql}
+                                  WHERE domain_name = :dom AND is_locked = 0");
+            $stmt->execute([':worker' => $workerId, ':dom' => $cleanDomain]);
+            return $stmt->rowCount() > 0;
+        } catch (Throwable $e) {
+            return true;
+        }
+    }
+
+    public static function releaseDomainLock(string $domain, string $workerId, ?PDO $pdo = null): void {
+        $cleanDomain = self::normalizeDomain($domain);
+        if ($cleanDomain === '') {
+            return;
+        }
+        $db = self::getDb($pdo);
+        try {
+            $stmt = $db->prepare("UPDATE campaign_domain_dispatch_state
+                                  SET is_locked = 0, locked_by = NULL, locked_at = NULL
+                                  WHERE domain_name = :dom AND locked_by = :worker");
+            $stmt->execute([':dom' => $cleanDomain, ':worker' => $workerId]);
+        } catch (Throwable $e) {}
+    }
+
+    public static function recordDomainDispatch(
+        string $domain,
+        int $campaignId,
+        int $recipientId,
+        string $email,
+        ?string $providerResponse = null,
+        ?PDO $pdo = null
+    ): void {
+        $cleanDomain = self::normalizeDomain($domain);
+        if ($cleanDomain === '') {
+            return;
+        }
+        $db = self::getDb($pdo);
+        $nowUtc = gmdate('Y-m-d H:i:s');
+        $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+
+        try {
+            if ($driver === 'sqlite') {
+                $stmt = $db->prepare("
+                    INSERT INTO campaign_domain_dispatch_state
+                        (domain_name, last_dispatched_at, last_campaign_id, last_recipient_id, last_recipient_email, consecutive_sent_count, is_locked, locked_by, locked_at)
+                    VALUES
+                        (:dom, :now_ts, :cid, :rid, :email, 1, 0, NULL, NULL)
+                    ON CONFLICT(domain_name) DO UPDATE SET
+                        last_dispatched_at = :now_ts2,
+                        last_campaign_id = :cid2,
+                        last_recipient_id = :rid2,
+                        last_recipient_email = :email2,
+                        consecutive_sent_count = consecutive_sent_count + 1,
+                        is_locked = 0,
+                        locked_by = NULL,
+                        locked_at = NULL
+                ");
+                $stmt->execute([
+                    ':dom' => $cleanDomain, ':now_ts' => $nowUtc, ':cid' => $campaignId, ':rid' => $recipientId, ':email' => $email,
+                    ':now_ts2' => $nowUtc, ':cid2' => $campaignId, ':rid2' => $recipientId, ':email2' => $email
+                ]);
+            } else {
+                $stmt = $db->prepare("
+                    INSERT INTO campaign_domain_dispatch_state
+                        (domain_name, last_dispatched_at, last_campaign_id, last_recipient_id, last_recipient_email, consecutive_sent_count, is_locked, locked_by, locked_at)
+                    VALUES
+                        (:dom, :now_ts, :cid, :rid, :email, 1, 0, NULL, NULL)
+                    ON DUPLICATE KEY UPDATE
+                        last_dispatched_at = VALUES(last_dispatched_at),
+                        last_campaign_id = VALUES(last_campaign_id),
+                        last_recipient_id = VALUES(last_recipient_id),
+                        last_recipient_email = VALUES(last_recipient_email),
+                        consecutive_sent_count = consecutive_sent_count + 1,
+                        is_locked = 0,
+                        locked_by = NULL,
+                        locked_at = NULL
+                ");
+                $stmt->execute([
+                    ':dom' => $cleanDomain, ':now_ts' => $nowUtc, ':cid' => $campaignId, ':rid' => $recipientId, ':email' => $email
+                ]);
+            }
+        } catch (Throwable $e) {}
+    }
+
+    public static function calculateNextAvailableSlotForDomain(
+        string $domain,
+        ?int $excludeCampaignId = null,
+        int $intervalSeconds = self::GLOBAL_INTERVAL_SECONDS,
+        ?PDO $pdo = null
+    ): int {
+        $cleanDomain = self::normalizeDomain($domain);
+        $interval = max(self::GLOBAL_INTERVAL_SECONDS, $intervalSeconds);
+        $db = self::getDb($pdo);
+        $now = time();
+        $earliestSlot = $now;
+
+        $lastSent = self::getLastDomainDispatchedAt($cleanDomain, $db);
+        if ($lastSent) {
+            $lastTime = strtotime($lastSent . ' UTC') ?: strtotime($lastSent);
+            if ($lastTime && ($now - $lastTime) < $interval) {
+                $earliestSlot = $lastTime + $interval;
+            }
+        }
+
+        try {
+            $sql = "SELECT MAX(q.scheduled_at) FROM campaign_email_queue q
+                    JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
+                    WHERE q.status = 'pending'
+                      AND c.status NOT IN ('paused', 'cancelled', 'failed', 'completed')
+                      AND LOWER(COALESCE(NULLIF(q.assigned_domain, ''), SUBSTR(c.from_email, INSTR(c.from_email, '@') + 1))) = :dom";
+            if ($excludeCampaignId !== null && $excludeCampaignId > 0) {
+                $sql .= " AND q.campaign_id != " . (int)$excludeCampaignId;
+            }
+            $stmt = $db->prepare($sql);
+            $stmt->execute([':dom' => $cleanDomain]);
+            $maxPending = $stmt->fetchColumn();
+            if ($maxPending) {
+                $maxPendingTime = strtotime($maxPending . ' UTC') ?: strtotime($maxPending);
+                if ($maxPendingTime && $maxPendingTime >= $earliestSlot) {
+                    $earliestSlot = $maxPendingTime + $interval;
+                }
+            }
+        } catch (Throwable $e) {}
+
+        return max($now, $earliestSlot);
+    }
+
+    public static function getDomainPacingTelemetry(?PDO $pdo = null): array {
+        $db = self::getDb($pdo);
+        $domains = [];
+
+        try {
+            $rows = $db->query("SELECT domain_name, last_dispatched_at, consecutive_sent_count FROM campaign_domain_dispatch_state ORDER BY domain_name ASC")->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($rows as $r) {
+                $dom = self::normalizeDomain((string)$r['domain_name']);
+                if ($dom === '') continue;
+                $warmup = class_exists('WarmupScheduleService') ? WarmupScheduleService::getDailyStatus($dom) : ['stage' => 1, 'daily_cap' => 50, 'sent_today' => 0, 'remaining_today' => 50];
+                $domains[$dom] = [
+                    'domain_name'        => $dom,
+                    'last_sent_utc'      => $r['last_dispatched_at'],
+                    'seconds_until_next' => self::getSecondsUntilNextDomainDispatch($dom, self::GLOBAL_INTERVAL_SECONDS, $db),
+                    'warmup_stage'       => $warmup['stage'],
+                    'daily_cap'          => $warmup['daily_cap'],
+                    'sent_today'         => $warmup['sent_today'],
+                    'remaining_today'    => $warmup['remaining_today']
+                ];
+            }
+        } catch (Throwable $e) {}
+
+        try {
+            $poolRows = $db->query("SELECT DISTINCT domain_name FROM campaign_sender_pool WHERE is_active = 1 ORDER BY domain_name ASC")->fetchAll(PDO::FETCH_COLUMN);
+            foreach ($poolRows as $pDom) {
+                $dom = self::normalizeDomain((string)$pDom);
+                if ($dom === '' || isset($domains[$dom])) continue;
+                $warmup = class_exists('WarmupScheduleService') ? WarmupScheduleService::getDailyStatus($dom) : ['stage' => 1, 'daily_cap' => 50, 'sent_today' => 0, 'remaining_today' => 50];
+                $domains[$dom] = [
+                    'domain_name'        => $dom,
+                    'last_sent_utc'      => self::getLastDomainDispatchedAt($dom, $db),
+                    'seconds_until_next' => self::getSecondsUntilNextDomainDispatch($dom, self::GLOBAL_INTERVAL_SECONDS, $db),
+                    'warmup_stage'       => $warmup['stage'],
+                    'daily_cap'          => $warmup['daily_cap'],
+                    'sent_today'         => $warmup['sent_today'],
+                    'remaining_today'    => $warmup['remaining_today']
+                ];
+            }
+        } catch (Throwable $e) {}
+
+        return array_values($domains);
     }
 }

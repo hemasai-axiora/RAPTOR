@@ -613,6 +613,98 @@ $assertCondition(
     'Migration 0078 restores both session and WhatsApp links in fluid desktop layout with 0 D-008 warnings'
 );
 
+// -----------------------------------------------------------------------------
+// 11. Multi-Domain Sender Rotation & Parallel Per-Domain Pacing Verification
+// -----------------------------------------------------------------------------
+echo "\n--- 11. Multi-Domain Sender Rotation & Parallel Per-Domain Pacing ---\n";
+
+require_once __DIR__ . '/../app/models/CampaignDomain.php';
+$db = $testDb;
+require __DIR__ . '/../migrations/0079_multi_domain_rotation_and_per_domain_pacing.php';
+
+$domainModel = new CampaignDomain();
+$domainModel->addPoolSender('team@outreach-a.test', 'Axiora Team A', 'contacts@axioraglobalsolutions.com');
+$domainModel->addPoolSender('team@outreach-b.test', 'Axiora Team B', 'contacts@axioraglobalsolutions.com');
+$domainModel->addPoolSender('team@outreach-c.test', 'Axiora Team C', 'contacts@axioraglobalsolutions.com');
+
+$activePool = $domainModel->getSenderPool(true);
+$assertCondition(count($activePool) >= 3, 'CampaignDomain manages multi-domain sender rotation pool');
+
+// Seed 3 fresh contacts and pause prior test campaigns
+$testDb->exec("UPDATE campaigns_broadcast SET status = 'paused'");
+$testDb->exec("DELETE FROM campaign_contacts");
+$testDb->exec("INSERT INTO campaign_contacts (contact_id, email, first_name, last_name, status) VALUES
+    (501, 'p1@example.com', 'Aria', 'One', 'subscribed'),
+    (502, 'p2@example.com', 'Ben', 'Two', 'subscribed'),
+    (503, 'p3@example.com', 'Cara', 'Three', 'subscribed'),
+    (504, 'p4@example.com', 'Dan', 'Four', 'subscribed')");
+
+$rotCampId = $campModel->saveCampaign([
+    'name' => 'Multi-Domain Rotation Broadcast',
+    'subject_a' => 'Checking in on your startup roadmap',
+    'from_name' => 'Axiora Global Solutions',
+    'from_email' => 'team@outreach-a.test',
+    'reply_to' => 'contacts@axioraglobalsolutions.com',
+    'list_id' => -1,
+    'communication_intent' => 'personal_style',
+    'use_domain_rotation' => 1,
+    'sender_pool_emails' => ['team@outreach-a.test', 'team@outreach-b.test', 'team@outreach-c.test'],
+    'html_content' => '<p>Hi {{first_name}}, wanted to connect directly regarding startup validation.</p>',
+    'plain_text_content' => 'Hi {{first_name}}, wanted to connect directly regarding startup validation.'
+], 1);
+
+$launchRot = $campModel->launchCampaign($rotCampId, 1);
+$assertCondition($launchRot['success'] === true && $launchRot['queued_count'] === 4, 'Multi-domain rotation campaign launches and queues 4 recipients');
+
+$rotRows = $testDb->query("SELECT queue_id, assigned_domain, assigned_from_email, scheduled_at FROM campaign_email_queue WHERE campaign_id = {$rotCampId} ORDER BY queue_id ASC")->fetchAll(PDO::FETCH_ASSOC);
+$assertCondition(
+    $rotRows[0]['assigned_domain'] === 'outreach-a.test'
+    && $rotRows[1]['assigned_domain'] === 'outreach-b.test'
+    && $rotRows[2]['assigned_domain'] === 'outreach-c.test'
+    && $rotRows[3]['assigned_domain'] === 'outreach-a.test',
+    'Queue seeds round-robin across all 3 selected domains'
+);
+
+// All first slots for different domains should be ready immediately at launch time (within 2s of each other), while 4th item on outreach-a.test is spaced +120s!
+$assertCondition(
+    abs(strtotime($rotRows[1]['scheduled_at']) - strtotime($rotRows[0]['scheduled_at'])) <= 2
+    && (strtotime($rotRows[3]['scheduled_at']) - strtotime($rotRows[0]['scheduled_at'])) === 120,
+    'Domains outreach-a/b/c schedule initial slots in parallel while keeping strict 120s spacing per domain'
+);
+
+// Ensure all 3 initial items are due now and run a single processBatch(10, 5) call
+$pastDue = gmdate('Y-m-d H:i:s', time() - 5);
+$testDb->exec("UPDATE campaign_email_queue SET scheduled_at = '{$pastDue}' WHERE queue_id IN ({$rotRows[0]['queue_id']}, {$rotRows[1]['queue_id']}, {$rotRows[2]['queue_id']})");
+
+MockMailerAdapter::reset();
+$multiStats = EmailQueueService::processBatch(10, 5, 'worker_multi_rot');
+$assertCondition($multiStats['sent'] === 3, 'Single processBatch(10) dispatches 3 emails in parallel (1 per ready domain)');
+
+$rotSentMsgs = MockMailerAdapter::getDispatchedMessages();
+$dispatchedFromSet = array_map(fn($m) => $m['from_email'], $rotSentMsgs);
+$assertCondition(
+    in_array('team@outreach-a.test', $dispatchedFromSet, true)
+    && in_array('team@outreach-b.test', $dispatchedFromSet, true)
+    && in_array('team@outreach-c.test', $dispatchedFromSet, true),
+    'Dispatched messages use each rotated domain sender email cleanly'
+);
+
+// Move 4th item (outreach-a.test) due now and confirm immediate consecutive batch throttles outreach-a.test!
+$testDb->exec("UPDATE campaign_email_queue SET scheduled_at = '{$pastDue}' WHERE queue_id = {$rotRows[3]['queue_id']}");
+$rotThrottle = EmailQueueService::processBatch(10, 5, 'worker_multi_rot');
+$assertCondition($rotThrottle['sent'] === 0 && $rotThrottle['throttled'] === 1, '4th recipient on outreach-a.test is strictly throttled during its 120s per-domain cooldown');
+
+// Verify WarmupScheduleService stage progression writes earned stage cap (> 50) after 3 active days
+$stageTestDom = 'warmed-stage2.test';
+$warmDomId = WarmupScheduleService::resolveDomainId($stageTestDom);
+$testDb->exec("INSERT INTO campaign_warmup_schedules (domain_id, current_stage, daily_cap, sent_today, date_stamp) VALUES
+    ({$warmDomId}, 1, 50, 20, '2026-11-27'),
+    ({$warmDomId}, 1, 50, 20, '2026-11-28'),
+    ({$warmDomId}, 1, 50, 20, '2026-11-29')");
+WarmupScheduleService::recordSend($stageTestDom);
+$stage2Status = WarmupScheduleService::getDailyStatus($stageTestDom);
+$assertCondition($stage2Status['stage'] === 2 && $stage2Status['daily_cap'] === 100, 'WarmupScheduleService records earned Stage 2 (100/day) instead of staying hardcoded at 50/day');
+
 echo "\n====================================================================\n";
 echo "  SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";

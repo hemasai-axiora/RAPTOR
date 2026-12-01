@@ -210,4 +210,70 @@ class CampaignDomain extends Model {
         $this->bind(':id', $domainId);
         return $this->execute();
     }
+
+    // =========================================================================
+    // MULTI-DOMAIN SENDER ROTATION POOL MANAGEMENT
+    // =========================================================================
+
+    public function getSenderPool(bool $activeOnly = false): array {
+        $db = Database::getInstance()->getConnection();
+        try {
+            $where = $activeOnly ? 'WHERE is_active = 1' : '';
+            $stmt = $db->query("SELECT * FROM campaign_sender_pool {$where} ORDER BY is_active DESC, domain_name ASC, from_email ASC");
+            return $stmt ? ($stmt->fetchAll(PDO::FETCH_OBJ) ?: []) : [];
+        } catch (Throwable $e) {
+            return [];
+        }
+    }
+
+    public function addPoolSender(string $fromEmail, string $fromName = 'Axiora Global Solutions', string $replyTo = '', ?int $dailyCapOverride = null): int {
+        $cleanEmail = strtolower(trim($fromEmail));
+        if (empty($cleanEmail) || !filter_var($cleanEmail, FILTER_VALIDATE_EMAIL)) {
+            throw new InvalidArgumentException('Please enter a valid sender email address.');
+        }
+
+        $cleanName = trim($fromName) ?: 'Axiora Global Solutions';
+        $cleanReplyTo = trim($replyTo);
+        if ($cleanReplyTo !== '' && !filter_var($cleanReplyTo, FILTER_VALIDATE_EMAIL)) {
+            throw new InvalidArgumentException('Reply-To address is invalid.');
+        }
+
+        $domainName = strtolower(trim((string)substr(strrchr($cleanEmail, '@') ?: '', 1)));
+        $db = Database::getInstance()->getConnection();
+
+        $domainId = null;
+        try {
+            $domStmt = $db->prepare('SELECT domain_id FROM campaign_domains WHERE domain_name = :d LIMIT 1');
+            $domStmt->execute([':d' => $domainName]);
+            $found = $domStmt->fetchColumn();
+            if ($found) {
+                $domainId = (int)$found;
+            }
+        } catch (Throwable $e) {}
+
+        $ins = $db->prepare('INSERT INTO campaign_sender_pool (domain_id, domain_name, from_name, from_email, reply_to, daily_cap_override, is_active)
+                             VALUES (:did, :dom, :fn, :fe, :rt, :cap, 1)');
+        $ins->execute([
+            ':did' => $domainId,
+            ':dom' => $domainName,
+            ':fn'  => $cleanName,
+            ':fe'  => $cleanEmail,
+            ':rt'  => $cleanReplyTo ?: null,
+            ':cap' => ($dailyCapOverride !== null && $dailyCapOverride > 0) ? $dailyCapOverride : null
+        ]);
+
+        return (int)$db->lastInsertId();
+    }
+
+    public function togglePoolSender(int $senderId): bool {
+        $db = Database::getInstance()->getConnection();
+        $stmt = $db->prepare('UPDATE campaign_sender_pool SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE sender_id = :id');
+        return $stmt->execute([':id' => $senderId]);
+    }
+
+    public function deletePoolSender(int $senderId): bool {
+        $db = Database::getInstance()->getConnection();
+        $stmt = $db->prepare('DELETE FROM campaign_sender_pool WHERE sender_id = :id');
+        return $stmt->execute([':id' => $senderId]);
+    }
 }

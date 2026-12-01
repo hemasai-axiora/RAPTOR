@@ -131,14 +131,71 @@ class EmailCampaignsController extends Controller {
 
     public function domains() {
         $domains = $this->domainModel->getAllDomains();
+        $senderPool = $this->domainModel->getSenderPool();
+        $domainTelemetry = class_exists('MarketingSchedulerService')
+            ? MarketingSchedulerService::getDomainPacingTelemetry()
+            : [];
 
         $data = [
             'title' => 'Sending Domains & DNS Authentication | Raptor CRM',
             'active_tab' => 'email_campaigns_domains',
-            'domains' => $domains
+            'domains' => $domains,
+            'sender_pool' => $senderPool,
+            'domain_telemetry' => $domainTelemetry
         ];
 
         $this->viewWithLayout('email_campaigns/domains/index', 'main', $data);
+    }
+
+    public function senderPoolAdd() {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect('index.php?route=email_campaigns/domains');
+            return;
+        }
+        $this->validateCsrf();
+
+        $fromEmail = trim($_POST['from_email'] ?? '');
+        $fromName  = trim($_POST['from_name'] ?? 'Axiora Global Solutions');
+        $replyTo   = trim($_POST['reply_to'] ?? '');
+        $capOverride = !empty($_POST['daily_cap_override']) ? (int)$_POST['daily_cap_override'] : null;
+
+        try {
+            $this->domainModel->addPoolSender($fromEmail, $fromName, $replyTo, $capOverride);
+            $_SESSION['flash_success'] = "Added '{$fromEmail}' to the Multi-Domain Sender Rotation Pool.";
+        } catch (Throwable $e) {
+            $_SESSION['flash_error'] = 'Could not add pool sender: ' . $e->getMessage();
+        }
+        $this->redirect('index.php?route=email_campaigns/domains');
+    }
+
+    public function senderPoolToggle() {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect('index.php?route=email_campaigns/domains');
+            return;
+        }
+        $this->validateCsrf();
+
+        $senderId = (int)($_POST['sender_id'] ?? 0);
+        if ($senderId > 0) {
+            $this->domainModel->togglePoolSender($senderId);
+            $_SESSION['flash_success'] = 'Updated sender pool status.';
+        }
+        $this->redirect('index.php?route=email_campaigns/domains');
+    }
+
+    public function senderPoolDelete() {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect('index.php?route=email_campaigns/domains');
+            return;
+        }
+        $this->validateCsrf();
+
+        $senderId = (int)($_POST['sender_id'] ?? 0);
+        if ($senderId > 0) {
+            $this->domainModel->deletePoolSender($senderId);
+            $_SESSION['flash_success'] = 'Removed sender from rotation pool.';
+        }
+        $this->redirect('index.php?route=email_campaigns/domains');
     }
 
     public function domainCreate() {
@@ -319,6 +376,8 @@ class EmailCampaignsController extends Controller {
         $defaultFromName = !empty($mConfig['from_name']) ? $mConfig['from_name'] : 'Axiora Global';
         $defaultReplyTo = !empty($mConfig['reply_to']) ? $mConfig['reply_to'] : (!empty($cConfig['from_address']) ? $cConfig['from_address'] : 'contacts@axioraglobalsolutions.com');
 
+        $senderPool = $this->domainModel->getSenderPool(true);
+
         $data = [
             'title' => 'Create Email Campaign | Raptor CRM',
             'active_tab' => 'email_campaigns_broadcasts',
@@ -327,6 +386,7 @@ class EmailCampaignsController extends Controller {
             'templates' => $templates,
             'merge_tags' => CampaignTemplate::MERGE_TAGS,
             'campaign' => null,
+            'sender_pool' => $senderPool,
             'default_from_email' => $defaultFromEmail,
             'default_from_name' => $defaultFromName,
             'default_reply_to' => $defaultReplyTo
@@ -348,6 +408,7 @@ class EmailCampaignsController extends Controller {
         $lists = $this->listModel->getAllLists();
         $segments = $this->segmentModel->getAllSegments();
         $templates = $this->templateModel->getAllTemplates();
+        $senderPool = $this->domainModel->getSenderPool(true);
 
         $data = [
             'title' => 'Edit Campaign: ' . htmlspecialchars($campaign->name) . ' | Raptor CRM',
@@ -356,7 +417,8 @@ class EmailCampaignsController extends Controller {
             'segments' => $segments,
             'templates' => $templates,
             'merge_tags' => CampaignTemplate::MERGE_TAGS,
-            'campaign' => $campaign
+            'campaign' => $campaign,
+            'sender_pool' => $senderPool
         ];
 
         $this->viewWithLayout('email_campaigns/campaigns/create', 'main', $data);

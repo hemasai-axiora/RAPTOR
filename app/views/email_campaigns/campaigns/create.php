@@ -103,6 +103,60 @@
                                     </div>
                                 </div>
                             </div>
+                            <!-- Multi-Domain Sender Rotation Pool -->
+                            <?php
+                                $poolSenders = $sender_pool ?? [];
+                                $isRotEnabled = !empty($campaign->use_domain_rotation);
+                                $selectedPoolEmails = [];
+                                if (!empty($campaign->sender_pool_json)) {
+                                    $decPool = json_decode((string)$campaign->sender_pool_json, true);
+                                    if (is_array($decPool)) {
+                                        $selectedPoolEmails = array_map(fn($v) => strtolower(trim((string)$v)), $decPool);
+                                    }
+                                }
+                            ?>
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold">
+                                    <i class="fa-solid fa-arrows-rotate text-primary me-1"></i>Multi-Domain Sender Rotation
+                                </label>
+                                <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light">
+                                    <div>
+                                        <div class="fw-semibold small">Rotate Pool &amp; Parallel Pacing</div>
+                                        <div class="text-muted" style="font-size:0.75rem;">
+                                            <?php echo count($poolSenders); ?> active sender(s) available &bull; <a href="index.php?route=email_campaigns/domains" target="_blank">Manage Pool</a>
+                                        </div>
+                                    </div>
+                                    <div class="form-check form-switch mb-0">
+                                        <input class="form-check-input" type="checkbox" name="use_domain_rotation" id="use_domain_rotation" value="1" <?php echo $isRotEnabled ? 'checked' : ''; ?> onchange="document.getElementById('sender-pool-selector-box').classList.toggle('d-none', !this.checked);">
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-12 <?php echo $isRotEnabled ? '' : 'd-none'; ?>" id="sender-pool-selector-box">
+                                <div class="p-3 border rounded bg-light-subtle">
+                                    <div class="small fw-semibold mb-2 text-dark">
+                                        <i class="fa-solid fa-layer-group text-primary me-1"></i>Select Active Pool Senders for Parallel Dispatch (120s per domain):
+                                    </div>
+                                    <?php if (empty($poolSenders)): ?>
+                                        <div class="small text-muted">No active pool senders found. Add multiple verified domains under <a href="index.php?route=email_campaigns/domains">Domains &amp; DNS &rarr; Sender Rotation Pool</a>.</div>
+                                    <?php else: ?>
+                                        <div class="row g-2">
+                                            <?php foreach ($poolSenders as $ps): ?>
+                                                <?php
+                                                    $pe = strtolower(trim((string)$ps->from_email));
+                                                    $isChecked = empty($selectedPoolEmails) || in_array($pe, $selectedPoolEmails, true);
+                                                ?>
+                                                <div class="col-md-6">
+                                                    <label class="d-flex align-items-center gap-2 p-2 bg-white border rounded small mb-0" style="cursor:pointer;">
+                                                        <input class="form-check-input mt-0" type="checkbox" name="sender_pool_emails[]" value="<?php echo htmlspecialchars($pe); ?>" <?php echo $isChecked ? 'checked' : ''; ?>>
+                                                        <span class="font-monospace fw-semibold text-truncate"><?php echo htmlspecialchars($pe); ?></span>
+                                                        <span class="badge bg-secondary-subtle text-secondary ms-auto"><?php echo htmlspecialchars($ps->domain_name); ?></span>
+                                                    </label>
+                                                </div>
+                                            <?php endforeach; ?>
+                                        </div>
+                                    <?php endif; ?>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>

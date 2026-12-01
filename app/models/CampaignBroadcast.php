@@ -1,12 +1,14 @@
 <?php
+
 /**
  * Raptor CRM - Campaign Broadcast Model
- * 
+ *
  * Manages email campaign records, A/B test variations, pre-send checklist enforcement,
  * target recipient resolution, and queue seeding.
  */
 
-class CampaignBroadcast extends Model {
+class CampaignBroadcast extends Model
+{
 
     public const STATUS_DRAFT = 'draft';
     public const STATUS_SCHEDULED = 'scheduled';
@@ -17,34 +19,49 @@ class CampaignBroadcast extends Model {
     public const STATUS_CANCELLED = 'cancelled';
     public const STATUS_FAILED = 'failed';
 
-    private function hasCampaignColumn(string $column): bool {
-        static $cols = null;
-        if ($cols === null) {
-            $cols = [];
+    private static array $schemaCache = [];
+
+    public static function resetSchemaCache(): void {
+        self::$schemaCache = [];
+    }
+
+    private function hasTableColumn(string $table, string $column): bool {
+        if (!isset(self::$schemaCache[$table])) {
+            self::$schemaCache[$table] = [];
             try {
                 $db = Database::getInstance()->getConnection();
                 $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
                 if ($driver === 'sqlite') {
-                    $stmt = $db->query("PRAGMA table_info(campaigns_broadcast)");
+                    $stmt = $db->query("PRAGMA table_info({$table})");
                     if ($stmt) {
                         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                            $cols[$row['name']] = true;
+                            self::$schemaCache[$table][$row['name']] = true;
                         }
                     }
                 } else {
-                    $stmt = $db->query("SHOW COLUMNS FROM campaigns_broadcast");
+                    $stmt = $db->query("SHOW COLUMNS FROM {$table}");
                     if ($stmt) {
                         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                            $cols[$row['Field']] = true;
+                            self::$schemaCache[$table][$row['Field']] = true;
                         }
                     }
                 }
-            } catch (Throwable $e) {}
+            } catch (Throwable $e) {
+            }
         }
-        return isset($cols[$column]);
+        return isset(self::$schemaCache[$table][$column]);
     }
 
-    public function getAllCampaigns(array $filters = [], int $limit = 25, int $offset = 0): array {
+    private function hasCampaignColumn(string $column): bool {
+        return $this->hasTableColumn('campaigns_broadcast', $column);
+    }
+
+    private function hasQueueColumn(string $column): bool {
+        return $this->hasTableColumn('campaign_email_queue', $column);
+    }
+
+    public function getAllCampaigns(array $filters = [], int $limit = 25, int $offset = 0): array
+    {
         $hasQueueTable = false;
         try {
             $db = Database::getInstance()->getConnection();
@@ -54,15 +71,16 @@ class CampaignBroadcast extends Model {
             } else {
                 $hasQueueTable = (bool)$db->query("SHOW TABLES LIKE 'campaign_email_queue'")->fetch();
             }
-        } catch (Throwable $e) {}
+        } catch (Throwable $e) {
+        }
 
-        $queueSubquery = $hasQueueTable 
+        $queueSubquery = $hasQueueTable
             ? '(SELECT last_error FROM campaign_email_queue q WHERE q.campaign_id = c.campaign_id AND q.last_error IS NOT NULL AND q.last_error != "" ORDER BY q.queue_id DESC LIMIT 1) as latest_queue_error'
             : 'NULL as latest_queue_error';
 
-        $sql = "SELECT c.*, 
-                       l.name as list_name, 
-                       s.name as segment_name, 
+        $sql = "SELECT c.*,
+                       l.name as list_name,
+                       s.name as segment_name,
                        t.name as template_name,
                        u.name as creator_name,
                        {$queueSubquery}
@@ -96,7 +114,8 @@ class CampaignBroadcast extends Model {
     /**
      * Retrieve aggregated statistics for top KPI metric cards
      */
-    public function getBroadcastStats(): array {
+    public function getBroadcastStats(): array
+    {
         $stats = [
             'total_campaigns' => 0,
             'active_campaigns' => 0,
@@ -111,7 +130,7 @@ class CampaignBroadcast extends Model {
         ];
 
         try {
-            $sql = "SELECT 
+            $sql = "SELECT
                         COUNT(*) as total_count,
                         SUM(CASE WHEN status IN ('sending', 'queued') THEN 1 ELSE 0 END) as active_count,
                         SUM(CASE WHEN status = 'scheduled' THEN 1 ELSE 0 END) as scheduled_count,
@@ -140,12 +159,14 @@ class CampaignBroadcast extends Model {
                     $stats['avg_click_rate'] = round(($stats['total_clicked'] / $stats['total_opened']) * 100, 1);
                 }
             }
-        } catch (Throwable $e) {}
+        } catch (Throwable $e) {
+        }
 
         return $stats;
     }
 
-    public function countCampaigns(array $filters = []): int {
+    public function countCampaigns(array $filters = []): int
+    {
         $sql = 'SELECT COUNT(*) FROM campaigns_broadcast WHERE 1=1 ';
         $params = [];
 
@@ -167,10 +188,11 @@ class CampaignBroadcast extends Model {
         return (int)($row ? current((array)$row) : 0);
     }
 
-    public function getById(int $campaignId) {
-        $this->query('SELECT c.*, 
-                             l.name as list_name, 
-                             s.name as segment_name, 
+    public function getById(int $campaignId)
+    {
+        $this->query('SELECT c.*,
+                             l.name as list_name,
+                             s.name as segment_name,
                              t.name as template_name,
                              u.name as creator_name
                       FROM campaigns_broadcast c
@@ -189,7 +211,8 @@ class CampaignBroadcast extends Model {
         return $camp;
     }
 
-    public function saveCampaign(array $data, ?int $userId = null): int {
+    public function saveCampaign(array $data, ?int $userId = null): int
+    {
         $name = trim($data['name'] ?? '');
         $subjectA = trim($data['subject_a'] ?? '');
         $subjectB = trim($data['subject_b'] ?? '');
@@ -221,7 +244,7 @@ class CampaignBroadcast extends Model {
         // Auto-attach compliance footer ONLY for promotional/marketing broadcasts (exempt personal_style & operational)
         if ($communicationIntent === 'promotional') {
             $hasUnsubHtml = (strpos($htmlContent, '{{unsubscribe_url}}') !== false) ||
-                            (stripos($htmlContent, 'unsubscribe') !== false && preg_match('/<a[^>]*href=[^>]*>.*?unsubscribe.*?<\/a>/is', $htmlContent));
+                (stripos($htmlContent, 'unsubscribe') !== false && preg_match('/<a[^>]*href=[^>]*>.*?unsubscribe.*?<\/a>/is', $htmlContent));
             if (!$hasUnsubHtml && !empty($htmlContent)) {
                 $complianceFooter = '<div style="margin-top:24px;padding-top:16px;border-top:1px solid #e2e8f0;font-size:12px;color:#718096;text-align:center;">'
                     . 'Axiora Global Solutions, Cyber City, Hyderabad, India | <a href="{{unsubscribe_url}}" style="color:#4a5568;text-decoration:underline;">Unsubscribe</a>'
@@ -256,13 +279,29 @@ class CampaignBroadcast extends Model {
         $hasCHash = $this->hasCampaignColumn('content_sha256');
         $hasWarmup = $this->hasCampaignColumn('is_warmup_enabled');
         $hasPacing = $this->hasCampaignColumn('send_interval_seconds');
+        $hasRotation = $this->hasCampaignColumn('use_domain_rotation');
+        $hasSenderPool = $this->hasCampaignColumn('sender_pool_json');
 
         $isWarmup = isset($data['is_warmup_enabled']) ? (int)$data['is_warmup_enabled'] : 1;
         $pacingSec = isset($data['send_interval_seconds']) ? max(120, (int)$data['send_interval_seconds']) : 120;
+        $useRotation = !empty($data['use_domain_rotation']) ? 1 : 0;
+
+        $poolJson = null;
+        if (!empty($data['sender_pool_emails']) && is_array($data['sender_pool_emails'])) {
+            $cleanPoolEmails = array_values(array_unique(array_filter(array_map(
+                fn($e) => strtolower(trim((string)$e)),
+                $data['sender_pool_emails']
+            ), fn($e) => $e !== '' && filter_var($e, FILTER_VALIDATE_EMAIL))));
+            if (!empty($cleanPoolEmails)) {
+                $poolJson = json_encode($cleanPoolEmails, JSON_UNESCAPED_UNICODE);
+            }
+        } elseif (!empty($data['sender_pool_json'])) {
+            $poolJson = is_string($data['sender_pool_json']) ? $data['sender_pool_json'] : json_encode($data['sender_pool_json'], JSON_UNESCAPED_UNICODE);
+        }
 
         $campaignId = (int)($data['campaign_id'] ?? 0);
         if ($campaignId > 0) {
-            $sql = 'UPDATE campaigns_broadcast 
+            $sql = 'UPDATE campaigns_broadcast
                     SET name = :name, subject_a = :sub_a, subject_b = :sub_b, ab_split_percent = :ab_split,
                         ab_winner_metric = :ab_metric, preheader = :preheader, from_name = :from_name,
                         from_email = :from_email, reply_to = :reply_to, list_id = :list_id,
@@ -279,6 +318,12 @@ class CampaignBroadcast extends Model {
             }
             if ($hasPacing) {
                 $sql .= ', send_interval_seconds = :pacing';
+            }
+            if ($hasRotation) {
+                $sql .= ', use_domain_rotation = :rot';
+            }
+            if ($hasSenderPool) {
+                $sql .= ', sender_pool_json = :spool';
             }
             $sql .= ', updated_at = CURRENT_TIMESTAMP WHERE campaign_id = :id';
 
@@ -309,6 +354,12 @@ class CampaignBroadcast extends Model {
             if ($hasPacing) {
                 $this->bind(':pacing', $pacingSec);
             }
+            if ($hasRotation) {
+                $this->bind(':rot', $useRotation);
+            }
+            if ($hasSenderPool) {
+                $this->bind(':spool', $poolJson);
+            }
             $this->bind(':id', $campaignId);
             $this->execute();
             return $campaignId;
@@ -338,6 +389,14 @@ class CampaignBroadcast extends Model {
         if ($hasPacing) {
             $insCols .= ', send_interval_seconds';
             $insVals .= ', :pacing';
+        }
+        if ($hasRotation) {
+            $insCols .= ', use_domain_rotation';
+            $insVals .= ', :rot';
+        }
+        if ($hasSenderPool) {
+            $insCols .= ', sender_pool_json';
+            $insVals .= ', :spool';
         }
 
         $insCols .= ', status, created_by';
@@ -371,13 +430,20 @@ class CampaignBroadcast extends Model {
         if ($hasPacing) {
             $this->bind(':pacing', $pacingSec);
         }
+        if ($hasRotation) {
+            $this->bind(':rot', $useRotation);
+        }
+        if ($hasSenderPool) {
+            $this->bind(':spool', $poolJson);
+        }
         $this->bind(':uid', $userId);
         $this->execute();
 
         return (int)$this->lastInsertId();
     }
 
-    public function deleteCampaign(int $campaignId): bool {
+    public function deleteCampaign(int $campaignId): bool
+    {
         $this->query('DELETE FROM campaigns_broadcast WHERE campaign_id = :id AND status IN ("draft", "cancelled")');
         $this->bind(':id', $campaignId);
         return $this->execute();
@@ -385,11 +451,12 @@ class CampaignBroadcast extends Model {
 
     /**
      * Resolve eligible recipients for a campaign, strictly excluding global suppressions.
-     * 
+     *
      * @param int $campaignId
      * @return array [total_subscribers => int, reachable_count => int, suppressed_count => int, contacts => array]
      */
-    public function resolveEligibleRecipients(int $campaignId): array {
+    public function resolveEligibleRecipients(int $campaignId): array
+    {
         $camp = $this->getById($campaignId);
         if (!$camp) {
             return ['reachable_count' => 0, 'suppressed_count' => 0, 'contacts' => []];
@@ -464,18 +531,21 @@ class CampaignBroadcast extends Model {
     /**
      * Launch Campaign: Enforces Pre-Send Quality Gate & Seeds Queue
      */
-    public function launchCampaign(int $campaignId, ?int $userId = null): array {
+    public function launchCampaign(int $campaignId, ?int $userId = null): array
+    {
         $camp = $this->getById($campaignId);
         if (!$camp) {
             return ['success' => false, 'error' => 'Campaign not found'];
         }
 
-        if ($camp->status !== self::STATUS_DRAFT && 
-            $camp->status !== self::STATUS_SCHEDULED && 
+        if (
+            $camp->status !== self::STATUS_DRAFT &&
+            $camp->status !== self::STATUS_SCHEDULED &&
             $camp->status !== 'approved' &&
             $camp->status !== self::STATUS_PAUSED &&
             $camp->status !== self::STATUS_FAILED &&
-            !($camp->status === self::STATUS_COMPLETED && (int)$camp->sent_count === 0)) {
+            !($camp->status === self::STATUS_COMPLETED && (int)$camp->sent_count === 0)
+        ) {
             return ['success' => false, 'error' => 'Campaign is not in a launchable state (status: ' . $camp->status . ')'];
         }
 
@@ -512,10 +582,10 @@ class CampaignBroadcast extends Model {
         // Auto-ensure compliance unsubscribe and postal address footer on launch ONLY for promotional broadcasts
         if (($camp->communication_intent ?? 'promotional') === 'promotional') {
             $hasUnsub = (strpos($camp->html_content, '{{unsubscribe_url}}') !== false) ||
-                        (stripos($camp->html_content, 'unsubscribe') !== false && preg_match('/<a[^>]*href=[^>]*>.*?unsubscribe.*?<\/a>/is', $camp->html_content));
+                (stripos($camp->html_content, 'unsubscribe') !== false && preg_match('/<a[^>]*href=[^>]*>.*?unsubscribe.*?<\/a>/is', $camp->html_content));
             $hasAddress = (strpos($camp->html_content, '{{company_address}}') !== false) ||
-                          (strpos($camp->html_content, '{{company_postal_address}}') !== false) ||
-                          (preg_match('/\b(?:suite|street|road|st|ave|blvd|lane|floor|building|box|city|india|usa|state|pin|zip|hyderabad|telangana|address)\b/i', $camp->html_content));
+                (strpos($camp->html_content, '{{company_postal_address}}') !== false) ||
+                (preg_match('/\b(?:suite|street|road|st|ave|blvd|lane|floor|building|box|city|india|usa|state|pin|zip|hyderabad|telangana|address)\b/i', $camp->html_content));
 
             if (!$hasUnsub || !$hasAddress) {
                 $footerParts = [];
@@ -543,20 +613,21 @@ class CampaignBroadcast extends Model {
                 try {
                     $dbFix = Database::getInstance()->getConnection();
                     $dbFix->prepare("UPDATE campaigns_broadcast SET html_content = :html, plain_text_content = :plain WHERE campaign_id = :id")
-                          ->execute([':html' => $updatedHtml, ':plain' => $updatedPlain, ':id' => $campaignId]);
+                        ->execute([':html' => $updatedHtml, ':plain' => $updatedPlain, ':id' => $campaignId]);
                     $camp->html_content = $updatedHtml;
                     $camp->plain_text_content = $updatedPlain;
-                } catch (Throwable $t) {}
+                } catch (Throwable $t) {
+                }
             }
         }
 
         // 1. Run Pre-Send Deliverability & Compliance Checklist
         $checklistResult = PreSendChecklistService::run((array)$camp);
-        
+
         $db = Database::getInstance()->getConnection();
-        $cStmt = $db->prepare('UPDATE campaigns_broadcast 
-                               SET pre_send_checklist_passed = :passed, 
-                                   pre_send_checklist_json = :json 
+        $cStmt = $db->prepare('UPDATE campaigns_broadcast
+                               SET pre_send_checklist_passed = :passed,
+                                   pre_send_checklist_json = :json
                                WHERE campaign_id = :id');
         $cStmt->execute([
             ':passed' => $checklistResult['passed'] ? 1 : 0,
@@ -591,32 +662,54 @@ class CampaignBroadcast extends Model {
             $db->prepare('DELETE FROM campaign_email_queue WHERE campaign_id = :cid')->execute([':cid' => $campaignId]);
             $db->prepare('DELETE FROM campaign_recipients WHERE campaign_id = :cid')->execute([':cid' => $campaignId]);
 
-            $rIns = $db->prepare('INSERT INTO campaign_recipients 
+            $rIns = $db->prepare('INSERT INTO campaign_recipients
                                   (campaign_id, contact_id, email, subject_variant, status, unsubscribe_token)
                                   VALUES (:cid, :cntid, :email, :variant, "queued", :token)');
 
-            $qIns = $db->prepare('INSERT INTO campaign_email_queue 
-                                  (campaign_id, recipient_id, status, priority, scheduled_at)
-                                  VALUES (:cid, :rid, "pending", 10, :sched)');
+            $qInsCols = 'campaign_id, recipient_id, status, priority, scheduled_at';
+            $qInsVals = ':cid, :rid, "pending", 10, :sched';
+            $hasQueueAssignCols = $this->hasQueueColumn('assigned_domain') && $this->hasQueueColumn('assigned_from_email');
+            if ($hasQueueAssignCols) {
+                $qInsCols .= ', assigned_domain, assigned_from_email, assigned_from_name, assigned_reply_to';
+                $qInsVals .= ', :adom, :afemail, :afname, :areply';
+            }
+
+            $qIns = $db->prepare("INSERT INTO campaign_email_queue ({$qInsCols}) VALUES ({$qInsVals})");
 
             $hasAb = (!empty($camp->subject_b) && $camp->ab_split_percent > 0);
             $abSplitCount = $hasAb ? (int)ceil(count($recipients) * ($camp->ab_split_percent / 100)) : 0;
             $seededCount = 0;
             $hasPacingCol = $this->hasCampaignColumn('send_interval_seconds');
-            $pacingSeconds = $hasPacingCol 
+            $pacingSeconds = $hasPacingCol
                 ? ((isset($camp->send_interval_seconds) && (int)$camp->send_interval_seconds > 0) ? (int)$camp->send_interval_seconds : 120)
                 : 0;
-            
-            // Calculate starting slot using Global 120s Scheduler across all campaigns
+
             if ($hasPacingCol && !class_exists('MarketingSchedulerService')) {
                 $mssFile = defined('APPROOT') ? (APPROOT . '/services/MarketingSchedulerService.php') : (dirname(__DIR__) . '/services/MarketingSchedulerService.php');
                 if (file_exists($mssFile)) {
                     require_once $mssFile;
                 }
             }
-            $baseTimestamp = ($hasPacingCol && class_exists('MarketingSchedulerService'))
-                ? MarketingSchedulerService::calculateNextAvailableSlot($campaignId, $db)
-                : time();
+
+            $senderPool = $this->resolveCampaignSenderPool($camp, $db);
+            $poolCount = count($senderPool);
+            $isRotatingPool = ($poolCount > 1);
+
+            $domainBaseTime = [];
+            $domainCounters = [];
+            if ($isRotatingPool && class_exists('MarketingSchedulerService')) {
+                foreach ($senderPool as $sEntry) {
+                    $dName = $sEntry['domain_name'];
+                    if (!isset($domainBaseTime[$dName])) {
+                        $domainBaseTime[$dName] = MarketingSchedulerService::calculateNextAvailableSlotForDomain($dName, $campaignId, max(120, $pacingSeconds ?: 120), $db);
+                        $domainCounters[$dName] = 0;
+                    }
+                }
+            } else {
+                $baseTimestamp = ($hasPacingCol && class_exists('MarketingSchedulerService'))
+                    ? MarketingSchedulerService::calculateNextAvailableSlot($campaignId, $db)
+                    : time();
+            }
 
             foreach ($recipients as $idx => $r) {
                 $cleanEmail = strtolower(trim($r->email));
@@ -639,27 +732,44 @@ class CampaignBroadcast extends Model {
                 ]);
 
                 $recipientId = (int)$db->lastInsertId();
+                $senderSlot = $senderPool[$idx % $poolCount];
+                $assignedDomain = $senderSlot['domain_name'];
 
-                // Strict 120-second minimum dispatch pacing per recipient to prevent bulk bursts
-                // Use UTC (gmdate) to ensure seamless compatibility with SQLite datetime('now') and MySQL UTC
-                if ($pacingSeconds > 0) {
-                    $scheduledAt = gmdate('Y-m-d H:i:s', $baseTimestamp + ($seededCount * $pacingSeconds));
+                // Per-domain independent timeline when rotating across multiple domains,
+                // or global 120s staggered sequence for single-sender campaigns
+                if ($isRotatingPool && isset($domainBaseTime[$assignedDomain])) {
+                    $domStep = $domainCounters[$assignedDomain];
+                    $slotSec = ($pacingSeconds > 0) ? ($domainBaseTime[$assignedDomain] + ($domStep * $pacingSeconds)) : $domainBaseTime[$assignedDomain];
+                    $scheduledAt = gmdate('Y-m-d H:i:s', $slotSec);
+                    $domainCounters[$assignedDomain]++;
                 } else {
-                    $scheduledAt = gmdate('Y-m-d H:i:s', $baseTimestamp);
+                    if ($pacingSeconds > 0) {
+                        $scheduledAt = gmdate('Y-m-d H:i:s', $baseTimestamp + ($seededCount * $pacingSeconds));
+                    } else {
+                        $scheduledAt = gmdate('Y-m-d H:i:s', $baseTimestamp);
+                    }
                 }
 
-                $qIns->execute([
+                $qParams = [
                     ':cid' => $campaignId,
                     ':rid' => $recipientId,
                     ':sched' => $scheduledAt
-                ]);
+                ];
+                if ($hasQueueAssignCols) {
+                    $qParams[':adom']    = $assignedDomain;
+                    $qParams[':afemail'] = $senderSlot['from_email'];
+                    $qParams[':afname']  = $senderSlot['from_name'];
+                    $qParams[':areply']  = $senderSlot['reply_to'];
+                }
+
+                $qIns->execute($qParams);
 
                 $seededCount++;
             }
 
             // Update campaign status to queued
-            $uStmt = $db->prepare('UPDATE campaigns_broadcast 
-                                   SET status = "queued", total_recipients = :total, started_at = CURRENT_TIMESTAMP 
+            $uStmt = $db->prepare('UPDATE campaigns_broadcast
+                                   SET status = "queued", total_recipients = :total, started_at = CURRENT_TIMESTAMP
                                    WHERE campaign_id = :id');
             $uStmt->execute([':total' => $seededCount, ':id' => $campaignId]);
 
@@ -692,7 +802,8 @@ class CampaignBroadcast extends Model {
     /**
      * Pause an active or queued campaign
      */
-    public function pauseCampaign(int $campaignId, string $reason = '', ?int $userId = null): array {
+    public function pauseCampaign(int $campaignId, string $reason = '', ?int $userId = null): array
+    {
         $db = Database::getInstance()->getConnection();
         $stmt = $db->prepare("UPDATE campaigns_broadcast SET status = 'paused', paused_reason = :reason WHERE campaign_id = :id AND status IN ('queued', 'sending')");
         $stmt->execute([':reason' => $reason, ':id' => $campaignId]);
@@ -708,7 +819,8 @@ class CampaignBroadcast extends Model {
     /**
      * Resume a paused campaign
      */
-    public function resumeCampaign(int $campaignId, ?int $userId = null): array {
+    public function resumeCampaign(int $campaignId, ?int $userId = null): array
+    {
         $db = Database::getInstance()->getConnection();
         try {
             $db->beginTransaction();
@@ -731,20 +843,57 @@ class CampaignBroadcast extends Model {
                             require_once $mssFile;
                         }
                     }
-                    $startSlot = class_exists('MarketingSchedulerService')
-                        ? MarketingSchedulerService::calculateNextAvailableSlot($campaignId, $db)
-                        : time();
 
-                    $pStmt = $db->prepare("SELECT queue_id FROM campaign_email_queue WHERE campaign_id = :id AND status = 'pending' ORDER BY queue_id ASC");
-                    $pStmt->execute([':id' => $campaignId]);
-                    $pendingIds = $pStmt->fetchAll(PDO::FETCH_COLUMN) ?: [];
+                    $hasAssignedCol = $this->hasQueueColumn('assigned_domain');
+                    if ($hasAssignedCol) {
+                        $pStmt = $db->prepare("SELECT queue_id, assigned_domain FROM campaign_email_queue WHERE campaign_id = :id AND status = 'pending' ORDER BY queue_id ASC");
+                        $pStmt->execute([':id' => $campaignId]);
+                        $pendingRows = $pStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+                        $distinctDoms = array_values(array_unique(array_filter(array_map(fn($r) => strtolower(trim((string)($r['assigned_domain'] ?? ''))), $pendingRows))));
 
-                    $upStmt = $db->prepare("UPDATE campaign_email_queue SET scheduled_at = :sched, locked_at = NULL, locked_by = NULL WHERE queue_id = :qid");
-                    $offset = 0;
-                    foreach ($pendingIds as $qid) {
-                        $slotTime = gmdate('Y-m-d H:i:s', $startSlot + ($offset * 120));
-                        $upStmt->execute([':sched' => $slotTime, ':qid' => $qid]);
-                        $offset++;
+                        $upStmt = $db->prepare("UPDATE campaign_email_queue SET scheduled_at = :sched, locked_at = NULL, locked_by = NULL WHERE queue_id = :qid");
+                        if (count($distinctDoms) > 1 && class_exists('MarketingSchedulerService')) {
+                            $domSlots = [];
+                            $domIdx = [];
+                            foreach ($distinctDoms as $d) {
+                                $domSlots[$d] = MarketingSchedulerService::calculateNextAvailableSlotForDomain($d, $campaignId, 120, $db);
+                                $domIdx[$d] = 0;
+                            }
+                            foreach ($pendingRows as $pRow) {
+                                $d = strtolower(trim((string)($pRow['assigned_domain'] ?? '')));
+                                $base = $domSlots[$d] ?? time();
+                                $step = $domIdx[$d] ?? 0;
+                                $slotTime = gmdate('Y-m-d H:i:s', $base + ($step * 120));
+                                $upStmt->execute([':sched' => $slotTime, ':qid' => $pRow['queue_id']]);
+                                $domIdx[$d] = $step + 1;
+                            }
+                        } else {
+                            $startSlot = class_exists('MarketingSchedulerService')
+                                ? MarketingSchedulerService::calculateNextAvailableSlot($campaignId, $db)
+                                : time();
+                            $offset = 0;
+                            foreach ($pendingRows as $pRow) {
+                                $slotTime = gmdate('Y-m-d H:i:s', $startSlot + ($offset * 120));
+                                $upStmt->execute([':sched' => $slotTime, ':qid' => $pRow['queue_id']]);
+                                $offset++;
+                            }
+                        }
+                    } else {
+                        $startSlot = class_exists('MarketingSchedulerService')
+                            ? MarketingSchedulerService::calculateNextAvailableSlot($campaignId, $db)
+                            : time();
+
+                        $pStmt = $db->prepare("SELECT queue_id FROM campaign_email_queue WHERE campaign_id = :id AND status = 'pending' ORDER BY queue_id ASC");
+                        $pStmt->execute([':id' => $campaignId]);
+                        $pendingIds = $pStmt->fetchAll(PDO::FETCH_COLUMN) ?: [];
+
+                        $upStmt = $db->prepare("UPDATE campaign_email_queue SET scheduled_at = :sched, locked_at = NULL, locked_by = NULL WHERE queue_id = :qid");
+                        $offset = 0;
+                        foreach ($pendingIds as $qid) {
+                            $slotTime = gmdate('Y-m-d H:i:s', $startSlot + ($offset * 120));
+                            $upStmt->execute([':sched' => $slotTime, ':qid' => $qid]);
+                            $offset++;
+                        }
                     }
                 }
 
@@ -767,7 +916,8 @@ class CampaignBroadcast extends Model {
     /**
      * Cancel a campaign and flush remaining pending queue items
      */
-    public function cancelCampaign(int $campaignId, ?int $userId = null): array {
+    public function cancelCampaign(int $campaignId, ?int $userId = null): array
+    {
         $db = Database::getInstance()->getConnection();
         try {
             $db->beginTransaction();
@@ -775,7 +925,7 @@ class CampaignBroadcast extends Model {
             $stmt->execute([':id' => $campaignId]);
 
             $db->prepare("UPDATE campaign_email_queue SET status = 'cancelled', last_error = 'Campaign cancelled by user' WHERE campaign_id = :id AND status IN ('pending', 'processing')")
-               ->execute([':id' => $campaignId]);
+                ->execute([':id' => $campaignId]);
 
             $db->commit();
             if (class_exists('CampaignAudit')) {
@@ -788,5 +938,85 @@ class CampaignBroadcast extends Model {
             }
             return ['success' => false, 'error' => $e->getMessage()];
         }
+    }
+
+    /**
+     * Resolve the ordered list of sender identities for a campaign.
+     * Returns single default sender unless multi-domain rotation is enabled with >1 active senders.
+     *
+     * @return array<int, array{domain_name:string, from_email:string, from_name:string, reply_to:?string}>
+     */
+    private function resolveCampaignSenderPool(object $camp, PDO $db): array {
+        $fallbackEmail = strtolower(trim((string)($camp->from_email ?? 'contacts@axioraglobalsolutions.in')));
+        $fallbackDomain = strtolower(trim((string)substr(strrchr($fallbackEmail, '@') ?: '', 1))) ?: 'axioraglobalsolutions.in';
+        $fallbackName = trim((string)($camp->from_name ?? 'Axiora Global'));
+        $fallbackReply = !empty($camp->reply_to) ? trim((string)$camp->reply_to) : null;
+
+        $fallbackPool = [[
+            'domain_name' => $fallbackDomain,
+            'from_email'  => $fallbackEmail,
+            'from_name'   => $fallbackName,
+            'reply_to'    => $fallbackReply
+        ]];
+
+        if (empty($camp->use_domain_rotation)) {
+            return $fallbackPool;
+        }
+
+        $selectedFilter = [];
+        if (!empty($camp->sender_pool_json)) {
+            $decoded = json_decode((string)$camp->sender_pool_json, true);
+            if (is_array($decoded)) {
+                foreach ($decoded as $entry) {
+                    if (is_string($entry) && filter_var(trim($entry), FILTER_VALIDATE_EMAIL)) {
+                        $selectedFilter[strtolower(trim($entry))] = true;
+                    }
+                }
+            }
+        }
+
+        $pool = [];
+        try {
+            $stmt = $db->query("SELECT domain_name, from_name, from_email, reply_to FROM campaign_sender_pool WHERE is_active = 1 ORDER BY sender_id ASC");
+            $rows = $stmt ? ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: []) : [];
+            foreach ($rows as $row) {
+                $email = strtolower(trim((string)($row['from_email'] ?? '')));
+                if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                    continue;
+                }
+                if (!empty($selectedFilter) && !isset($selectedFilter[$email])) {
+                    continue;
+                }
+                $dom = strtolower(trim((string)($row['domain_name'] ?? '')));
+                if ($dom === '') {
+                    $dom = strtolower(trim((string)substr(strrchr($email, '@') ?: '', 1)));
+                }
+                $pool[$email] = [
+                    'domain_name' => $dom,
+                    'from_email'  => $email,
+                    'from_name'   => trim((string)($row['from_name'] ?? '')) ?: $fallbackName,
+                    'reply_to'    => !empty($row['reply_to']) ? trim((string)$row['reply_to']) : $fallbackReply
+                ];
+            }
+        } catch (Throwable $e) {
+            // Table might not exist in isolated mocks; fall through cleanly
+        }
+
+        // Support inline selected emails even if not explicitly seeded into campaign_sender_pool
+        foreach (array_keys($selectedFilter) as $selEmail) {
+            if (!isset($pool[$selEmail])) {
+                $dom = strtolower(trim((string)substr(strrchr($selEmail, '@') ?: '', 1)));
+                if ($dom !== '') {
+                    $pool[$selEmail] = [
+                        'domain_name' => $dom,
+                        'from_email'  => $selEmail,
+                        'from_name'   => $fallbackName,
+                        'reply_to'    => $fallbackReply
+                    ];
+                }
+            }
+        }
+
+        return !empty($pool) ? array_values($pool) : $fallbackPool;
     }
 }
