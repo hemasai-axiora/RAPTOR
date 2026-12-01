@@ -1063,4 +1063,15 @@ HTML;
 </html>
 HTML;
     }
+
+    /**
+     * Workshop personal outreach variant including both the attendance confirmation link
+     * and the Founders WhatsApp Community link in clean, minimal fluid-desktop formatting.
+     */
+    public static function getPersonalTemplateWorkshopInviteWithBothLinks(): string {
+        $base = self::getPersonalTemplateWorkshopInvite();
+        $singleAnchor = '<p><strong>Session Access:</strong> If you plan to attend, you can confirm your seat here: <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">Confirm Workshop Attendance</a>.</p>';
+        $bothAnchors  = $singleAnchor . "\n\n    " . '<p><strong>Founders WhatsApp Community:</strong> You are also welcome to <a href="https://chat.whatsapp.com/LXAaBAkSmNy15ri3bRgNhM" target="_blank" style="color: #1e40af; text-decoration: underline;">join our WhatsApp group</a> for session updates and entrepreneurship notes.</p>';
+        return str_replace($singleAnchor, $bothAnchors, $base);
+    }
 }
