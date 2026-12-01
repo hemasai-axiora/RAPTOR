@@ -1048,16 +1048,9 @@ HTML;
 
     <p>Whether you are a student, working professional, aspiring entrepreneur, startup founder, or business owner, the discussion provides a realistic roadmap for more confident decision-making.</p>
 
-    <!-- Relatable Program Access Banner Card (subtle editorial styling, avoids ad/promotional CTA buttons) -->
-    <div style="margin: 22px 0; padding: 16px 18px; background-color: #f8fafc; border-left: 3px solid #0f172a; border-radius: 4px;">
-      <p style="margin: 0 0 10px 0; font-weight: 600; color: #0f172a; font-size: 14px;">Session Access &amp; Founders Network</p>
-      <p style="margin: 0 0 8px 0; font-size: 14px; color: #334155;">
-        &#8226; <strong>Attendee Confirmation:</strong> <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">Share your details via our attendee sheet</a> to reserve your slot.
-      </p>
-      <p style="margin: 0; font-size: 14px; color: #334155;">
-        &#8226; <strong>Founders Discussion Group:</strong> <a href="https://chat.whatsapp.com/LXAaBAkSmNy15ri3bRgNhM" target="_blank" style="color: #1e40af; text-decoration: underline;">Connect with fellow founders on WhatsApp</a> for session updates and notes.
-      </p>
-    </div>
+    <p style="font-weight: 600; margin: 18px 0 8px;">Session Access &amp; Founders Network</p>
+    <p style="margin-top: 0;">If you plan to join, you can confirm your attendance using our attendee sheet at <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">forms.office.com/r/zGPmq1YAaJ</a>.</p>
+    <p>We also share post-session notes and discussion updates in our founders group at <a href="https://chat.whatsapp.com/LXAaBAkSmNy15ri3bRgNhM" target="_blank" style="color: #1e40af; text-decoration: underline;">chat.whatsapp.com/LXAaBAkSmNy15ri3bRgNhM</a>.</p>
 
     <p>Feel free to share this note with colleagues or fellow founders who might find it helpful. If you have any questions about the agenda or timing, just reply directly to this email.</p>
 

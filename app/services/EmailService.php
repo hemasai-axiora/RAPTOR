@@ -436,41 +436,13 @@ class EmailService
                 }
             }
         }
-        $headers[] = "Content-Type: multipart/mixed; boundary=\"{$boundaryMixed}\"";
-
-        // Body construct
-        $body = "--{$boundaryMixed}\r\n";
-        $body .= "Content-Type: multipart/alternative; boundary=\"{$boundaryAlt}\"\r\n\r\n";
-
-        // Text part
-        $plainText = !empty($textBody) ? $textBody : strip_tags($htmlBody);
-        $body .= "--{$boundaryAlt}\r\n";
-        $body .= "Content-Type: text/plain; charset=UTF-8\r\n";
-        $body .= "Content-Transfer-Encoding: base64\r\n\r\n";
-        $body .= chunk_split(base64_encode($plainText)) . "\r\n";
-
-        // HTML part
-        $body .= "--{$boundaryAlt}\r\n";
-        $body .= "Content-Type: text/html; charset=UTF-8\r\n";
-        $body .= "Content-Transfer-Encoding: base64\r\n\r\n";
-        $body .= chunk_split(base64_encode($htmlBody)) . "\r\n";
-
-        $body .= "--{$boundaryAlt}--\r\n";
-
-        // Attachments
-        foreach ($attachments as $att) {
-            $attName = preg_replace('/[^A-Za-z0-9._-]/', '_', $att['name'] ?? 'attachment.pdf');
-            $attType = $att['type'] ?? 'application/pdf';
-            $attContent = $att['content'] ?? '';
-
-            $body .= "--{$boundaryMixed}\r\n";
-            $body .= "Content-Type: {$attType}; name=\"{$attName}\"\r\n";
-            $body .= "Content-Disposition: attachment; filename=\"{$attName}\"\r\n";
-            $body .= "Content-Transfer-Encoding: base64\r\n\r\n";
-            $body .= chunk_split(base64_encode($attContent)) . "\r\n";
+        if (!empty($attachments)) {
+            $headers[] = "Content-Type: multipart/mixed; boundary=\"{$boundaryMixed}\"";
+        } else {
+            $headers[] = "Content-Type: multipart/alternative; boundary=\"{$boundaryAlt}\"";
         }
 
-        $body .= "--{$boundaryMixed}--\r\n";
+        $body = self::buildMimeBody($boundaryMixed, $boundaryAlt, $htmlBody, $textBody, $attachments);
 
         $additionalParams = "-f" . $fromEmail;
         $sent = @mail($toEmail, $encodedSubject, $body, implode("\r\n", $headers), $additionalParams);
@@ -492,7 +464,7 @@ class EmailService
     /**
      * Build complete RFC 2822 MIME message string.
      */
-    private static function buildMimeMessage(string $toEmail, string $toName, string $fromEmail, string $fromName, string $subject, string $htmlBody, string $textBody, array $attachments, string $replyTo = '', array $customHeaders = []): string
+    public static function buildMimeMessage(string $toEmail, string $toName, string $fromEmail, string $fromName, string $subject, string $htmlBody, string $textBody, array $attachments, string $replyTo = '', array $customHeaders = []): string
     {
         $boundaryMixed = '=_mix_' . md5(uniqid((string)mt_rand(), true));
         $boundaryAlt   = '=_alt_' . md5(uniqid((string)mt_rand(), true));
@@ -523,13 +495,30 @@ class EmailService
             }
         }
 
-        $lines[] = "Content-Type: multipart/mixed; boundary=\"{$boundaryMixed}\"";
+        if (!empty($attachments)) {
+            $lines[] = "Content-Type: multipart/mixed; boundary=\"{$boundaryMixed}\"";
+        } else {
+            $lines[] = "Content-Type: multipart/alternative; boundary=\"{$boundaryAlt}\"";
+        }
         $lines[] = "";
+        $lines[] = self::buildMimeBody($boundaryMixed, $boundaryAlt, $htmlBody, $textBody, $attachments);
 
-        // Alternative Part (Text + HTML)
-        $lines[] = "--{$boundaryMixed}";
-        $lines[] = "Content-Type: multipart/alternative; boundary=\"{$boundaryAlt}\"";
-        $lines[] = "";
+        return implode("\r\n", $lines);
+    }
+
+    /**
+     * Build MIME body (direct multipart/alternative when unattached, multipart/mixed when attachments exist).
+     */
+    private static function buildMimeBody(string $boundaryMixed, string $boundaryAlt, string $htmlBody, string $textBody, array $attachments): string
+    {
+        $lines = [];
+        $hasAttachments = !empty($attachments);
+
+        if ($hasAttachments) {
+            $lines[] = "--{$boundaryMixed}";
+            $lines[] = "Content-Type: multipart/alternative; boundary=\"{$boundaryAlt}\"";
+            $lines[] = "";
+        }
 
         // Plaintext
         $plainText = !empty($textBody) ? $textBody : strip_tags($htmlBody);
@@ -547,23 +536,23 @@ class EmailService
         $lines[] = chunk_split(base64_encode($htmlBody));
 
         $lines[] = "--{$boundaryAlt}--";
-        $lines[] = "";
 
-        // Attachments
-        foreach ($attachments as $att) {
-            $attName = preg_replace('/[^A-Za-z0-9._-]/', '_', $att['name'] ?? 'attachment.pdf');
-            $attType = $att['type'] ?? 'application/pdf';
-            $attContent = $att['content'] ?? '';
-
-            $lines[] = "--{$boundaryMixed}";
-            $lines[] = "Content-Type: {$attType}; name=\"{$attName}\"";
-            $lines[] = "Content-Disposition: attachment; filename=\"{$attName}\"";
-            $lines[] = "Content-Transfer-Encoding: base64";
+        if ($hasAttachments) {
             $lines[] = "";
-            $lines[] = chunk_split(base64_encode($attContent));
-        }
+            foreach ($attachments as $att) {
+                $attName = preg_replace('/[^A-Za-z0-9._-]/', '_', $att['name'] ?? 'attachment.pdf');
+                $attType = $att['type'] ?? 'application/pdf';
+                $attContent = $att['content'] ?? '';
 
-        $lines[] = "--{$boundaryMixed}--";
+                $lines[] = "--{$boundaryMixed}";
+                $lines[] = "Content-Type: {$attType}; name=\"{$attName}\"";
+                $lines[] = "Content-Disposition: attachment; filename=\"{$attName}\"";
+                $lines[] = "Content-Transfer-Encoding: base64";
+                $lines[] = "";
+                $lines[] = chunk_split(base64_encode($attContent));
+            }
+            $lines[] = "--{$boundaryMixed}--";
+        }
 
         return implode("\r\n", $lines);
     }
