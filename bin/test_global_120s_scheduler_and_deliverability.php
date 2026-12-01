@@ -224,6 +224,7 @@ require_once __DIR__ . '/../app/services/TrackingService.php';
 require_once __DIR__ . '/../app/services/EmailService.php';
 require_once __DIR__ . '/../app/services/MarketingSchedulerService.php';
 require_once __DIR__ . '/../app/services/EmailQueueService.php';
+require_once __DIR__ . '/../app/services/PreflightEngine.php';
 require_once __DIR__ . '/../app/services/PreSendChecklistService.php';
 require_once __DIR__ . '/../app/services/mailers/MailerSendResult.php';
 require_once __DIR__ . '/../app/services/mailers/MailerAdapterInterface.php';
@@ -500,8 +501,15 @@ foreach ($seededTemplates as $st) {
         'html_content' => $st->html_content,
         'plain_text_content' => $st->plain_text_content
     ]);
-    $assertCondition($chkRes['passed'] === true, "Template '{$st->name}' passes PreSendChecklistService without requiring bulk unsubscribe footer");
+    $assertCondition($chkRes['passed'] === true, "Template '{$st->name}' passes PreSendChecklistService AND PreflightEngine D-001..D-020 with 0 blockers (blockers: " . implode('; ', $chkRes['blockers']) . ")");
 }
+
+// Verify Rule D-007 still blocks truly malformed merge tags while allowing fallback syntax
+$r07 = new RuleD007MergeVariables();
+$badTagFindings = $r07->evaluate(new PreflightContext(campaign: ['html_content' => '<p>Hello {{contact.name</p>']));
+$assertCondition(count($badTagFindings) === 1 && $badTagFindings[0]->severity === 'BLOCK', 'Rule D-007 still blocks malformed/unclosed merge tags');
+$goodFallbackFindings = $r07->evaluate(new PreflightContext(campaign: ['html_content' => '<p>Dear {{first_name|Sir/Madam}}</p>']));
+$assertCondition(count($goodFallbackFindings) === 0, 'Rule D-007 permits valid fallback merge tags like {{first_name|Sir/Madam}}');
 
 // Launch a personal_style campaign using template #4 and inspect dispatched payload
 $workshopTpl = $seededTemplates[3];

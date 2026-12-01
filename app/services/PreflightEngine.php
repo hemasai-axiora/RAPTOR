@@ -284,13 +284,14 @@ class RuleD007MergeVariables implements MarketingRule {
             }
         }
 
-        // Check for malformed merge tags like {{contact. or unclosed tags
-        if (preg_match('/\{\{[a-zA-Z0-9_]++(?!\}\})/i', $html, $m)) {
+        // Check for malformed merge tags like {{contact. or unclosed tags,
+        // while properly permitting fallback syntax like {{first_name|Sir/Madam}}.
+        if (preg_match('/\{\{(?!\s*[a-zA-Z0-9_]+(?:\|[^}\r\n<]+)?\s*\}\})[^\s\r\n<]*/i', $html, $m)) {
             return [new Finding(
                 ruleId: 'D-007',
                 severity: 'BLOCK',
                 message: 'Malformed or unclosed merge tag syntax detected: ' . $m[0],
-                remediation: 'Ensure all merge tags follow {{variable_name}} syntax.',
+                remediation: 'Ensure all merge tags follow {{variable_name}} or {{variable_name|fallback}} syntax.',
                 evidence: ['tag' => $m[0]],
                 scope: 'template',
                 field: 'html_content'
