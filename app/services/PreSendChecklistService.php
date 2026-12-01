@@ -56,29 +56,36 @@ class PreSendChecklistService {
         $subjectB = $campaign['subject_b'] ?? '';
         $fromEmail = $campaign['from_email'] ?? '';
 
+        $intent = $campaign['communication_intent'] ?? 'promotional';
+        $isNonBulk = in_array($intent, ['personal_style', 'operational'], true);
+
         // ---------------------------------------------------------------------
-        // Check 1: Unsubscribe Link Presence (CRITICAL BLOCKER)
+        // Check 1: Unsubscribe Link Presence (CRITICAL BLOCKER for Promotional)
         // ---------------------------------------------------------------------
-        $hasUnsubTag = (strpos($html, '{{unsubscribe_url}}') !== false) ||
+        $hasUnsubTag = $isNonBulk ||
+                       (strpos($html, '{{unsubscribe_url}}') !== false) ||
                        (stripos($html, 'unsubscribe') !== false && preg_match('/<a[^>]*href=[^>]*>.*?unsubscribe.*?<\/a>/is', $html)) ||
                        (!empty($campaign['campaign_id'])); // Raptor automatically auto-attaches compliance footer on launch
         
         $checks['unsubscribe_link'] = [
             'name' => 'Unsubscribe Link Present',
             'passed' => (bool)$hasUnsubTag,
-            'critical' => true,
-            'message' => $hasUnsubTag 
-                ? 'Found unsubscribe tag or link in email footer.' 
-                : 'CRITICAL: No unsubscribe link or {{unsubscribe_url}} tag detected. Required by CAN-SPAM and RFC 8058.'
+            'critical' => !$isNonBulk,
+            'message' => $isNonBulk
+                ? 'Exempt: Personal-style / operational 1-to-1 communication omits bulk unsubscribe banners.'
+                : ($hasUnsubTag
+                    ? 'Found unsubscribe tag or link in email footer.'
+                    : 'CRITICAL: No unsubscribe link or {{unsubscribe_url}} tag detected. Required by CAN-SPAM and RFC 8058.')
         ];
         if (!$hasUnsubTag) {
             $blockers[] = $checks['unsubscribe_link']['message'];
         }
 
         // ---------------------------------------------------------------------
-        // Check 2: Physical Postal Address in Footer (CRITICAL BLOCKER)
+        // Check 2: Physical Postal Address in Footer (CRITICAL BLOCKER for Promotional)
         // ---------------------------------------------------------------------
-        $hasAddress = (strpos($html, '{{company_address}}') !== false) ||
+        $hasAddress = $isNonBulk ||
+                      (strpos($html, '{{company_address}}') !== false) ||
                       (strpos($html, '{{company_postal_address}}') !== false) ||
                       (!empty($campaign['campaign_id'])) || // Raptor automatically auto-attaches compliance postal address on launch/dispatch
                       (preg_match('/\b(?:suite|street|road|st|ave|blvd|lane|floor|building|box|city|india|usa|state|pin|zip|hyderabad|telangana|address)\b/i', $html));
@@ -277,10 +284,10 @@ class PreSendChecklistService {
             $triggers[] = 'Excessive punctuation (!! / ?? / $$)';
         }
 
-        // 3. Known spam words matching
+        // 3. Known spam words matching (word-boundary safe to avoid false positives like "win" inside "growing")
         $haystack = strtolower($subjects . ' ' . strip_tags($html));
         foreach (self::SPAM_TRIGGER_WORDS as $phrase) {
-            if (stripos($haystack, $phrase) !== false) {
+            if (preg_match('/\b' . preg_quote($phrase, '/') . '\b/i', $haystack)) {
                 $score += 1.0;
                 $triggers[] = '"' . $phrase . '"';
                 if ($score >= 9.0) break;
@@ -435,13 +442,16 @@ class PreSendChecklistService {
                 ];
             }
 
-            $allValid = ($dom->spf_status === 'valid' && $dom->dkim_status === 'valid' && $dom->dmarc_status === 'valid');
+            $spfStat = $dom->spf_status ?? 'unverified';
+            $dkimStat = $dom->dkim_status ?? 'unverified';
+            $dmarcStat = $dom->dmarc_status ?? 'unverified';
+            $allValid = ($spfStat === 'valid' && $dkimStat === 'valid' && $dmarcStat === 'valid');
             return [
                 'passed' => $allValid,
                 'details' => [
-                    'spf' => $dom->spf_status,
-                    'dkim' => $dom->dkim_status,
-                    'dmarc' => $dom->dmarc_status
+                    'spf' => $spfStat,
+                    'dkim' => $dkimStat,
+                    'dmarc' => $dmarcStat
                 ],
                 'message' => $allValid ? "Domain {$domain} fully authenticated (SPF, DKIM, DMARC valid)." : "Domain {$domain} has pending DNS records."
             ];

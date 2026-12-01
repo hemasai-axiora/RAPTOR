@@ -64,7 +64,14 @@ CREATE TABLE campaign_segments (
 
 CREATE TABLE campaign_templates (
     template_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL
+    name TEXT NOT NULL,
+    category TEXT DEFAULT 'general',
+    subject_default TEXT,
+    html_content TEXT,
+    plain_text_content TEXT,
+    is_prebuilt INTEGER DEFAULT 0,
+    communication_intent TEXT DEFAULT 'promotional',
+    content_sha256 TEXT
 );
 
 CREATE TABLE campaigns_broadcast (
@@ -469,6 +476,73 @@ $assertCondition(isset($monitoring['emails_failed']), 'Telemetry includes emails
 $assertCondition(isset($monitoring['completion_percentage']), 'Telemetry calculates completion_percentage');
 $assertCondition(isset($monitoring['sending_status']), 'Telemetry includes sending_status');
 $assertCondition(isset($monitoring['recent_logs']), 'Telemetry includes detailed recent_logs');
+
+// -----------------------------------------------------------------------------
+// 10. 4 Personal-Style Outreach Templates & Primary Inbox Header Hygiene
+// -----------------------------------------------------------------------------
+echo "\n--- 10. 4 Personal Outreach Templates & Primary Inbox Hygiene ---\n";
+
+$db = $testDb;
+require __DIR__ . '/../migrations/0073_seed_personal_outreach_templates.php';
+
+$seededTemplates = $testDb->query("SELECT * FROM campaign_templates WHERE communication_intent = 'personal_style'")->fetchAll(PDO::FETCH_OBJ);
+$assertCondition(count($seededTemplates) === 4, 'Migration 0073 seeds exactly 4 personal-style outreach templates');
+
+foreach ($seededTemplates as $st) {
+    $scan = PreSendChecklistService::scanContentForSpam($st->subject_default, $st->html_content, $st->plain_text_content);
+    $assertCondition($scan['is_spam_free'] === true, "Template '{$st->name}' passes spam-free scanner (score: {$scan['spam_score']}/10)");
+
+    $chkRes = PreSendChecklistService::run([
+        'name' => $st->name,
+        'subject_a' => $st->subject_default,
+        'from_email' => 'contacts@axioraglobalsolutions.in',
+        'communication_intent' => 'personal_style',
+        'html_content' => $st->html_content,
+        'plain_text_content' => $st->plain_text_content
+    ]);
+    $assertCondition($chkRes['passed'] === true, "Template '{$st->name}' passes PreSendChecklistService without requiring bulk unsubscribe footer");
+}
+
+// Launch a personal_style campaign using template #4 and inspect dispatched payload
+$workshopTpl = $seededTemplates[3];
+$personalCampId = $campModel->saveCampaign([
+    'name' => 'Personal Outreach Workshop Test',
+    'subject_a' => $workshopTpl->subject_default,
+    'from_name' => 'Axiora Global Solutions',
+    'from_email' => 'contacts@axioraglobalsolutions.in',
+    'reply_to' => 'contacts@axioraglobalsolutions.com',
+    'list_id' => -1,
+    'template_id' => $workshopTpl->template_id,
+    'communication_intent' => 'personal_style',
+    'html_content' => $workshopTpl->html_content,
+    'plain_text_content' => $workshopTpl->plain_text_content
+], 1);
+
+$savedPersonal = $campModel->getById($personalCampId);
+$assertCondition(stripos($savedPersonal->html_content, 'Unsubscribe') === false, 'saveCampaign() does NOT inject bulk Unsubscribe footer for personal_style');
+
+// Pause previous test campaigns so only personalCampId queue item is picked next
+$testDb->exec("UPDATE campaigns_broadcast SET status = 'paused' WHERE campaign_id != {$personalCampId}");
+$launchPersonal = $campModel->launchCampaign($personalCampId, 1);
+$assertCondition($launchPersonal['success'] === true, 'Personal-style campaign passes quality gate and launches cleanly');
+
+$testDb->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now', '-125 seconds') WHERE state_id = 1");
+$testDb->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '-5 seconds') WHERE campaign_id = {$personalCampId}");
+
+MockMailerAdapter::reset();
+$pBatch = EmailQueueService::processBatch(1, 5, 'worker_personal_test');
+$assertCondition($pBatch['sent'] === 1, 'Personal-style campaign dispatches 1 email immediately after 120s interval');
+
+$pMsgs = MockMailerAdapter::getDispatchedMessages();
+$pHeaders = $pMsgs[0]['headers'] ?? [];
+$pHtml    = $pMsgs[0]['html'] ?? '';
+
+$assertCondition(!isset($pHeaders['List-Unsubscribe']), 'Personal-style dispatch omits List-Unsubscribe header');
+$assertCondition(!isset($pHeaders['Feedback-ID']), 'Personal-style dispatch omits Feedback-ID bulk header');
+$assertCondition(!isset($pHeaders['Precedence']), 'Personal-style dispatch omits Precedence: bulk');
+$assertCondition(strpos($pHtml, 'campaign_tracking/open') === false, 'Personal-style dispatch omits hidden tracking pixel');
+$assertCondition(strpos($pHtml, 'campaign_tracking/click') === false, 'Personal-style dispatch preserves direct HTTPS links without redirect wrappers');
+$assertCondition(strpos($pHtml, 'https://forms.office.com/r/zGPmq1YAaJ') !== false, 'Personal-style dispatch preserves direct workshop registration URL');
 
 echo "\n====================================================================\n";
 echo "  SUMMARY: {$passed} PASSED, {$failed} FAILED\n";

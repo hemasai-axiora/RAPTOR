@@ -765,4 +765,318 @@ HTML;
 </html>
 HTML;
     }
+
+    /**
+     * Canonical definitions for the 4 Personal-Style Outreach Templates.
+     */
+    public static function getPersonalOutreachTemplates(): array {
+        return [
+            [
+                'name' => 'College Webinar Proposal (Validate Before You Build)',
+                'category' => 'personal',
+                'intent' => 'personal_style',
+                'subject_default' => '90% of Startups Fail — Help Your Students Validate Before They Build',
+                'html' => self::getPersonalTemplateCollegeWebinar()
+            ],
+            [
+                'name' => 'College B2B Collaboration Proposal (Axiora Pulse)',
+                'category' => 'personal',
+                'intent' => 'personal_style',
+                'subject_default' => 'Strategic Collaboration Proposal | Transforming Student Ideas into Successful Startups – Axiora Pulse',
+                'html' => self::getPersonalTemplateCollegeCollaboration()
+            ],
+            [
+                'name' => 'Influencer & Creator Collaboration Proposal (Axiora Pulse)',
+                'category' => 'personal',
+                'intent' => 'personal_style',
+                'subject_default' => 'Collaboration Proposal with Axiora Pulse | Create Impact & Build Recurring Revenue',
+                'html' => self::getPersonalTemplateInfluencerCollaboration()
+            ],
+            [
+                'name' => 'Workshop Registration Invitation (Startup & Business Workshop)',
+                'category' => 'personal',
+                'intent' => 'personal_style',
+                'subject_default' => 'Invitation: Startup & Business Workshop — From Idea Validation to Scale',
+                'html' => self::getPersonalTemplateWorkshopInvite()
+            ]
+        ];
+    }
+
+    public static function getPersonalTemplateCollegeWebinar(): string {
+        return <<<'HTML'
+<!DOCTYPE html>
+<html>
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Entrepreneurship Certification Webinar — Validate Before You Build</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b;">
+  <div style="max-width: 640px; padding: 16px 8px; font-size: 15px; line-height: 1.65; color: #1e293b;">
+    <p style="margin-top: 0;">Dear {{first_name|Sir/Madam}},</p>
+
+    <p>Greetings from Axiora Global Solutions Pvt. Ltd.</p>
+
+    <p>Axiora Global Solutions is a 5-year-old AI and technology company focused on intelligent platforms, automation, SaaS, and innovation-led business solutions. Through our entrepreneurship initiatives, we aim to bridge the gap between student ideas and real-world execution.</p>
+
+    <p><strong>90% of Startups &amp; Businesses Fail — Often Because They Build Before They Validate.</strong></p>
+
+    <p>Today, colleges are not only expected to create graduates — they are increasingly becoming launchpads for future founders, innovators, and entrepreneurs.</p>
+
+    <p>To support this startup culture, we are pleased to invite your institution to our Online Entrepreneurship Certification Webinar:<br />
+    <strong>“Validate Before You Build”</strong></p>
+
+    <p>An entrepreneurship awareness and startup-readiness program designed to help students understand how to validate an idea, study the market, understand customers, plan an MVP, and make smarter decisions before investing time and money.</p>
+
+    <p style="font-weight: 600; margin: 18px 0 8px;">Why Does This Matters for Your Institution?</p>
+    <p style="margin-top: 0;">By encouraging industry-led entrepreneurship programs, your college can:</p>
+    <ul style="padding-left: 20px; margin: 0 0 16px;">
+      <li style="margin-bottom: 5px;">Strengthen its startup, innovation, and entrepreneurship culture</li>
+      <li style="margin-bottom: 5px;">Enhance industry exposure through an AI/product-based technology company</li>
+      <li style="margin-bottom: 5px;">Add value to E-Cells, Innovation Cells, Incubation Cells, and Student Development initiatives</li>
+      <li style="margin-bottom: 5px;">Position the institution as one that actively promotes innovation, entrepreneurship, and future-ready learning</li>
+      <li style="margin-bottom: 5px;">Encourage more students to explore entrepreneurship with the right awareness and guidance</li>
+    </ul>
+
+    <p style="font-weight: 600; margin: 18px 0 8px;">What Students Will Gain</p>
+    <p style="margin-top: 0;">Students will learn how to:</p>
+    <ul style="padding-left: 20px; margin: 0 0 16px;">
+      <li style="margin-bottom: 5px;">Identify a real problem worth solving</li>
+      <li style="margin-bottom: 5px;">Validate startup and business ideas before building</li>
+      <li style="margin-bottom: 5px;">Understand customers, market demand, and willingness to pay</li>
+      <li style="margin-bottom: 5px;">Learn MVP and business-model fundamentals</li>
+      <li style="margin-bottom: 5px;">Use customer feedback and AI-powered insights for better decisions</li>
+      <li style="margin-bottom: 5px;">Decide whether to Build, Validate More, Pivot, Reduce Scope, or Hold</li>
+    </ul>
+
+    <p>The webinar also includes a live demonstration of <strong>Axiora Pulse</strong> and <strong>Arya – the AI Mentor</strong>, giving students practical exposure to AI-powered idea validation and decision-making.</p>
+
+    <p style="font-weight: 600; margin: 18px 0 8px;">Who Can Attend?</p>
+    <p style="margin-top: 0;">Open to all students and aspiring entrepreneurs — including MBA, BBA, Engineering, Commerce, and Management students, as well as:</p>
+    <ul style="padding-left: 20px; margin: 0 0 16px;">
+      <li style="margin-bottom: 5px;">Students with a startup or business idea</li>
+      <li style="margin-bottom: 5px;">Aspiring entrepreneurs and future founders</li>
+      <li style="margin-bottom: 5px;">Students planning to begin their entrepreneurship journey</li>
+      <li style="margin-bottom: 5px;">Members of E-Cells, Innovation Clubs, and Incubation Cells</li>
+      <li style="margin-bottom: 5px;">Anyone interested in startups, business, innovation, or entrepreneurship</li>
+    </ul>
+
+    <p style="margin: 16px 0;">
+      <strong>Mode:</strong> Online / Offline<br />
+      <strong>Duration:</strong> 30 – 60 Minutes<br />
+      <strong>Participation:</strong> Complimentary (No Fee)<br />
+      <strong>Certification:</strong> Entrepreneurship Certificate
+    </p>
+
+    <p>For your reference, we have included details on our Axiora Global Solutions Corporate Brochure, Entrepreneurship Program Presentation, and Webinar Poster upon request.</p>
+
+    <p>We kindly request you to share this initiative with your students and encourage maximum participation. We would also be pleased to conduct an exclusive online/offline session for your institution based on your preferred date and time.</p>
+
+    <p>We look forward to your positive response and collaborating with your institution in building a stronger startup and entrepreneurship culture among students.</p>
+
+    <p style="margin-top: 24px;">
+      Best regards,<br />
+      <strong>Axiora Global Solutions Pvt. Ltd.</strong><br />
+      Email: contacts@axioraglobalsolutions.com<br />
+      Phone: +91 77310 89602
+    </p>
+  </div>
+</body>
+</html>
+HTML;
+    }
+
+    public static function getPersonalTemplateCollegeCollaboration(): string {
+        return <<<'HTML'
+<!DOCTYPE html>
+<html>
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Strategic Collaboration Proposal — Axiora Pulse</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b;">
+  <div style="max-width: 640px; padding: 16px 8px; font-size: 15px; line-height: 1.65; color: #1e293b;">
+    <p style="margin-top: 0;">Dear {{first_name|Sir/Madam}},</p>
+
+    <p>Greetings from Axiora Global Solutions Pvt. Ltd.</p>
+
+    <p>Every college and university nurtures innovative minds. But how many promising student ideas actually become successful businesses?</p>
+
+    <p>While educational institutions invest in innovation, entrepreneurship programmes and incubation centres, many aspiring student entrepreneurs still face critical challenges — limited access to continuous mentorship, lack of execution clarity, insufficient market guidance and difficulty accessing essential business resources.</p>
+
+    <p>The real challenge is not generating more startup ideas. It is converting promising ideas into sustainable businesses.</p>
+
+    <p style="font-weight: 600; margin: 18px 0 8px;">Introducing Axiora Pulse</p>
+    <p>Axiora Pulse is an AI-powered entrepreneurship platform designed to provide 24/7 personalised AI mentorship, business execution guidance and business resource support across all 10 critical stages — from Idea Validation to Scale.</p>
+
+    <p style="font-weight: 600; margin: 18px 0 8px;">How Axiora Pulse Bridges the Gap:</p>
+    <ul style="padding-left: 20px; margin: 0 0 16px;">
+      <li style="margin-bottom: 6px;"><strong>24/7 AI Mentorship:</strong> Personalised guidance, strategic direction and decision-making support throughout the entrepreneurial journey.</li>
+      <li style="margin-bottom: 6px;"><strong>Business Resource Support:</strong> Helping students access the right technical expertise, skilled talent, product development support, industry connections, market reach and essential resources to transform innovative ideas into market-ready startups.</li>
+      <li style="margin-bottom: 6px;"><strong>End-to-End Startup Guidance:</strong> Structured support covering idea validation, market research, financial planning, MVP development, business setup, go-to-market, launch, profitability and scale.</li>
+    </ul>
+
+    <p style="font-weight: 600; margin: 18px 0 8px;">Strategic Benefits for Your Institution</p>
+    <p style="margin-top: 0;">Integrating Axiora Pulse into your entrepreneurship and incubation ecosystem can help your institution:</p>
+    <ul style="padding-left: 20px; margin: 0 0 16px;">
+      <li style="margin-bottom: 6px;"><strong>Improve Startup Conversion:</strong> Enable more students to progress from innovative ideas to execution-ready startups.</li>
+      <li style="margin-bottom: 6px;"><strong>Strengthen Incubation Capabilities:</strong> Extend structured mentorship and resource support beyond physical infrastructure and scheduled sessions.</li>
+      <li style="margin-bottom: 6px;"><strong>Enhance Institutional Reputation:</strong> Build recognition as an institution that develops entrepreneurs, innovators and future business leaders.</li>
+      <li style="margin-bottom: 6px;"><strong>Improve Measurable Outcomes:</strong> Track entrepreneurial participation, idea validation, startup readiness and business development progress.</li>
+      <li style="margin-bottom: 6px;"><strong>Create Long-Term Institutional Value:</strong> Strengthen avenues for startup success stories, alumni entrepreneurship, industry collaborations and innovation-driven institutional leadership.</li>
+    </ul>
+
+    <p style="font-weight: 600; margin: 18px 0 8px;">Building the Next Generation of Entrepreneurs</p>
+    <p>Tomorrow's successful startups, industry leaders and globally recognised businesses can emerge from any institution that provides the right entrepreneurial ecosystem today.</p>
+
+    <p>The student idea supported today could become tomorrow's successful enterprise — creating employment, driving innovation and building a lasting institutional legacy.</p>
+
+    <p>Axiora Pulse aims to bridge the gap between academic innovation and real-world business execution.</p>
+
+    <p>We would welcome the privilege to present a live product demonstration and explore a suitable institutional partnership or pilot programme to strengthen your entrepreneurship ecosystem.</p>
+
+    <p>Kindly share a convenient date and time for a product demonstration with your incubation, innovation or institutional leadership team.</p>
+
+    <p>We look forward to exploring a meaningful, long-term collaboration.</p>
+
+    <p style="margin-top: 24px;">
+      Best regards,<br />
+      <strong>Axiora Global Solutions Pvt. Ltd.</strong><br />
+      Email: contacts@axioraglobalsolutions.com<br />
+      Phone: +91 77310 89602
+    </p>
+  </div>
+</body>
+</html>
+HTML;
+    }
+
+    public static function getPersonalTemplateInfluencerCollaboration(): string {
+        return <<<'HTML'
+<!DOCTYPE html>
+<html>
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Collaboration Proposal with Axiora Pulse</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b;">
+  <div style="max-width: 640px; padding: 16px 8px; font-size: 15px; line-height: 1.65; color: #1e293b;">
+    <p style="margin-top: 0;">Dear {{first_name|Sir/Madam}},</p>
+
+    <p>Greetings from Axiora Global Solutions Pvt. Ltd.</p>
+
+    <p>We are building Axiora Pulse with a larger mission — to help aspiring entrepreneurs, startup founders and business owners move forward with the right clarity, guidance, resources and direction.</p>
+
+    <p>Many businesses struggle not because of a lack of ambition, but because of wrong decisions, poor validation, cash burn, limited mentorship, lack of essential business resources and weak execution.</p>
+
+    <p>That is where Axiora Pulse comes in.</p>
+
+    <p>Through <strong>Arya</strong>, our 24/7 AI Mentor, and integrated Business Resource Support, Axiora Pulse aims to support entrepreneurs across all 10 critical business stages — from Idea Validation to Scale — providing personalised mentorship, practical execution guidance and access to essential business expertise and resources.</p>
+
+    <p>This is more than a product. It is a mission to help create more entrepreneurs, stronger businesses, employment avenues and greater economic contribution.</p>
+
+    <p>We invite you to become part of this mission.</p>
+
+    <p style="font-weight: 600; margin: 18px 0 8px;">As an Axiora Pulse Partner, you can:</p>
+    <ul style="padding-left: 20px; margin: 0 0 16px;">
+      <li style="margin-bottom: 5px;">Add meaningful value to your followers and community.</li>
+      <li style="margin-bottom: 5px;">Help aspiring founders access AI mentorship, business guidance and essential resources.</li>
+      <li style="margin-bottom: 5px;">Offer your audience dedicated partner benefits.</li>
+      <li style="margin-bottom: 5px;">Earn recurring partner revenue from eligible referred customers.</li>
+      <li style="margin-bottom: 5px;">Track referrals, conversions and earnings through our partnership model.</li>
+      <li style="margin-bottom: 5px;">Build a long-term association beyond one-time promotions.</li>
+    </ul>
+
+    <p>Your influence can help someone move from:<br />
+    “I want to start” &rarr; “I know what to do” &rarr; “I have the right support” &rarr; “I am building and scaling.”</p>
+
+    <p>Your audience gains guidance and resources. You create impact and recurring revenue. Together, we help build tomorrow's entrepreneurs.</p>
+
+    <p>If this vision connects with you, please reply with your contact number and convenient time.</p>
+
+    <p>We would be pleased to arrange a brief call and product demonstration to discuss the collaboration model, partner benefits and revenue partnership.</p>
+
+    <p style="margin-top: 24px;">
+      Best regards,<br />
+      <strong>Axiora Global Solutions Pvt. Ltd.</strong><br />
+      Email: contacts@axioraglobalsolutions.com<br />
+      Phone: +91 77310 89602
+    </p>
+  </div>
+</body>
+</html>
+HTML;
+    }
+
+    public static function getPersonalTemplateWorkshopInvite(): string {
+        return <<<'HTML'
+<!DOCTYPE html>
+<html>
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Startup &amp; Business Workshop — From Idea Validation to Scale</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b;">
+  <div style="max-width: 640px; padding: 16px 8px; font-size: 15px; line-height: 1.65; color: #1e293b;">
+    <p style="margin-top: 0;">Hi {{first_name|Aspiring Founder}},</p>
+
+    <p>Every great business begins with a dream. But without the right direction, even a great idea can remain just a dream.</p>
+
+    <p>Are you facing any of these challenges?</p>
+    <ul style="padding-left: 20px; margin: 0 0 16px;">
+      <li style="margin-bottom: 5px;">Want to start a business but unsure how to begin?</li>
+      <li style="margin-bottom: 5px;">Have a business idea but unsure whether it will work?</li>
+      <li style="margin-bottom: 5px;">Concerned about investing your hard-earned capital?</li>
+      <li style="margin-bottom: 5px;">Operating a business but looking to attract more customers?</li>
+      <li style="margin-bottom: 5px;">Looking for structured guidance to move forward?</li>
+    </ul>
+
+    <p>If so, this complimentary session is designed for you.</p>
+
+    <p><strong>Axiora Global Solutions</strong> invites you to our <strong>Startup &amp; Business Workshop — From Idea Validation to Scale</strong> (free participation).</p>
+
+    <p>Every startup &amp; business journey has 10 critical stages. Understanding which stage you are in determines what comes next.</p>
+
+    <p style="font-weight: 600; margin: 18px 0 8px;">What Will You Learn?</p>
+    <ol style="padding-left: 20px; margin: 0 0 16px;">
+      <li style="margin-bottom: 5px;">Validate your startup or business idea before investing.</li>
+      <li style="margin-bottom: 5px;">Understand your market, customers, and competitors.</li>
+      <li style="margin-bottom: 5px;">Plan your finances, capital, and business model.</li>
+      <li style="margin-bottom: 5px;">Turn your concept into an actionable business plan.</li>
+      <li style="margin-bottom: 5px;">Explore practical ways to attract customers and scale your venture.</li>
+      <li style="margin-bottom: 5px;">Identify your current business stage and the next steps to consider.</li>
+    </ol>
+
+    <p>Whether you are a student, working professional, aspiring entrepreneur, startup founder, or business owner, this workshop will introduce a practical roadmap to help you make informed business decisions.</p>
+
+    <p>You don't need to have all the answers. You just need clarity on how to start.</p>
+
+    <p style="margin: 18px 0;">
+      <strong>Workshop Registration:</strong> <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #2563eb; text-decoration: underline;">Register for the Workshop</a>
+    </p>
+
+    <p>Someone you know might also benefit from structured guidance — feel free to forward this note to friends, colleagues, future entrepreneurs, startup founders, or business owners.</p>
+
+    <p style="margin: 16px 0;">
+      <strong>Join Our Founders WhatsApp Community</strong><br />
+      Get entrepreneurship insights, business learning, and future workshop updates:<br />
+      <a href="https://chat.whatsapp.com/LXAaBAkSmNy15ri3bRgNhM" target="_blank" style="color: #2563eb; text-decoration: underline;">Join the Founders Community on WhatsApp</a>
+    </p>
+
+    <p><em>Your Dream. Your Business. Your Next Step Starts Here.</em></p>
+
+    <p style="margin-top: 24px;">
+      Best regards,<br />
+      <strong>Axiora Global Solutions Pvt. Ltd.</strong><br />
+      Email: contacts@axioraglobalsolutions.com<br />
+      Phone: +91 77310 89602
+    </p>
+  </div>
+</body>
+</html>
+HTML;
+    }
 }

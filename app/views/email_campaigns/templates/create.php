@@ -35,6 +35,7 @@
                     <div class="col-md-3">
                         <label class="form-label small fw-semibold">Category</label>
                         <select name="category" class="form-select form-select-sm">
+                            <option value="personal" <?php echo (($template->category ?? '') === 'personal') ? 'selected' : ''; ?>>Personal / Outreach</option>
                             <option value="newsletter" <?php echo (($template->category ?? '') === 'newsletter') ? 'selected' : ''; ?>>Newsletter</option>
                             <option value="announcement" <?php echo (($template->category ?? '') === 'announcement') ? 'selected' : ''; ?>>Corporate Announcement</option>
                             <option value="promotional" <?php echo (($template->category ?? '') === 'promotional') ? 'selected' : ''; ?>>Product / Promotional</option>
@@ -89,17 +90,23 @@
                         <div class="tab-content h-100">
                             <!-- HTML Editor Tab -->
                             <div class="tab-pane fade show active p-3" id="tab-html">
-                                <div class="d-flex justify-content-between align-items-center mb-2">
-                                    <span class="small text-muted">Use table-based HTML with inline styles. Max 100 KB.</span>
-                                    <span class="badge bg-secondary-subtle text-secondary" id="html-size-badge">0 KB</span>
+                                <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                                    <span class="small text-muted">Paste HTML or plain draft text below (max 100 KB).</span>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <button type="button" class="btn btn-outline-success btn-xs py-1 px-2" id="btn-tpl-convert-to-html"><i class="fa-solid fa-wand-magic-sparkles me-1"></i>Convert Draft to Clean HTML</button>
+                                        <span class="badge bg-secondary-subtle text-secondary" id="html-size-badge">0 KB</span>
+                                    </div>
                                 </div>
-                                <textarea name="html_content" id="html_content" rows="22" class="form-control font-monospace small" style="font-size: 13px; line-height: 1.4; resize: vertical;" placeholder="Paste or code table-based HTML template here..." required><?php echo htmlspecialchars($template->html_content ?? CampaignTemplate::getPrebuiltTemplateAnnouncement()); ?></textarea>
+                                <textarea name="html_content" id="html_content" rows="22" class="form-control font-monospace small" style="font-size: 13px; line-height: 1.4; resize: vertical;" placeholder="Paste HTML or plain text email draft here..."><?php echo htmlspecialchars($template->html_content ?? CampaignTemplate::getPrebuiltTemplateAnnouncement()); ?></textarea>
                             </div>
                             <!-- Plain Text Tab -->
                             <div class="tab-pane fade p-3" id="tab-plain">
-                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
                                     <span class="small text-muted">Mandatory plain-text part for non-HTML mail clients.</span>
-                                    <button type="button" class="btn btn-outline-primary btn-xs py-0" id="btn-sync-plain"><i class="fa-solid fa-arrows-rotate me-1"></i>Auto-Generate from HTML</button>
+                                    <div class="d-flex gap-2">
+                                        <button type="button" class="btn btn-outline-success btn-xs py-1 px-2" id="btn-tpl-plain-to-html"><i class="fa-solid fa-wand-magic-sparkles me-1"></i>Convert Plain Text to Clean HTML</button>
+                                        <button type="button" class="btn btn-outline-primary btn-xs py-1 px-2" id="btn-sync-plain"><i class="fa-solid fa-arrows-rotate me-1"></i>Auto-Generate from HTML</button>
+                                    </div>
                                 </div>
                                 <textarea name="plain_text_content" id="plain_text_content" rows="22" class="form-control font-monospace small" style="font-size: 13px; line-height: 1.4; resize: vertical;" placeholder="Plain text alternative will auto-generate if left blank..."><?php echo htmlspecialchars($template->plain_text_content ?? ''); ?></textarea>
                             </div>
@@ -206,6 +213,88 @@ document.addEventListener('DOMContentLoaded', function() {
         temp.innerHTML = text;
         plainArea.value = (temp.textContent || temp.innerText || '').trim();
     });
+
+    function convertTplDraftToHtml(rawText) {
+        if (!rawText || !rawText.trim()) return '';
+        const trimmed = rawText.trim();
+        if (/<(?:html|body|div|table|p)\b/i.test(trimmed)) return trimmed;
+
+        const lines = trimmed.split(/\r?\n/);
+        let htmlLines = [];
+        let inList = false;
+        for (let i = 0; i < lines.length; i++) {
+            let line = lines[i].trim();
+            if (!line) {
+                if (inList) { htmlLines.push('</ul>'); inList = false; }
+                continue;
+            }
+            if (/^[•\-\*\+·●]\s*/.test(line)) {
+                if (!inList) {
+                    htmlLines.push('<ul style="padding-left:20px;margin:0 0 16px;">');
+                    inList = true;
+                }
+                let item = line.replace(/^[•\-\*\+·●]\s*/, '').replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" style="color:#2563eb;text-decoration:underline;">$1</a>');
+                htmlLines.push('<li style="margin-bottom:5px;">' + item + '</li>');
+                continue;
+            } else if (inList) {
+                htmlLines.push('</ul>');
+                inList = false;
+            }
+            line = line.replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" style="color:#2563eb;text-decoration:underline;">$1</a>');
+            htmlLines.push('<p style="margin:0 0 14px 0;">' + line + '</p>');
+        }
+        if (inList) htmlLines.push('</ul>');
+
+        return `<!DOCTYPE html>
+<html>
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+</head>
+<body style="margin:0;padding:0;background-color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;">
+  <div style="max-width:640px;padding:16px 8px;font-size:15px;line-height:1.65;color:#1e293b;">
+${htmlLines.join('\n')}
+  </div>
+</body>
+</html>`;
+    }
+
+    const btnConvertHtml = document.getElementById('btn-tpl-convert-to-html');
+    if (btnConvertHtml) {
+        btnConvertHtml.addEventListener('click', function() {
+            const raw = htmlArea.value.trim();
+            if (!raw) { alert('Please enter or paste text first.'); return; }
+            htmlArea.value = convertTplDraftToHtml(raw);
+            updatePreview();
+        });
+    }
+
+    const btnConvertPlain = document.getElementById('btn-tpl-plain-to-html');
+    if (btnConvertPlain) {
+        btnConvertPlain.addEventListener('click', function() {
+            const raw = plainArea.value.trim();
+            if (!raw) { alert('Please enter plain text first.'); return; }
+            htmlArea.value = convertTplDraftToHtml(raw);
+            updatePreview();
+            const htmlTab = document.getElementById('html-tab');
+            if (htmlTab && window.bootstrap && bootstrap.Tab) new bootstrap.Tab(htmlTab).show();
+        });
+    }
+
+    const tplForm = htmlArea.closest('form');
+    if (tplForm) {
+        tplForm.addEventListener('submit', function(e) {
+            if (!htmlArea.value.trim() && plainArea.value.trim()) {
+                htmlArea.value = convertTplDraftToHtml(plainArea.value);
+            } else if (htmlArea.value.trim() && !/<[a-z][\s\S]*>/i.test(htmlArea.value.trim())) {
+                htmlArea.value = convertTplDraftToHtml(htmlArea.value);
+            }
+            if (!htmlArea.value.trim()) {
+                e.preventDefault();
+                alert('Please provide email content before saving the template.');
+            }
+        });
+    }
 });
 </script>
 
