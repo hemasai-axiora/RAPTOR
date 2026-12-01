@@ -1509,6 +1509,20 @@ PROMPT;
         $this->viewWithLayout('email_campaigns/contacts/import', 'main', $data);
     }
 
+    /**
+     * Download a ready-to-fill sample CSV template (email-only or full fields).
+     */
+    public function downloadSampleCsv() {
+        $format = trim($_GET['format'] ?? 'email_only');
+        $sample = ContactImportService::getSampleCsvContent($format);
+
+        header('Content-Type: text/csv; charset=UTF-8');
+        header('Content-Disposition: attachment; filename="' . $sample['filename'] . '"');
+        header('Cache-Control: no-store, no-cache');
+        echo $sample['content'];
+        exit();
+    }
+
     public function importProcess() {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             $this->redirect('index.php?route=email_campaigns/import');
