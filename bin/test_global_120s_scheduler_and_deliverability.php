@@ -601,6 +601,18 @@ foreach ($allFluid as $ft) {
 }
 $assertCondition(!$hasClampedMobile && count($allFluid) === 4, 'Migration 0077 removes mobile max-width: 640px clamp across all 4 personal outreach templates');
 
+// Verify Migration 0078 includes both forms.office.com & chat.whatsapp.com links cleanly in fluid desktop layout
+require __DIR__ . '/../migrations/0078_workshop_add_whatsapp_link_personal.php';
+$dualLinkWs = $testDb->query("SELECT * FROM campaign_templates WHERE name = 'Workshop Registration Invitation (Startup & Business Workshop)' LIMIT 1")->fetch(PDO::FETCH_OBJ);
+$assertCondition(
+    $dualLinkWs
+    && strpos($dualLinkWs->html_content, 'https://forms.office.com/r/zGPmq1YAaJ') !== false
+    && strpos($dualLinkWs->html_content, 'https://chat.whatsapp.com/LXAaBAkSmNy15ri3bRgNhM') !== false
+    && stripos($dualLinkWs->html_content, 'max-width: 640px') === false
+    && count($r08->evaluate(new PreflightContext(campaign: ['subject_a' => $dualLinkWs->subject_default, 'html_content' => $dualLinkWs->html_content], communicationIntent: 'personal_style'))) === 0,
+    'Migration 0078 restores both session and WhatsApp links in fluid desktop layout with 0 D-008 warnings'
+);
+
 echo "\n====================================================================\n";
 echo "  SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";
