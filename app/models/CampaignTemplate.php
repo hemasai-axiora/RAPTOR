@@ -1048,9 +1048,7 @@ HTML;
 
     <p>Whether you are a student, working professional, aspiring entrepreneur, startup founder, or business owner, the discussion provides a realistic roadmap for more confident decision-making.</p>
 
-    <p style="font-weight: 600; margin: 18px 0 8px;">Session Access &amp; Founders Network</p>
-    <p style="margin-top: 0;">If you plan to join, you can confirm your attendance using our attendee sheet at <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">forms.office.com/r/zGPmq1YAaJ</a>.</p>
-    <p>We also share post-session notes and discussion updates in our founders group at <a href="https://chat.whatsapp.com/LXAaBAkSmNy15ri3bRgNhM" target="_blank" style="color: #1e40af; text-decoration: underline;">chat.whatsapp.com/LXAaBAkSmNy15ri3bRgNhM</a>.</p>
+    <p><strong>Session Access:</strong> If you plan to attend, you can confirm your seat here: <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">Confirm Workshop Attendance</a>.</p>
 
     <p>Feel free to share this note with colleagues or fellow founders who might find it helpful. If you have any questions about the agenda or timing, just reply directly to this email.</p>
 
