@@ -898,7 +898,7 @@ document.addEventListener('DOMContentLoaded', function() {
     <title>Message</title>
 </head>
 <body style="margin:0;padding:0;background-color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;">
-    <div style="max-width:640px;padding:16px 8px;font-size:15px;line-height:1.65;color:#1e293b;">
+    <div style="width:100%;padding:8px 4px;font-size:15px;line-height:1.65;color:#1e293b;">
 ${bodyContent}
     </div>
 </body>
@@ -916,7 +916,7 @@ ${bodyContent}
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f1f5f9;padding:24px 12px;">
         <tr>
             <td align="center">
-                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:#ffffff;border-radius:8px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.08);">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:820px;background-color:#ffffff;border-radius:8px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.08);">
                     <!-- Brand Header -->
                     <tr>
                         <td style="padding:24px 32px 16px;border-bottom:1px solid #f1f5f9;">
