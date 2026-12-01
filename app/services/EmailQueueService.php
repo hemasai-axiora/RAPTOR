@@ -25,7 +25,7 @@ class EmailQueueService {
         $db = Database::getInstance()->getConnection();
         $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
 
-        $nowSql = ($driver === 'sqlite') ? "datetime('now')" : "NOW()";
+        $nowSql = ($driver === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
 
         if (!class_exists('EmailService')) {
             $emailServiceFile = defined('APPROOT') ? (APPROOT . '/services/EmailService.php') : (dirname(__DIR__) . '/EmailService.php');
@@ -70,10 +70,26 @@ class EmailQueueService {
             }
         }
 
-        // Global 120-second dispatch interval enforcement
+        // Global 120-second dispatch interval enforcement with cross-process mutex lock
+        $acquiredGlobalLock = false;
         if ($rateLimitPerSec > 0 && class_exists('MarketingSchedulerService')) {
+            $acquiredGlobalLock = MarketingSchedulerService::acquireLock($worker, $db);
+            if (!$acquiredGlobalLock) {
+                $waitSec = max(1, MarketingSchedulerService::getSecondsUntilNextDispatch($db));
+                return [
+                    'processed'    => 0,
+                    'sent'         => 0,
+                    'failed'       => 0,
+                    'suppressed'   => 0,
+                    'throttled'    => 1,
+                    'wait_seconds' => $waitSec,
+                    'reason'       => "Another worker is actively dispatching (retry in {$waitSec}s)"
+                ];
+            }
+
             if (!MarketingSchedulerService::canDispatchNow($db)) {
                 $waitSec = MarketingSchedulerService::getSecondsUntilNextDispatch($db);
+                MarketingSchedulerService::releaseLock($worker, $db);
                 return [
                     'processed'    => 0,
                     'sent'         => 0,
@@ -84,10 +100,11 @@ class EmailQueueService {
                     'reason'       => "Global 120-second sending interval active ({$waitSec}s remaining)"
                 ];
             }
-            // Enforce locking 1 item per dispatch iteration in live/paced mode
+            // Enforce locking strictly 1 item per dispatch iteration in live/paced mode
             $batchSize = 1;
         }
 
+        try {
         // 1. Safe Row Locking to prevent double sends across concurrent workers
         $lockedItemIds = self::lockPendingQueueItems($batchSize, $worker);
         if (empty($lockedItemIds)) {
@@ -374,7 +391,9 @@ class EmailQueueService {
                         2 => 30,
                         default => 120
                     };
-                    $nextTry = date('Y-m-d H:i:s', strtotime("+{$delayMinutes} minutes"));
+                    $nextTry = ($driver === 'sqlite')
+                        ? date('Y-m-d H:i:s', strtotime("+{$delayMinutes} minutes"))
+                        : gmdate('Y-m-d H:i:s', strtotime("+{$delayMinutes} minutes"));
 
                     try {
                         $db->prepare("UPDATE campaign_email_queue 
@@ -425,6 +444,11 @@ class EmailQueueService {
         self::checkAndMarkCompletedCampaigns();
 
         return $stats;
+        } finally {
+            if ($acquiredGlobalLock && class_exists('MarketingSchedulerService')) {
+                MarketingSchedulerService::releaseLock($worker, $db);
+            }
+        }
     }
 
     /**
@@ -433,11 +457,11 @@ class EmailQueueService {
     private static function lockPendingQueueItems(int $limit, string $worker): array {
         $db = Database::getInstance()->getConnection();
         $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
-        $nowSql = ($driver === 'sqlite') ? "datetime('now')" : "NOW()";
+        $nowSql = ($driver === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
 
         // Auto-recover stale locked items (> 5 minutes old from unexpected worker crash or restart)
         try {
-            $staleThreshold = ($driver === 'sqlite') ? "datetime('now', '-5 minutes')" : "DATE_SUB(NOW(), INTERVAL 5 MINUTE)";
+            $staleThreshold = ($driver === 'sqlite') ? "datetime('now', '-5 minutes')" : "DATE_SUB(UTC_TIMESTAMP(), INTERVAL 5 MINUTE)";
             $db->exec("UPDATE campaign_email_queue 
                        SET status = 'pending', locked_at = NULL, locked_by = NULL 
                        WHERE status = 'processing' AND locked_at < {$staleThreshold}");
@@ -450,7 +474,7 @@ class EmailQueueService {
                 $db->beginTransaction();
                 $stmt = $db->prepare("SELECT q.queue_id FROM campaign_email_queue q
                                       JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
-                                      WHERE q.status = 'pending' AND q.scheduled_at <= NOW()
+                                      WHERE q.status = 'pending' AND q.scheduled_at <= UTC_TIMESTAMP()
                                         AND c.status NOT IN ('paused', 'cancelled')
                                       ORDER BY q.priority ASC, q.scheduled_at ASC
                                       LIMIT :lim FOR UPDATE SKIP LOCKED");
@@ -460,7 +484,7 @@ class EmailQueueService {
 
                 if (!empty($rows)) {
                     $in = implode(',', array_map('intval', $rows));
-                    $db->exec("UPDATE campaign_email_queue SET status = 'processing', locked_at = NOW(), locked_by = '{$worker}' WHERE queue_id IN ({$in})");
+                    $db->exec("UPDATE campaign_email_queue SET status = 'processing', locked_at = UTC_TIMESTAMP(), locked_by = '{$worker}' WHERE queue_id IN ({$in})");
                 }
                 $db->commit();
                 return $rows ?: [];
