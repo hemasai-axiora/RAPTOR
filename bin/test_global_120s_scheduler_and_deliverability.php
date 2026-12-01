@@ -585,6 +585,11 @@ $cleanPersonalFindings = $r08->evaluate(new PreflightContext(
 ));
 $assertCondition(count($cleanPersonalFindings) === 0, 'Refined Workshop template triggers 0 Rule D-008 Promotions-tab warnings');
 
+// Verify Migration 0076 keeps only single registration link & removes WhatsApp link
+require __DIR__ . '/../migrations/0076_workshop_single_link_minimal_personal.php';
+$singleLinkWs = $testDb->query("SELECT * FROM campaign_templates WHERE name = 'Workshop Registration Invitation (Startup & Business Workshop)' LIMIT 1")->fetch(PDO::FETCH_OBJ);
+$assertCondition($singleLinkWs && strpos($singleLinkWs->html_content, 'chat.whatsapp.com') === false && strpos($singleLinkWs->html_content, 'forms.office.com/r/zGPmq1YAaJ') !== false, 'Migration 0076 keeps single registration link and removes secondary WhatsApp group URL');
+
 echo "\n====================================================================\n";
 echo "  SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";
