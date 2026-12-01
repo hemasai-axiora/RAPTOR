@@ -562,6 +562,29 @@ $concurrentRes = EmailQueueService::processBatch(1, 5, 'worker_competing');
 $assertCondition($concurrentRes['throttled'] === 1 && $concurrentRes['sent'] === 0, 'Global mutex prevents competing concurrent workers from double-sending within 120s');
 $testDb->exec("UPDATE campaign_global_dispatch_state SET is_locked = 0, locked_by = NULL, locked_at = NULL WHERE state_id = 1");
 
+// Verify Migration 0075 flattens Workshop template & EmailService MIME / RuleD008 Personal Promo detection
+require __DIR__ . '/../migrations/0075_refine_workshop_personal_inbox_template.php';
+$refinedWs = $testDb->query("SELECT * FROM campaign_templates WHERE name = 'Workshop Registration Invitation (Startup & Business Workshop)' LIMIT 1")->fetch(PDO::FETCH_OBJ);
+$assertCondition($refinedWs && strpos($refinedWs->html_content, 'background-color: #f8fafc') === false, 'Migration 0075 removes shaded promo card styling from Workshop template');
+
+$rawMimeNoAtt = EmailService::buildMimeMessage('u@example.com', 'User', 'contacts@axioraglobalsolutions.in', 'Axiora', 'Hello', '<p>Hi</p>', 'Hi', []);
+$assertCondition(strpos($rawMimeNoAtt, 'Content-Type: multipart/alternative;') !== false && strpos($rawMimeNoAtt, 'multipart/mixed') === false, 'EmailService emits direct multipart/alternative without multipart/mixed when no attachments exist');
+
+$rawMimeWithAtt = EmailService::buildMimeMessage('u@example.com', 'User', 'contacts@axioraglobalsolutions.in', 'Axiora', 'Hello', '<p>Hi</p>', 'Hi', [['name' => 'doc.pdf', 'content' => 'PDF', 'type' => 'application/pdf']]);
+$assertCondition(strpos($rawMimeWithAtt, 'Content-Type: multipart/mixed;') !== false, 'EmailService keeps multipart/mixed envelope when attachments are present');
+
+$r08 = new RuleD008ContentIntentConflict();
+$promoInPersonal = $r08->evaluate(new PreflightContext(
+    campaign: ['subject_a' => 'Startup & Business Workshop — Want to Start or Grow a Business?', 'html_content' => '<p>If YES, this FREE Workshop is for you! 👉 REGISTER FREE NOW:</p>'],
+    communicationIntent: 'personal_style'
+));
+$assertCondition(count($promoInPersonal) === 1 && $promoInPersonal[0]->severity === 'WARNING', 'Rule D-008 warns on Promotions-tab triggers inside Personal-Style emails');
+$cleanPersonalFindings = $r08->evaluate(new PreflightContext(
+    campaign: ['subject_a' => $refinedWs->subject_default, 'html_content' => $refinedWs->html_content],
+    communicationIntent: 'personal_style'
+));
+$assertCondition(count($cleanPersonalFindings) === 0, 'Refined Workshop template triggers 0 Rule D-008 Promotions-tab warnings');
+
 echo "\n====================================================================\n";
 echo "  SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";

@@ -169,6 +169,7 @@ class SmtpAdapter implements MailerAdapterInterface {
             $mail->Port = $this->config['port'];
             $mail->Timeout = $this->config['timeout'];
             $mail->CharSet = 'UTF-8';
+            $mail->XMailer = ' ';
 
             // Clean header injection (strip \r and \n)
             $fromEmail = str_replace(["\r", "\n"], '', $message['from_email']);

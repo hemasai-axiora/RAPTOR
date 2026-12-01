@@ -324,10 +324,18 @@ class RuleD008ContentIntentConflict implements MarketingRule {
         'exclusive offer', 'black friday', 'cyber monday'
     ];
 
+    public const PERSONAL_PROMO_RISK_PHRASES = [
+        'free workshop', 'register free', 'register now', 'sign up now', 'want to start or grow',
+        'your dream. your business', 'if yes, this free', 'act now', 'limited time', 'free consultation',
+        'exclusive offer', 'join millions', 'buy now'
+    ];
+
     public function evaluate(PreflightContext $context): array {
         $intent = $context->communicationIntent;
-        $html = strtolower($context->getHtml());
-        $subject = strtolower($context->getSubject());
+        $rawHtml = $context->getHtml();
+        $rawSubject = $context->getSubject();
+        $html = strtolower($rawHtml);
+        $subject = strtolower($rawSubject);
         $haystack = $subject . ' ' . strip_tags($html);
 
         if ($intent === 'operational') {
@@ -347,6 +355,33 @@ class RuleD008ContentIntentConflict implements MarketingRule {
                     evidence: ['triggers_found' => array_slice($foundTriggers, 0, 3), 'intent' => $intent],
                     scope: 'template',
                     field: 'communication_intent'
+                )];
+            }
+        }
+
+        if ($intent === 'personal_style') {
+            $promoTriggers = [];
+            foreach (self::PERSONAL_PROMO_RISK_PHRASES as $phrase) {
+                if (str_contains($haystack, $phrase)) {
+                    $promoTriggers[] = $phrase;
+                }
+            }
+            if (preg_match('/\bFREE\b/', $rawSubject . ' ' . strip_tags($rawHtml))) {
+                $promoTriggers[] = 'ALL-CAPS "FREE"';
+            }
+            if (preg_match('/(?:👉|🔥|🚀|💥)/u', $rawSubject . ' ' . strip_tags($rawHtml))) {
+                $promoTriggers[] = 'CTA emoji';
+            }
+
+            if (!empty($promoTriggers)) {
+                return [new Finding(
+                    ruleId: 'D-008',
+                    severity: 'WARNING',
+                    message: 'Gmail Promotions-tab risk inside Personal-Style email: detected marketing/funnel triggers (' . implode(', ', array_unique(array_slice($promoTriggers, 0, 4))) . ').',
+                    remediation: 'Use conversational 1-to-1 wording without ALL-CAPS "FREE", "REGISTER FREE NOW", CTA emojis, or sales slogans, and load the refined Personal Workshop template.',
+                    evidence: ['triggers_found' => array_values(array_unique($promoTriggers)), 'intent' => $intent],
+                    scope: 'template',
+                    field: 'html_content'
                 )];
             }
         }
