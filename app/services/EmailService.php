@@ -469,9 +469,18 @@ class EmailService
         $boundaryMixed = '=_mix_' . md5(uniqid((string)mt_rand(), true));
         $boundaryAlt   = '=_alt_' . md5(uniqid((string)mt_rand(), true));
 
-        $encodedSubject = '=?UTF-8?B?' . base64_encode($subject) . '?=';
-        $encodedFromName = '=?UTF-8?B?' . base64_encode($fromName) . '?=';
-        $encodedToName = !empty($toName) ? '=?UTF-8?B?' . base64_encode($toName) . '?=' : '';
+        $cleanSubject = str_replace(["\r", "\n"], '', $subject);
+        $encodedSubject = preg_match('/[^\x20-\x7E]/', $cleanSubject)
+            ? ('=?UTF-8?B?' . base64_encode($cleanSubject) . '?=')
+            : $cleanSubject;
+        $cleanFromName = str_replace(["\r", "\n"], '', $fromName);
+        $encodedFromName = preg_match('/[^\x20-\x7E]/', $cleanFromName)
+            ? ('=?UTF-8?B?' . base64_encode($cleanFromName) . '?=')
+            : ('"' . str_replace('"', '\\"', $cleanFromName) . '"');
+        $cleanToName = str_replace(["\r", "\n"], '', $toName);
+        $encodedToName = !empty($cleanToName)
+            ? (preg_match('/[^\x20-\x7E]/', $cleanToName) ? ('=?UTF-8?B?' . base64_encode($cleanToName) . '?=') : ('"' . str_replace('"', '\\"', $cleanToName) . '"'))
+            : '';
         $effectiveReplyTo = !empty($replyTo) ? $replyTo : $fromEmail;
         $fromDomain = substr(strrchr($fromEmail, "@"), 1) ?: 'axioraglobalsolutions.com';
 
@@ -479,7 +488,9 @@ class EmailService
         $lines[] = "Date: " . date('r');
         $lines[] = "From: {$encodedFromName} <{$fromEmail}>";
         $lines[] = !empty($encodedToName) ? "To: {$encodedToName} <{$toEmail}>" : "To: <{$toEmail}>";
-        $lines[] = "Reply-To: <{$effectiveReplyTo}>";
+        if (!empty($effectiveReplyTo) && strcasecmp($effectiveReplyTo, $fromEmail) !== 0) {
+            $lines[] = "Reply-To: <{$effectiveReplyTo}>";
+        }
         $lines[] = "Subject: {$encodedSubject}";
         $lines[] = "Message-ID: <" . gmdate('YmdHis') . "." . bin2hex(random_bytes(6)) . "@{$fromDomain}>";
         $lines[] = "MIME-Version: 1.0";
@@ -524,16 +535,16 @@ class EmailService
         $plainText = !empty($textBody) ? $textBody : strip_tags($htmlBody);
         $lines[] = "--{$boundaryAlt}";
         $lines[] = "Content-Type: text/plain; charset=UTF-8";
-        $lines[] = "Content-Transfer-Encoding: base64";
+        $lines[] = "Content-Transfer-Encoding: quoted-printable";
         $lines[] = "";
-        $lines[] = chunk_split(base64_encode($plainText));
+        $lines[] = quoted_printable_encode($plainText);
 
         // HTML
         $lines[] = "--{$boundaryAlt}";
         $lines[] = "Content-Type: text/html; charset=UTF-8";
-        $lines[] = "Content-Transfer-Encoding: base64";
+        $lines[] = "Content-Transfer-Encoding: quoted-printable";
         $lines[] = "";
-        $lines[] = chunk_split(base64_encode($htmlBody));
+        $lines[] = quoted_printable_encode($htmlBody);
 
         $lines[] = "--{$boundaryAlt}--";
 

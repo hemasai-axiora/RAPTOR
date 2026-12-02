@@ -774,6 +774,10 @@ assertOpt(str_contains((string)$untouchedB2b, 'sans-serif'), '4th template left 
 assertOpt($vnkRow && !str_contains($vnkRow->html_content, '<style') && $vnkRow->communication_intent === 'personal_style', 'Custom VNK row cleaned and locked to personal_style');
 assertOpt(CampaignTemplate::isProtectedPersonalOutreach('Webinar Proposal mail for Colleges', '<p>Validate Before You Build</p>'), 'Protected personal outreach detector identifies Webinar Proposal cleanly');
 
+$qpMime = EmailService::buildMimeMessage('u@example.com', 'Hema', 'contacts@axioraglobalsolutions.in', 'Axiora Global', 'Hello Hema', '<div style="font-family: \'Times New Roman\', Times, serif;"><p>Hi Hema</p></div>', 'Hi Hema', []);
+assertOpt(str_contains($qpMime, 'Content-Transfer-Encoding: quoted-printable') && !str_contains($qpMime, "Subject: =?UTF-8?B?"), 'EmailService uses quoted-printable MIME encoding & clean ASCII headers for human inbox parity');
+assertOpt(!str_contains(CampaignTemplate::getPersonalTemplateCollegeWebinar(), 'margin-bottom: 5px;'), 'College Webinar avoids per-element inline style bloat');
+
 echo "[14/14] Testing SesAdapter 554 Configuration Set Fallback & Migration 0082 Recovery...\n";
 SesAdapter::clearMissingConfigSetCache();
 $sesCalls = [];

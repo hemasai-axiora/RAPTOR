@@ -839,8 +839,8 @@ HTML;
   <title>Entrepreneurship Certification Webinar — Validate Before You Build</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #ffffff; font-family: 'Times New Roman', Times, serif; color: #1e293b;">
-  <div style="width: 100%; padding: 8px 4px; font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; word-wrap: break-word; overflow-wrap: break-word;">
-    <p style="margin-top: 0;">Dear {{first_name|Sir/Madam}},</p>
+  <div style="width: 100%; font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; word-wrap: break-word; overflow-wrap: break-word;">
+    <p>Dear {{first_name|Sir/Madam}},</p>
 
     <p>Greetings from <strong>Axiora Global Solutions Pvt. Ltd.</strong></p>
 
@@ -855,40 +855,40 @@ HTML;
 
     <p>An entrepreneurship awareness and startup-readiness program designed to help students understand how to validate an idea, study the market, understand customers, plan an MVP, and make smarter decisions before investing time and money.</p>
 
-    <p style="margin: 18px 0 8px;"><strong>Why Does This Matters for Your Institution?</strong></p>
-    <p style="margin-top: 0;">By encouraging industry-led entrepreneurship programs, your college can:</p>
-    <ul style="padding-left: 20px; margin: 0 0 16px;">
-      <li style="margin-bottom: 5px;">Strengthen its startup, innovation, and entrepreneurship culture</li>
-      <li style="margin-bottom: 5px;">Enhance industry exposure through an AI/product-based technology company</li>
-      <li style="margin-bottom: 5px;">Add value to E-Cells, Innovation Cells, Incubation Cells, and Student Development initiatives</li>
-      <li style="margin-bottom: 5px;">Position the institution as one that actively promotes innovation, entrepreneurship, and future-ready learning</li>
-      <li style="margin-bottom: 5px;">Encourage more students to explore entrepreneurship with the right awareness and guidance</li>
+    <p><strong>Why Does This Matters for Your Institution?</strong></p>
+    <p>By encouraging industry-led entrepreneurship programs, your college can:</p>
+    <ul>
+      <li>Strengthen its startup, innovation, and entrepreneurship culture</li>
+      <li>Enhance industry exposure through an AI/product-based technology company</li>
+      <li>Add value to E-Cells, Innovation Cells, Incubation Cells, and Student Development initiatives</li>
+      <li>Position the institution as one that actively promotes innovation, entrepreneurship, and future-ready learning</li>
+      <li>Encourage more students to explore entrepreneurship with the right awareness and guidance</li>
     </ul>
 
-    <p style="margin: 18px 0 8px;"><strong>What Students Will Gain</strong></p>
-    <p style="margin-top: 0;">Students will learn how to:</p>
-    <ul style="padding-left: 20px; margin: 0 0 16px;">
-      <li style="margin-bottom: 5px;">Identify a real problem worth solving</li>
-      <li style="margin-bottom: 5px;">Validate startup and business ideas before building</li>
-      <li style="margin-bottom: 5px;">Understand customers, market demand, and willingness to pay</li>
-      <li style="margin-bottom: 5px;">Learn MVP and business-model fundamentals</li>
-      <li style="margin-bottom: 5px;">Use customer feedback and AI-powered insights for better decisions</li>
-      <li style="margin-bottom: 5px;">Decide whether to <strong>Build, Validate More, Pivot, Reduce Scope, or Hold</strong></li>
+    <p><strong>What Students Will Gain</strong></p>
+    <p>Students will learn how to:</p>
+    <ul>
+      <li>Identify a real problem worth solving</li>
+      <li>Validate startup and business ideas before building</li>
+      <li>Understand customers, market demand, and willingness to pay</li>
+      <li>Learn MVP and business-model fundamentals</li>
+      <li>Use customer feedback and AI-powered insights for better decisions</li>
+      <li>Decide whether to <strong>Build, Validate More, Pivot, Reduce Scope, or Hold</strong></li>
     </ul>
 
     <p>The webinar also includes a live demonstration of <strong>Axiora Pulse</strong> and <strong>Arya – the AI Mentor</strong>, giving students practical exposure to AI-powered idea validation and decision-making.</p>
 
-    <p style="margin: 18px 0 8px;"><strong>Who Can Attend?</strong></p>
-    <p style="margin-top: 0;">Open to all students and aspiring entrepreneurs — including MBA, BBA, Engineering, Commerce, and Management students, as well as:</p>
-    <ul style="padding-left: 20px; margin: 0 0 16px;">
-      <li style="margin-bottom: 5px;">Students with a startup or business idea</li>
-      <li style="margin-bottom: 5px;">Aspiring entrepreneurs and future founders</li>
-      <li style="margin-bottom: 5px;">Students planning to begin their entrepreneurship journey</li>
-      <li style="margin-bottom: 5px;">Members of E-Cells, Innovation Clubs, and Incubation Cells</li>
-      <li style="margin-bottom: 5px;">Anyone interested in startups, business, innovation, or entrepreneurship</li>
+    <p><strong>Who Can Attend?</strong></p>
+    <p>Open to all students and aspiring entrepreneurs — including MBA, BBA, Engineering, Commerce, and Management students, as well as:</p>
+    <ul>
+      <li>Students with a startup or business idea</li>
+      <li>Aspiring entrepreneurs and future founders</li>
+      <li>Students planning to begin their entrepreneurship journey</li>
+      <li>Members of E-Cells, Innovation Clubs, and Incubation Cells</li>
+      <li>Anyone interested in startups, business, innovation, or entrepreneurship</li>
     </ul>
 
-    <p style="margin: 16px 0;">
+    <p>
       <strong>Mode:</strong> Online / Offline<br />
       <strong>Duration:</strong> 30 – 60 Minutes<br />
       <strong>Participation:</strong> Complimentary (No Fee)<br />
@@ -901,7 +901,7 @@ HTML;
 
     <p>We look forward to your positive response and collaborating with your institution in building a stronger startup and entrepreneurship culture among students.</p>
 
-    <p style="margin-top: 24px;">
+    <p>
       Best regards,<br />
       <strong>Axiora Global Solutions Pvt. Ltd.</strong><br />
       <strong>Email:</strong> contacts@axioraglobalsolutions.com<br />
@@ -989,8 +989,8 @@ HTML;
   <title>Collaboration Proposal with Axiora Pulse</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #ffffff; font-family: 'Times New Roman', Times, serif; color: #1e293b;">
-  <div style="width: 100%; padding: 8px 4px; font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; word-wrap: break-word; overflow-wrap: break-word;">
-    <p style="margin-top: 0;">Dear {{first_name|Sir/Madam}},</p>
+  <div style="width: 100%; font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; word-wrap: break-word; overflow-wrap: break-word;">
+    <p>Dear {{first_name|Sir/Madam}},</p>
 
     <p>Greetings from <strong>Axiora Global Solutions Pvt. Ltd.</strong></p>
 
@@ -1006,14 +1006,14 @@ HTML;
 
     <p>We invite you to become part of this mission.</p>
 
-    <p style="margin: 18px 0 8px;"><strong>As an Axiora Pulse Partner, you can:</strong></p>
-    <ul style="padding-left: 20px; margin: 0 0 16px;">
-      <li style="margin-bottom: 5px;">Add meaningful value to your followers and community.</li>
-      <li style="margin-bottom: 5px;">Help aspiring founders access AI mentorship, business guidance and essential resources.</li>
-      <li style="margin-bottom: 5px;">Offer your audience dedicated partner benefits.</li>
-      <li style="margin-bottom: 5px;">Earn recurring partner revenue from eligible referred customers.</li>
-      <li style="margin-bottom: 5px;">Track referrals, conversions and earnings through our partnership model.</li>
-      <li style="margin-bottom: 5px;">Build a long-term association beyond one-time promotions.</li>
+    <p><strong>As an Axiora Pulse Partner, you can:</strong></p>
+    <ul>
+      <li>Add meaningful value to your followers and community.</li>
+      <li>Help aspiring founders access AI mentorship, business guidance and essential resources.</li>
+      <li>Offer your audience dedicated partner benefits.</li>
+      <li>Earn recurring partner revenue from eligible referred customers.</li>
+      <li>Track referrals, conversions and earnings through our partnership model.</li>
+      <li>Build a long-term association beyond one-time promotions.</li>
     </ul>
 
     <p>Your influence can help someone move from:<br />
@@ -1025,7 +1025,7 @@ HTML;
 
     <p>We would be pleased to arrange a brief call and product demonstration to discuss the collaboration model, partner benefits and revenue partnership.</p>
 
-    <p style="margin-top: 24px;">
+    <p>
       Best regards,<br />
       <strong>Axiora Global Solutions Pvt. Ltd.</strong><br />
       <strong>Email:</strong> contacts@axioraglobalsolutions.com<br />
@@ -1047,30 +1047,30 @@ HTML;
   <title>Startup &amp; Business Session — From Idea Validation to Scale</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #ffffff; font-family: 'Times New Roman', Times, serif; color: #1e293b;">
-  <div style="width: 100%; padding: 8px 4px; font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; word-wrap: break-word; overflow-wrap: break-word;">
-    <p style="margin-top: 0;">Hi {{first_name|there}},</p>
+  <div style="width: 100%; font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; word-wrap: break-word; overflow-wrap: break-word;">
+    <p>Hi {{first_name|there}},</p>
 
     <p>Every great business begins with a strong vision, yet without structured direction even promising ideas can struggle to gain real traction.</p>
 
     <p><strong>If you are currently working through any of these questions:</strong></p>
-    <ul style="padding-left: 20px; margin: 0 0 16px;">
-      <li style="margin-bottom: 5px;">Looking to start a venture and mapping out the right first steps</li>
-      <li style="margin-bottom: 5px;">Testing whether a business concept has genuine market demand</li>
-      <li style="margin-bottom: 5px;">Carefully planning capital before committing major investments</li>
-      <li style="margin-bottom: 5px;">Operating an early business and seeking predictable customer growth</li>
-      <li style="margin-bottom: 5px;">Looking for structured mentorship on what stage to focus on next</li>
+    <ul>
+      <li>Looking to start a venture and mapping out the right first steps</li>
+      <li>Testing whether a business concept has genuine market demand</li>
+      <li>Carefully planning capital before committing major investments</li>
+      <li>Operating an early business and seeking predictable customer growth</li>
+      <li>Looking for structured mentorship on what stage to focus on next</li>
     </ul>
 
     <p>Our team at <strong>Axiora Global Solutions</strong> is hosting an interactive session: <strong>Startup &amp; Business Session — From Idea Validation to Scale</strong>.</p>
 
     <p>Every venture moves through <strong>10 distinct stages</strong>. During this practical walkthrough, we will share frameworks to help you:</p>
-    <ol style="padding-left: 20px; margin: 0 0 18px;">
-      <li style="margin-bottom: 5px;">Validate your concept and customer problem before heavy build-out.</li>
-      <li style="margin-bottom: 5px;">Evaluate your target audience, real demand, and market positioning.</li>
-      <li style="margin-bottom: 5px;">Structure your financial runway, capital budget, and business model.</li>
-      <li style="margin-bottom: 5px;">Translate ideas into a clear, actionable execution roadmap.</li>
-      <li style="margin-bottom: 5px;">Build repeatable channels for customer acquisition and revenue growth.</li>
-      <li style="margin-bottom: 5px;">Identify your current business stage and prioritize your immediate next steps.</li>
+    <ol>
+      <li>Validate your concept and customer problem before heavy build-out.</li>
+      <li>Evaluate your target audience, real demand, and market positioning.</li>
+      <li>Structure your financial runway, capital budget, and business model.</li>
+      <li>Translate ideas into a clear, actionable execution roadmap.</li>
+      <li>Build repeatable channels for customer acquisition and revenue growth.</li>
+      <li>Identify your current business stage and prioritize your immediate next steps.</li>
     </ol>
 
     <p>Whether you are a student, working professional, aspiring entrepreneur, startup founder, or business owner, the discussion provides a realistic roadmap for more confident decision-making.</p>
@@ -1079,7 +1079,7 @@ HTML;
 
     <p>Feel free to share this note with colleagues or fellow founders who might find it helpful. If you have any questions about the agenda or timing, just reply directly to this email.</p>
 
-    <p style="margin-top: 24px;">
+    <p>
       Best regards,<br />
       <strong>Axiora Global Solutions Pvt. Ltd.</strong><br />
       <strong>Email:</strong> contacts@axioraglobalsolutions.com<br />
