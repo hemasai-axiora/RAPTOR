@@ -70,6 +70,23 @@ class SmtpAdapter implements MailerAdapterInterface {
         return 'smtp';
     }
 
+    /**
+     * Classify transient 4xx / SES throttling / temporary network SMTP failures for safe retry backoff.
+     */
+    public static function isTransientSmtpError(string $err): bool {
+        $needles = [
+            'timeout', 'connection refused', 'rate limit', 'throttl',
+            'maximum sending rate', 'daily message quota', 'temporarily deferred',
+            'try again', '421', '450', '451', '454'
+        ];
+        foreach ($needles as $n) {
+            if (stripos($err, $n) !== false) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public function send(array $message): MailerSendResult {
         if (!$this->enabled || empty($this->config['host'])) {
             return MailerSendResult::failure(
@@ -131,14 +148,7 @@ class SmtpAdapter implements MailerAdapterInterface {
                 }
 
                 $err = $res['error'] ?? 'SMTP delivery failed';
-                $isTransient = (stripos($err, 'timeout') !== false ||
-                                stripos($err, 'connection refused') !== false ||
-                                stripos($err, 'rate limit') !== false ||
-                                stripos($err, 'temporarily deferred') !== false ||
-                                stripos($err, 'try again') !== false ||
-                                stripos($err, '421') !== false ||
-                                stripos($err, '450') !== false ||
-                                stripos($err, '451') !== false);
+                $isTransient = self::isTransientSmtpError($err);
 
                 return MailerSendResult::failure($err, 'SMTP_ERROR', $isTransient);
             } catch (Throwable $t) {
@@ -208,15 +218,7 @@ class SmtpAdapter implements MailerAdapterInterface {
             return MailerSendResult::success($messageId);
         } catch (PHPMailerException $e) {
             $err = $e->getMessage();
-            // Classify 4xx (transient) vs 5xx (permanent)
-            $isTransient = (stripos($err, 'timeout') !== false ||
-                            stripos($err, 'connection refused') !== false ||
-                            stripos($err, 'rate limit') !== false ||
-                            stripos($err, 'temporarily deferred') !== false ||
-                            stripos($err, 'try again') !== false ||
-                            stripos($err, '421') !== false ||
-                            stripos($err, '450') !== false ||
-                            stripos($err, '451') !== false);
+            $isTransient = self::isTransientSmtpError($err);
 
             return MailerSendResult::failure($err, 'SMTP_ERROR', $isTransient);
         } catch (Throwable $t) {

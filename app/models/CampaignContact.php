@@ -51,6 +51,28 @@ class CampaignContact extends Model {
         return $this->single();
     }
 
+    private function hasContactColumn(string $column): bool {
+        try {
+            $db = Database::getInstance()->getConnection();
+            $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+            if ($driver === 'sqlite') {
+                $stmt = $db->query('PRAGMA table_info(campaign_contacts)');
+                $cols = $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
+                foreach ($cols as $col) {
+                    if (strcasecmp($col['name'] ?? '', $column) === 0) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            $stmt = $db->prepare('SHOW COLUMNS FROM campaign_contacts LIKE :col');
+            $stmt->execute([':col' => $column]);
+            return (bool)$stmt->fetch();
+        } catch (Throwable $e) {
+            return false;
+        }
+    }
+
     /**
      * Create or update a contact.
      */
@@ -133,6 +155,26 @@ class CampaignContact extends Model {
 
         $existing = $this->getByEmail($email);
         $contactId = $existing ? (int)$existing->contact_id : (int)$db->lastInsertId();
+
+        // Persist optional 0080 verification_status and consent_source safely
+        $verificationStatus = trim((string)($data['verification_status'] ?? ''));
+        $consentSource = trim((string)($data['consent_source'] ?? ''));
+        if ($contactId > 0 && ($verificationStatus !== '' || $consentSource !== '')) {
+            $optSets = [];
+            $optParams = [':cid' => $contactId];
+            if ($verificationStatus !== '' && $this->hasContactColumn('verification_status')) {
+                $optSets[] = 'verification_status = :vstatus';
+                $optParams[':vstatus'] = $verificationStatus;
+            }
+            if ($consentSource !== '' && $this->hasContactColumn('consent_source')) {
+                $optSets[] = 'consent_source = :csource';
+                $optParams[':csource'] = $consentSource;
+            }
+            if (!empty($optSets)) {
+                $uStmt = $db->prepare('UPDATE campaign_contacts SET ' . implode(', ', $optSets) . ' WHERE contact_id = :cid');
+                $uStmt->execute($optParams);
+            }
+        }
 
         // Assign to lists if requested
         if (!empty($data['list_ids']) && is_array($data['list_ids'])) {

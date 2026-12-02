@@ -83,6 +83,17 @@ class WarmupScheduleService {
             // Determine active stage based on total history
             $stage = self::calculateCurrentStage($domainId);
             $cap = self::STAGES[$stage]['cap'] ?? 50;
+
+            // Honor optional domain or sender-pool cap override cleanly
+            try {
+                $ovr = $db->prepare('SELECT daily_limit_override FROM campaign_domains WHERE domain_id = :did LIMIT 1');
+                $ovr->execute([':did' => $domainId]);
+                $domOverride = $ovr->fetchColumn();
+                if (!empty($domOverride) && (int)$domOverride > 0) {
+                    $cap = (int)$domOverride;
+                }
+            } catch (Throwable $e) {}
+
             return [
                 'stage' => $stage,
                 'daily_cap' => $cap,

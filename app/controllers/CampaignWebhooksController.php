@@ -14,59 +14,16 @@ class CampaignWebhooksController extends Controller {
      */
     public function ses() {
         $raw = file_get_contents('php://input');
-        $data = json_decode($raw, true) ?: [];
+        $data = json_decode((string)$raw, true) ?: [];
 
-        // Handle Amazon SNS SubscriptionConfirmation handshake
-        if (($data['Type'] ?? '') === 'SubscriptionConfirmation') {
-            if (!empty($data['SubscribeURL'])) {
-                @file_get_contents($data['SubscribeURL']);
-            }
-            http_response_code(200);
-            echo 'SNS Subscription Confirmed';
-            exit();
+        if (!class_exists('SesEventService')) {
+            require_once APPROOT . '/services/SesEventService.php';
         }
 
-        // Process SNS Notification
-        if (($data['Type'] ?? '') === 'Notification') {
-            $message = json_decode($data['Message'] ?? '{}', true) ?: [];
-            $notificationType = $message['notificationType'] ?? '';
-
-            if ($notificationType === 'Bounce') {
-                $bounce = $message['bounce'] ?? [];
-                $bounceType = $bounce['bounceType'] ?? 'Permanent';
-                $recipients = $bounce['bouncedRecipients'] ?? [];
-                foreach ($recipients as $r) {
-                    WebhookProcessorService::processBounce(
-                        $r['emailAddress'] ?? '',
-                        $bounceType,
-                        $r['diagnosticCode'] ?? ($bounce['bounceSubType'] ?? 'SES Bounce'),
-                        null,
-                        $message
-                    );
-                }
-            } elseif ($notificationType === 'Complaint') {
-                $complaint = $message['complaint'] ?? [];
-                $recipients = $complaint['complainedRecipients'] ?? [];
-                $feedbackType = $complaint['complaintFeedbackType'] ?? 'abuse';
-                foreach ($recipients as $r) {
-                    WebhookProcessorService::processComplaint(
-                        $r['emailAddress'] ?? '',
-                        $feedbackType,
-                        null,
-                        $message
-                    );
-                }
-            } elseif ($notificationType === 'Delivery') {
-                $delivery = $message['delivery'] ?? [];
-                $recipients = $delivery['recipients'] ?? [];
-                foreach ($recipients as $email) {
-                    WebhookProcessorService::processDelivery($email, $delivery['smtpResponse'] ?? null);
-                }
-            }
-        }
-
-        http_response_code(200);
-        echo 'SES Webhook Processed';
+        $res = SesEventService::processSnsEnvelope($data, true);
+        $code = (int)($res['http_code'] ?? (!empty($res['success']) ? 200 : 400));
+        http_response_code($code);
+        echo !empty($res['success']) ? ($res['action'] ?? 'SES Webhook Processed') : ($res['error'] ?? 'Forbidden');
         exit();
     }
 

@@ -27,11 +27,15 @@ require_once __DIR__ . '/../app/core/Model.php';
 require_once __DIR__ . '/../app/models/CampaignBroadcast.php';
 require_once __DIR__ . '/../app/models/CampaignTemplate.php';
 require_once __DIR__ . '/../app/models/CampaignSuppression.php';
+require_once __DIR__ . '/../app/models/CampaignDomain.php';
 require_once __DIR__ . '/../app/services/UnsubscribeService.php';
 require_once __DIR__ . '/../app/services/WarmupScheduleService.php';
 require_once __DIR__ . '/../app/services/TrackingService.php';
 require_once __DIR__ . '/../app/services/EmailService.php';
 require_once __DIR__ . '/../app/services/MarketingSchedulerService.php';
+require_once __DIR__ . '/../app/services/EmailRouterService.php';
+require_once __DIR__ . '/../app/services/WebhookProcessorService.php';
+require_once __DIR__ . '/../app/services/SesEventService.php';
 require_once __DIR__ . '/../app/services/EmailQueueService.php';
 
 // Load Mailers
@@ -46,33 +50,59 @@ require_once __DIR__ . '/../app/services/mailers/MockMailerAdapter.php';
 require_once __DIR__ . '/../app/services/mailers/MailerFactory.php';
 
 // Parse CLI arguments
-$options = getopt('', ['once', 'daemon', 'batch:', 'rate:', 'sleep:', 'help']);
+$options = getopt('', ['once', 'daemon', 'batch:', 'rate:', 'sleep:', 'channel:', 'concurrency:', 'help']);
 
 if (isset($options['help'])) {
     echo "Raptor CRM Queue Worker\n";
     echo "Options:\n";
-    echo "  --once       Process single batch and exit (standard cron mode)\n";
-    echo "  --daemon     Run continuously in loop (Supervisor mode)\n";
-    echo "  --batch=N    Items per batch (default: 50)\n";
-    echo "  --rate=N     Max emails dispatched per second (default: 5)\n";
-    echo "  --sleep=N    Sleep seconds between empty daemon iterations (default: 3)\n";
+    echo "  --once            Process single batch and exit (standard cron mode)\n";
+    echo "  --daemon          Run continuously in loop (Supervisor mode)\n";
+    echo "  --channel=NAME    Queue channel: all (default), transactional, marketing\n";
+    echo "  --batch=N         Items per batch (default: 50)\n";
+    echo "  --rate=N          Max emails dispatched per second (default: 5)\n";
+    echo "  --concurrency=N   Max parallel domains dispatched per pass (default: 10)\n";
+    echo "  --sleep=N         Sleep seconds between empty daemon iterations (default: 3)\n";
     exit(0);
 }
 
 $isOnce = isset($options['once']) || !isset($options['daemon']);
+$channel = in_array($options['channel'] ?? 'all', ['all', 'transactional', 'marketing'], true) ? $options['channel'] : 'all';
 $batchSize = isset($options['batch']) ? max(1, (int)$options['batch']) : 50;
 $rateLimit = isset($options['rate']) ? max(1, (int)$options['rate']) : 5;
+$concurrency = isset($options['concurrency']) ? max(1, (int)$options['concurrency']) : 10;
 $sleepSec = isset($options['sleep']) ? max(1, (int)$options['sleep']) : 3;
+$effectiveBatch = min($batchSize, max(1, $concurrency));
 
 $workerId = 'worker_' . getmypid() . '_' . bin2hex(random_bytes(3));
 $provider = MailerFactory::getAdapter()->getName();
 
-echo "[" . date('Y-m-d H:i:s') . "] Starting Email Queue Worker [ID: {$workerId}] [Provider: {$provider}]\n";
-echo "Config: Batch Size: {$batchSize}, Rate Limit: {$rateLimit}/sec, Mode: " . ($isOnce ? 'Once' : 'Daemon') . "\n";
+echo "[" . date('Y-m-d H:i:s') . "] Starting Email Queue Worker [ID: {$workerId}] [Channel: {$channel}] [Provider: {$provider}]\n";
+echo "Config: Batch Size: {$effectiveBatch}, Rate Limit: {$rateLimit}/sec, Mode: " . ($isOnce ? 'Once' : 'Daemon') . "\n";
 
 do {
     try {
-        $stats = EmailQueueService::processBatch($batchSize, $rateLimit, $workerId);
+        if ($channel === 'all' || $channel === 'transactional') {
+            $txStats = EmailQueueService::processTransactionalQueue($effectiveBatch, $workerId . '_tx');
+            if ($txStats['processed'] > 0) {
+                echo sprintf(
+                    "[%s] Transactional Queue: Processed: %d, Sent: %d, Failed: %d\n",
+                    date('Y-m-d H:i:s'),
+                    $txStats['processed'],
+                    $txStats['sent'],
+                    $txStats['failed']
+                );
+            }
+        }
+
+        if ($channel === 'transactional') {
+            if ($isOnce) {
+                break;
+            }
+            sleep($sleepSec);
+            continue;
+        }
+
+        $stats = EmailQueueService::processBatch($effectiveBatch, $rateLimit, $workerId);
 
         if ($stats['processed'] > 0 || !empty($stats['throttled'])) {
             $throttleMsg = !empty($stats['wait_seconds']) ? " (120s Pacing: {$stats['wait_seconds']}s remaining)" : "";

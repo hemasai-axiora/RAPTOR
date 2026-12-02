@@ -41,11 +41,20 @@
                     </div>
                     <div class="card-body">
                         <div class="row g-3">
-                            <div class="col-md-8">
+                            <div class="col-md-5">
                                 <label class="form-label small fw-semibold">Internal Campaign Name <span class="text-danger">*</span></label>
                                 <input type="text" name="name" class="form-control" placeholder="e.g. Q4 Product Release Announcement" value="<?php echo htmlspecialchars($campaign->name ?? ''); ?>" required>
                             </div>
                             <div class="col-md-4">
+                                <label class="form-label small fw-semibold">Campaign Category (Compliance Lane) <span class="text-danger">*</span></label>
+                                <?php $curCat = $campaign->campaign_category ?? 'marketing_optin'; ?>
+                                <select name="campaign_category" id="campaign_category" class="form-select" onchange="syncCategoryPacingGuardrails(this.value);">
+                                    <option value="marketing_optin" <?php echo $curCat === 'marketing_optin' ? 'selected' : ''; ?>>Permission-Based Marketing (Opt-In)</option>
+                                    <option value="cold_outreach" <?php echo $curCat === 'cold_outreach' ? 'selected' : ''; ?>>Cold B2B Outreach (Isolated Pool)</option>
+                                    <option value="transactional" <?php echo $curCat === 'transactional' ? 'selected' : ''; ?>>Transactional / System Alert</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
                                 <label class="form-label small fw-semibold">Communication Intent <span class="badge bg-secondary-subtle text-secondary">Guidance Only</span></label>
                                 <select name="communication_intent" class="form-select" id="communication_intent">
                                     <option value="promotional" <?php echo (($campaign->communication_intent ?? 'promotional') === 'promotional') ? 'selected' : ''; ?>>Promotional / Marketing</option>
@@ -79,16 +88,49 @@
                                 <input type="text" name="preheader" class="form-control" placeholder="Preview text shown next to subject line in inbox" value="<?php echo htmlspecialchars($campaign->preheader ?? ''); ?>">
                             </div>
                             <!-- Deliverability Guardrails: Warm-Up & Anti-Bulk Pacing -->
-                            <div class="col-md-6">
+                            <div class="col-md-4">
                                 <label class="form-label small fw-semibold">
-                                    <i class="fa-solid fa-stopwatch text-warning me-1"></i>Dispatch Pacing (Time Gap Between Emails)
+                                    <i class="fa-solid fa-stopwatch text-warning me-1"></i>Dispatch Pacing (Per-Domain Gap)
                                 </label>
+                                <?php $minPacingUi = (($campaign->campaign_category ?? 'marketing_optin') === 'cold_outreach') ? 120 : 15; ?>
                                 <div class="input-group">
-                                    <input type="number" min="120" step="10" name="send_interval_seconds" id="send_interval_seconds" class="form-control font-monospace" value="<?php echo htmlspecialchars($campaign->send_interval_seconds ?? '120'); ?>" required>
-                                    <span class="input-group-text bg-light text-muted small">Seconds</span>
+                                    <input type="number" min="<?php echo $minPacingUi; ?>" step="5" name="send_interval_seconds" id="send_interval_seconds" class="form-control font-monospace" value="<?php echo htmlspecialchars($campaign->send_interval_seconds ?? '120'); ?>" required>
+                                    <span class="input-group-text bg-light text-muted small">Sec</span>
                                 </div>
-                                <div class="form-text small text-muted"><i class="fa-solid fa-shield-halved text-success me-1"></i>Strictly minimum 120s. Eliminates bulk bursts to protect Gmail inbox placement.</div>
+                                <div class="form-text small text-muted" id="pacing-hint-text"><i class="fa-solid fa-shield-halved text-success me-1"></i>Opt-in min 15s/domain; Cold B2B strictly &ge;120s/domain.</div>
                             </div>
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold">Daily Campaign Send Limit</label>
+                                <input type="number" min="10" max="50000" name="daily_send_limit" class="form-control font-monospace" placeholder="Auto (Warmup / Pool Cap)" value="<?php echo htmlspecialchars((string)($campaign->daily_send_limit ?? '')); ?>">
+                                <div class="form-text small text-muted">Caps dispatches per 24h window.</div>
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label small fw-semibold">Max Bounce %</label>
+                                <input type="number" step="0.1" min="0.5" max="10" name="bounce_pause_threshold" class="form-control font-monospace" value="<?php echo htmlspecialchars((string)($campaign->bounce_pause_threshold ?? '2.0')); ?>">
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label small fw-semibold">Max Complaint %</label>
+                                <input type="number" step="0.01" min="0.02" max="1" name="complaint_pause_threshold" class="form-control font-monospace" value="<?php echo htmlspecialchars((string)($campaign->complaint_pause_threshold ?? '0.10')); ?>">
+                            </div>
+                            <script>
+                            function syncCategoryPacingGuardrails(cat) {
+                                var inp = document.getElementById('send_interval_seconds');
+                                var hint = document.getElementById('pacing-hint-text');
+                                if (!inp) return;
+                                if (cat === 'cold_outreach') {
+                                    inp.min = '120';
+                                    if (parseInt(inp.value || '0', 10) < 120) inp.value = '120';
+                                    if (hint) hint.innerHTML = '<i class="fa-solid fa-shield-halved text-warning me-1"></i>Cold B2B strictly enforces >= 120s per domain.';
+                                } else if (cat === 'transactional') {
+                                    inp.min = '0';
+                                    if (hint) hint.innerHTML = '<i class="fa-solid fa-bolt text-info me-1"></i>Transactional lane dispatches immediately via isolated queue.';
+                                } else {
+                                    inp.min = '15';
+                                    if (parseInt(inp.value || '0', 10) < 15) inp.value = '15';
+                                    if (hint) hint.innerHTML = '<i class="fa-solid fa-shield-halved text-success me-1"></i>Opt-in min 15s per domain (configurable across warmed domains).';
+                                }
+                            }
+                            </script>
                             <div class="col-md-6">
                                 <label class="form-label small fw-semibold">
                                     <i class="fa-solid fa-temperature-arrow-up text-info me-1"></i>Email Warmup Option

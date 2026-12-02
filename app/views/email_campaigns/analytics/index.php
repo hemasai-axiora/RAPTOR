@@ -258,6 +258,222 @@
             </div>
         </div>
     </div>
+
+    <!-- Phase 6: AWS SES Event Telemetry, Domain Stats, Queue Health & Google Postmaster -->
+    <?php
+        $evCounts = $ses_events['counts'] ?? [];
+        $evErrors = $ses_events['recent_errors'] ?? [];
+        $qh       = $queue_health ?? ['marketing' => [], 'transactional' => []];
+    ?>
+    <div class="row g-4 mb-4">
+        <div class="col-lg-6">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                    <h6 class="fw-bold mb-0 text-primary"><i class="fa-brands fa-aws me-2"></i>AWS SES Event Telemetry (7 Days)</h6>
+                    <?php if (!empty($ses_quota)): ?>
+                        <span class="badge bg-info-subtle text-info border">24h Quota: <?php echo number_format((int)$ses_quota->sent_last_24_hours); ?> / <?php echo number_format((int)$ses_quota->max_24_hour_send); ?></span>
+                    <?php endif; ?>
+                </div>
+                <div class="card-body">
+                    <div class="row g-2 text-center mb-3">
+                        <div class="col-3"><div class="p-2 bg-light rounded"><div class="small text-muted">Sent</div><div class="fw-bold"><?php echo number_format($evCounts['Send'] ?? 0); ?></div></div></div>
+                        <div class="col-3"><div class="p-2 bg-success-subtle rounded"><div class="small text-success">Delivered</div><div class="fw-bold text-success"><?php echo number_format($evCounts['Delivery'] ?? 0); ?></div></div></div>
+                        <div class="col-3"><div class="p-2 bg-danger-subtle rounded"><div class="small text-danger">Hard Bounce</div><div class="fw-bold text-danger"><?php echo number_format($evCounts['HardBounce'] ?? 0); ?></div></div></div>
+                        <div class="col-3"><div class="p-2 bg-warning-subtle rounded"><div class="small text-warning">Soft Bounce</div><div class="fw-bold text-warning"><?php echo number_format($evCounts['SoftBounce'] ?? 0); ?></div></div></div>
+                        <div class="col-3"><div class="p-2 bg-danger-subtle rounded"><div class="small text-danger">Complaints</div><div class="fw-bold text-danger"><?php echo number_format($evCounts['Complaint'] ?? 0); ?></div></div></div>
+                        <div class="col-3"><div class="p-2 bg-light rounded"><div class="small text-muted">Rejects</div><div class="fw-bold"><?php echo number_format($evCounts['Reject'] ?? 0); ?></div></div></div>
+                        <div class="col-3"><div class="p-2 bg-light rounded"><div class="small text-muted">Delays</div><div class="fw-bold"><?php echo number_format($evCounts['DeliveryDelay'] ?? 0); ?></div></div></div>
+                        <div class="col-3"><div class="p-2 bg-light rounded"><div class="small text-muted">Sub Events</div><div class="fw-bold"><?php echo number_format($evCounts['Subscription'] ?? 0); ?></div></div></div>
+                    </div>
+                    <div class="border-top pt-2 small text-secondary d-flex justify-content-between">
+                        <span><strong>Marketing Queue:</strong> <?php echo (int)($qh['marketing']['pending'] ?? 0); ?> pending, <?php echo (int)($qh['marketing']['processing'] ?? 0); ?> active, <?php echo (int)($qh['marketing']['failed'] ?? 0); ?> failed</span>
+                        <span><strong>Transactional Queue:</strong> <?php echo (int)($qh['transactional']['pending'] ?? 0); ?> pending, <?php echo (int)($qh['transactional']['sent'] ?? 0); ?> sent</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-lg-6">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                    <h6 class="fw-bold mb-0 text-primary"><i class="fa-brands fa-google me-2"></i>Google Postmaster Tools Reputation</h6>
+                    <button type="button" class="btn btn-outline-primary btn-sm py-0" data-bs-toggle="modal" data-bs-target="#postmasterModal">
+                        <i class="fa-solid fa-plus me-1"></i>Log Snapshot
+                    </button>
+                </div>
+                <div class="card-body p-0">
+                    <?php if (empty($postmaster_metrics)): ?>
+                        <div class="text-center py-4 text-muted small px-3">
+                            No Google Postmaster snapshots recorded yet. Log Gmail user-reported spam rate (target &lt; 0.1%) and domain reputation here.
+                        </div>
+                    <?php else: ?>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-hover align-middle mb-0">
+                                <thead class="table-light small text-uppercase text-secondary">
+                                    <tr>
+                                        <th>Date</th>
+                                        <th>Domain</th>
+                                        <th>Spam %</th>
+                                        <th>Domain Rep</th>
+                                        <th>DKIM / DMARC</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php foreach ($postmaster_metrics as $pm): ?>
+                                        <tr>
+                                            <td class="small"><?php echo htmlspecialchars($pm->metric_date); ?></td>
+                                            <td class="small font-monospace"><?php echo htmlspecialchars($pm->domain_name); ?></td>
+                                            <td class="small fw-bold <?php echo ((float)$pm->spam_rate >= 0.1) ? 'text-danger' : 'text-success'; ?>"><?php echo number_format((float)$pm->spam_rate, 2); ?>%</td>
+                                            <td><span class="badge <?php echo ($pm->domain_reputation === 'HIGH') ? 'bg-success' : (($pm->domain_reputation === 'BAD' || $pm->domain_reputation === 'LOW') ? 'bg-danger' : 'bg-info'); ?>"><?php echo htmlspecialchars($pm->domain_reputation); ?></span></td>
+                                            <td class="small"><?php echo round((float)$pm->dkim_success_rate, 1); ?>% / <?php echo round((float)$pm->dmarc_success_rate, 1); ?>%</td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <?php if (!empty($domain_stats)): ?>
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-white py-3">
+            <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-shield-halved me-2"></i>Domain-Level Reputation &amp; Dispatch Summary (7 Days)</h6>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-sm table-hover align-middle mb-0">
+                <thead class="table-light small text-uppercase text-secondary">
+                    <tr>
+                        <th>Domain</th>
+                        <th>Category</th>
+                        <th>Reputation</th>
+                        <th>SES Sent</th>
+                        <th>Delivered</th>
+                        <th>Hard Bounce</th>
+                        <th>Soft Bounce</th>
+                        <th>Complaints</th>
+                        <th>Delays</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($domain_stats as $ds): ?>
+                        <tr>
+                            <td class="fw-semibold font-monospace small"><?php echo htmlspecialchars($ds['domain_name']); ?></td>
+                            <td><span class="badge bg-info-subtle text-info border"><?php echo htmlspecialchars($ds['category_scope']); ?></span></td>
+                            <td>
+                                <?php if ($ds['reputation_status'] === 'quarantined'): ?>
+                                    <span class="badge bg-danger">Quarantined</span>
+                                <?php else: ?>
+                                    <span class="badge bg-success-subtle text-success border">Healthy</span>
+                                <?php endif; ?>
+                            </td>
+                            <td><?php echo number_format($ds['sent']); ?></td>
+                            <td class="text-success"><?php echo number_format($ds['delivered']); ?></td>
+                            <td class="<?php echo $ds['hard_bounce'] > 0 ? 'text-danger fw-bold' : 'text-muted'; ?>"><?php echo number_format($ds['hard_bounce']); ?></td>
+                            <td><?php echo number_format($ds['soft_bounce']); ?></td>
+                            <td class="<?php echo $ds['complaint'] > 0 ? 'text-danger fw-bold' : 'text-muted'; ?>"><?php echo number_format($ds['complaint']); ?></td>
+                            <td><?php echo number_format($ds['delay']); ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <?php endif; ?>
+
+    <?php if (!empty($evErrors)): ?>
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-white py-3">
+            <h6 class="fw-bold mb-0 text-danger"><i class="fa-solid fa-bug me-2"></i>Recent SES Bounce / Complaint / Reject / Delay Errors</h6>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-sm table-hover align-middle mb-0">
+                <thead class="table-light small text-uppercase text-secondary">
+                    <tr>
+                        <th>Time (UTC)</th>
+                        <th>Event</th>
+                        <th>Domain</th>
+                        <th>Recipient</th>
+                        <th>Diagnostic</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($evErrors as $er): ?>
+                        <tr>
+                            <td class="small text-muted"><?php echo htmlspecialchars((string)$er['created_at']); ?></td>
+                            <td><span class="badge <?php echo in_array($er['event_type'], ['Complaint','Reject'], true) ? 'bg-danger' : 'bg-warning text-dark'; ?>"><?php echo htmlspecialchars((string)$er['event_type']); ?></span></td>
+                            <td class="small font-monospace"><?php echo htmlspecialchars((string)($er['domain_name'] ?? '—')); ?></td>
+                            <td class="small font-monospace"><?php echo htmlspecialchars((string)$er['recipient_email']); ?></td>
+                            <td class="small text-muted"><?php echo htmlspecialchars(substr((string)($er['diagnostic_code'] ?? ''), 0, 140)); ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <?php endif; ?>
+</div>
+
+<!-- Modal: Record Google Postmaster Metrics -->
+<div class="modal fade" id="postmasterModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <form method="POST" action="index.php?route=email_campaigns/postmasterSave">
+            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold"><i class="fa-brands fa-google text-primary me-2"></i>Record Google Postmaster Snapshot</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-2 mb-2">
+                        <div class="col-md-7">
+                            <label class="form-label small fw-semibold">Sending Domain</label>
+                            <input type="text" name="domain_name" class="form-control form-control-sm font-monospace" placeholder="axioraglobalsolutions.in" required>
+                        </div>
+                        <div class="col-md-5">
+                            <label class="form-label small fw-semibold">Metric Date</label>
+                            <input type="date" name="metric_date" class="form-control form-control-sm" value="<?php echo date('Y-m-d'); ?>" required>
+                        </div>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Gmail Spam Rate %</label>
+                            <input type="number" step="0.01" min="0" max="100" name="spam_rate" class="form-control form-control-sm" value="0.00" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Domain Rep</label>
+                            <select name="domain_reputation" class="form-select form-select-sm">
+                                <option value="HIGH">HIGH</option>
+                                <option value="MEDIUM" selected>MEDIUM</option>
+                                <option value="LOW">LOW</option>
+                                <option value="BAD">BAD</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">IP Rep</label>
+                            <select name="ip_reputation" class="form-select form-select-sm">
+                                <option value="HIGH">HIGH</option>
+                                <option value="MEDIUM" selected>MEDIUM</option>
+                                <option value="LOW">LOW</option>
+                                <option value="BAD">BAD</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="row g-2">
+                        <div class="col-md-4"><label class="form-label small fw-semibold">SPF %</label><input type="number" step="0.1" name="spf_success_rate" class="form-control form-control-sm" value="100"></div>
+                        <div class="col-md-4"><label class="form-label small fw-semibold">DKIM %</label><input type="number" step="0.1" name="dkim_success_rate" class="form-control form-control-sm" value="100"></div>
+                        <div class="col-md-4"><label class="form-label small fw-semibold">DMARC %</label><input type="number" step="0.1" name="dmarc_success_rate" class="form-control form-control-sm" value="100"></div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Save Postmaster Snapshot</button>
+                </div>
+            </div>
+        </form>
+    </div>
 </div>
 
 <!-- Modal: Inactive Subscriber Re-engagement Cleanup -->

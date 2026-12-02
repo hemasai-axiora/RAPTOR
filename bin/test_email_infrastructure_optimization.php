@@ -1,0 +1,751 @@
+<?php
+/**
+ * Raptor CRM — Phase 10 Production Readiness & Email Infrastructure Optimization Suite
+ *
+ * Verifies all 12 core requirements:
+ *  1. SMTP configuration & 454 throttling / transient classification
+ *  2. Dedicated transactional email queue isolation & instant dispatch
+ *  3. Category-aware campaign scheduling (marketing_optin vs cold_outreach) & daily_send_limit
+ *  4. Duplicate prevention (idempotency keys & deduplication)
+ *  5. AWS SNS RSA cryptographic signature verification & SSRF protection
+ *  6. All 7 AWS SES events (Send, Delivery, Hard/Soft Bounce, Complaint, Reject, DeliveryDelay, Subscription)
+ *  7. Domain auto-quarantine at >=2% bounce or >=0.1% complaint (no automatic bypass failover)
+ *  8. Unsubscribe & suppression eligibility enforcement
+ *  9. Queue worker recovery of stale processing locks
+ * 10. Campaign pause / resume lifecycle & SES throttling retry with exponential backoff
+ * 11. Contact import verification_status, consent_source & cold vs opt-in list isolation
+ * 12. Domain governance, custom MAIL FROM tracking, analytics & Postmaster metrics
+ */
+
+declare(strict_types=1);
+
+define('APPROOT', dirname(__DIR__) . '/app');
+
+require_once APPROOT . '/core/Database.php';
+require_once APPROOT . '/core/Model.php';
+require_once APPROOT . '/models/CampaignDomain.php';
+require_once APPROOT . '/models/CampaignSuppression.php';
+require_once APPROOT . '/models/CampaignList.php';
+require_once APPROOT . '/models/CampaignContact.php';
+require_once APPROOT . '/models/CampaignSegment.php';
+require_once APPROOT . '/models/CampaignTemplate.php';
+require_once APPROOT . '/models/CampaignBroadcast.php';
+require_once APPROOT . '/services/EmailService.php';
+require_once APPROOT . '/services/PreSendChecklistService.php';
+require_once APPROOT . '/services/BlacklistMonitorService.php';
+require_once APPROOT . '/services/mailers/MailerAdapterInterface.php';
+require_once APPROOT . '/services/mailers/MailerSendResult.php';
+require_once APPROOT . '/services/mailers/SmtpAdapter.php';
+require_once APPROOT . '/services/mailers/SesAdapter.php';
+require_once APPROOT . '/services/mailers/MockMailerAdapter.php';
+require_once APPROOT . '/services/mailers/MailerFactory.php';
+require_once APPROOT . '/services/WarmupScheduleService.php';
+require_once APPROOT . '/services/MarketingSchedulerService.php';
+require_once APPROOT . '/services/EmailRouterService.php';
+require_once APPROOT . '/services/EmailQueueService.php';
+require_once APPROOT . '/services/WebhookProcessorService.php';
+require_once APPROOT . '/services/SesEventService.php';
+require_once APPROOT . '/services/ContactImportService.php';
+require_once APPROOT . '/services/ConsentService.php';
+require_once APPROOT . '/services/DomainVerificationService.php';
+require_once APPROOT . '/services/CampaignAnalyticsService.php';
+require_once APPROOT . '/services/DeliverabilityHealthReportService.php';
+require_once APPROOT . '/services/TrackingService.php';
+require_once APPROOT . '/services/UnsubscribeService.php';
+
+$passed = 0;
+$failed = 0;
+
+function assertOpt(bool $condition, string $label): void {
+    global $passed, $failed;
+    if ($condition) {
+        $passed++;
+        echo "  [PASS] {$label}\n";
+    } else {
+        $failed++;
+        echo "  [FAIL] {$label}\n";
+    }
+}
+
+echo "====================================================================\n";
+echo "  RAPTOR CRM: EMAIL INFRASTRUCTURE OPTIMIZATION (20K/DAY) TEST SUITE \n";
+echo "====================================================================\n\n";
+
+$db = new PDO('sqlite::memory:');
+$db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_OBJ);
+Database::setMockConnection($db);
+
+// Base schema
+$db->exec("
+    CREATE TABLE settings (setting_key TEXT PRIMARY KEY, setting_value TEXT);
+    CREATE TABLE users (user_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, email TEXT);
+    INSERT INTO users (user_id, name, email) VALUES (1, 'Admin User', 'admin@axiora.test');
+
+    CREATE TABLE campaign_domains (
+        domain_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        domain_name TEXT UNIQUE NOT NULL,
+        is_default INTEGER DEFAULT 0,
+        spf_status TEXT DEFAULT 'unverified',
+        spf_record_expected TEXT,
+        dkim_status TEXT DEFAULT 'unverified',
+        dkim_selector TEXT DEFAULT 'raptor',
+        dkim_public_key TEXT,
+        dkim_private_key_encrypted TEXT,
+        dmarc_status TEXT DEFAULT 'unverified',
+        dmarc_policy TEXT DEFAULT 'none',
+        mx_status TEXT DEFAULT 'unverified',
+        last_checked_at DATETIME,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE campaign_sender_pool (
+        sender_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        domain_id INTEGER NULL,
+        domain_name TEXT NOT NULL,
+        from_name TEXT NOT NULL DEFAULT 'Axiora Global Solutions',
+        from_email TEXT NOT NULL UNIQUE,
+        reply_to TEXT NULL,
+        daily_cap_override INTEGER NULL,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE campaign_warmup_schedules (
+        warmup_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        domain_id INTEGER NOT NULL,
+        current_stage INTEGER DEFAULT 1,
+        daily_cap INTEGER DEFAULT 50,
+        sent_today INTEGER DEFAULT 0,
+        date_stamp DATE NOT NULL,
+        is_active INTEGER DEFAULT 1,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (domain_id, date_stamp)
+    );
+
+    CREATE TABLE campaign_lists (
+        list_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        description TEXT,
+        is_internal INTEGER DEFAULT 0,
+        optin_mode TEXT DEFAULT 'single',
+        created_by INTEGER,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE campaign_contacts (
+        contact_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT NOT NULL UNIQUE,
+        first_name TEXT,
+        last_name TEXT,
+        company_name TEXT,
+        custom_fields TEXT,
+        status TEXT DEFAULT 'subscribed',
+        source TEXT DEFAULT 'manual',
+        consent_type TEXT DEFAULT 'explicit_optin',
+        consent_timestamp DATETIME,
+        consent_ip TEXT,
+        consent_notes TEXT,
+        is_role_account INTEGER DEFAULT 0,
+        is_disposable INTEGER DEFAULT 0,
+        open_count INTEGER DEFAULT 0,
+        click_count INTEGER DEFAULT 0,
+        last_engagement_at DATETIME,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE campaign_list_contacts (
+        list_id INTEGER NOT NULL,
+        contact_id INTEGER NOT NULL,
+        status TEXT DEFAULT 'active',
+        unsubscribed_at DATETIME,
+        PRIMARY KEY (list_id, contact_id)
+    );
+
+    CREATE TABLE campaign_tags (
+        tag_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE
+    );
+
+    CREATE TABLE campaign_contact_tags (
+        contact_id INTEGER NOT NULL,
+        tag_id INTEGER NOT NULL,
+        PRIMARY KEY (contact_id, tag_id)
+    );
+
+    CREATE TABLE campaign_segments (
+        segment_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        match_type TEXT DEFAULT 'all',
+        rules TEXT
+    );
+
+    CREATE TABLE campaign_suppressions (
+        suppression_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT UNIQUE NOT NULL,
+        reason TEXT NOT NULL,
+        notes TEXT,
+        source_campaign_id INTEGER,
+        unsubscribed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE campaign_templates (
+        template_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        subject TEXT,
+        html_body TEXT
+    );
+
+    CREATE TABLE campaigns_broadcast (
+        campaign_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_code TEXT UNIQUE NOT NULL,
+        name TEXT NOT NULL,
+        from_name TEXT,
+        from_email TEXT,
+        reply_to TEXT,
+        template_id INTEGER,
+        list_id INTEGER,
+        segment_id INTEGER,
+        subject_a TEXT,
+        subject_b TEXT,
+        ab_split_percent INTEGER DEFAULT 100,
+        ab_winner_metric TEXT DEFAULT 'open_rate',
+        preheader TEXT,
+        html_content TEXT,
+        plain_text_content TEXT,
+        content_sha256 TEXT,
+        is_ab_test INTEGER DEFAULT 0,
+        track_opens INTEGER DEFAULT 1,
+        track_clicks INTEGER DEFAULT 1,
+        is_warmup_enabled INTEGER DEFAULT 1,
+        send_interval_seconds INTEGER DEFAULT 120,
+        use_domain_rotation INTEGER DEFAULT 0,
+        sender_pool_json TEXT,
+        communication_intent TEXT DEFAULT 'promotional',
+        preflight_score INTEGER DEFAULT 100,
+        preflight_report_json TEXT,
+        pre_send_checklist_passed INTEGER DEFAULT 0,
+        pre_send_checklist_json TEXT,
+        status TEXT DEFAULT 'draft',
+        scheduled_at DATETIME,
+        started_at DATETIME,
+        completed_at DATETIME,
+        paused_reason TEXT,
+        total_recipients INTEGER DEFAULT 0,
+        sent_count INTEGER DEFAULT 0,
+        delivered_count INTEGER DEFAULT 0,
+        bounced_count INTEGER DEFAULT 0,
+        complained_count INTEGER DEFAULT 0,
+        unsubscribed_count INTEGER DEFAULT 0,
+        open_count INTEGER DEFAULT 0,
+        click_count INTEGER DEFAULT 0,
+        created_by INTEGER,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE campaign_recipients (
+        recipient_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL,
+        contact_id INTEGER,
+        email TEXT NOT NULL,
+        first_name TEXT,
+        last_name TEXT,
+        company_name TEXT,
+        subject_variant TEXT DEFAULT 'A',
+        status TEXT DEFAULT 'pending',
+        provider_message_id TEXT,
+        sent_at DATETIME,
+        delivered_at DATETIME,
+        opened_at DATETIME,
+        open_count INTEGER DEFAULT 0,
+        clicked_at DATETIME,
+        click_count INTEGER DEFAULT 0,
+        bounce_type TEXT,
+        bounce_reason TEXT,
+        unsubscribe_token TEXT
+    );
+
+    CREATE TABLE campaign_email_queue (
+        queue_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL,
+        recipient_id INTEGER NOT NULL,
+        assigned_domain TEXT,
+        assigned_from_email TEXT,
+        assigned_from_name TEXT,
+        assigned_reply_to TEXT,
+        sender_domain TEXT,
+        sender_email TEXT,
+        sender_name TEXT,
+        sender_reply_to TEXT,
+        status TEXT DEFAULT 'pending',
+        priority INTEGER DEFAULT 10,
+        attempts INTEGER DEFAULT 0,
+        max_attempts INTEGER DEFAULT 3,
+        scheduled_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        dispatched_at DATETIME,
+        provider_message_id TEXT,
+        locked_at DATETIME,
+        locked_by TEXT,
+        last_error TEXT
+    );
+
+    CREATE TABLE campaign_email_events (
+        event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER,
+        recipient_id INTEGER,
+        contact_id INTEGER,
+        event_type TEXT NOT NULL,
+        ip_address TEXT,
+        user_agent TEXT,
+        target_url TEXT,
+        payload_json TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE campaign_global_dispatch_state (
+        state_id INTEGER PRIMARY KEY,
+        last_dispatched_at DATETIME,
+        last_campaign_id INTEGER,
+        last_recipient_id INTEGER,
+        lock_owner TEXT,
+        lock_expires_at DATETIME,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    INSERT INTO campaign_global_dispatch_state (state_id) VALUES (1);
+
+    CREATE TABLE campaign_domain_dispatch_state (
+        domain_name TEXT PRIMARY KEY,
+        last_dispatched_at DATETIME,
+        last_campaign_id INTEGER,
+        last_recipient_id INTEGER,
+        lock_owner TEXT,
+        lock_expires_at DATETIME,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE marketing_consent_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        contact_id INTEGER NOT NULL,
+        brand_id INTEGER,
+        channel TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        action TEXT NOT NULL,
+        legal_basis TEXT,
+        evidence_ref TEXT,
+        notice_version TEXT,
+        occurred_at DATETIME NOT NULL
+    );
+
+    CREATE TABLE campaign_audit_logs (
+        log_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER,
+        action TEXT NOT NULL,
+        entity_type TEXT,
+        entity_id INTEGER,
+        details_json TEXT,
+        ip_address TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+");
+
+// Apply Migration 0080 directly
+require __DIR__ . '/../migrations/0080_email_infrastructure_optimization.php';
+CampaignBroadcast::resetSchemaCache();
+EmailQueueService::resetSchemaCache();
+
+// Custom mock adapter with toggleable 454 throttling simulation
+class TestInfraMockAdapter extends MockMailerAdapter {
+    public static ?MailerSendResult $overrideResult = null;
+    public function send(array $message): MailerSendResult {
+        if (self::$overrideResult !== null) {
+            return self::$overrideResult;
+        }
+        return parent::send($message);
+    }
+}
+
+$mockMailer = new TestInfraMockAdapter();
+MailerFactory::setAdapter($mockMailer);
+
+echo "[1/12] Testing SMTP transient classification (454 throttling vs permanent 550)...\n";
+assertOpt(SmtpAdapter::isTransientSmtpError('454 4.7.0 Throttling failure: Daily message quota exceeded.'), 'SMTP 454 Throttling classified as transient');
+assertOpt(SmtpAdapter::isTransientSmtpError('454 Maximum sending rate exceeded'), 'SES maximum sending rate classified as transient');
+assertOpt(!SmtpAdapter::isTransientSmtpError('550 5.1.1 User unknown in virtual mailbox table'), 'SMTP 550 permanent reject NOT transient');
+
+echo "[2/12] Testing Migration 0080 tables, Domain Governance & Category Isolation...\n";
+$domModel = new CampaignDomain();
+$optinDomId = $domModel->createDomain('optin.axiora.test', 'raptor', true);
+$coldDomId  = $domModel->createDomain('cold.axiora.test', 'raptor', false);
+$txDomId    = $domModel->createDomain('tx.axiora.test', 'raptor', false);
+$db->exec("UPDATE campaign_domains SET spf_status='valid', dkim_status='valid', dmarc_status='valid', mx_status='valid'");
+$domModel->configureDomainGovernance($optinDomId, [
+    'category_scope' => CampaignDomain::CATEGORY_MARKETING_OPTIN,
+    'ses_configuration_set' => 'marketing-optin',
+    'custom_mail_from_domain' => 'bounce.optin.axiora.test',
+    'daily_limit_override' => 5000
+]);
+$domModel->configureDomainGovernance($coldDomId, [
+    'category_scope' => CampaignDomain::CATEGORY_COLD_OUTREACH,
+    'ses_configuration_set' => 'marketing-outreach',
+    'daily_limit_override' => 720
+]);
+$domModel->configureDomainGovernance($txDomId, [
+    'category_scope' => CampaignDomain::CATEGORY_TRANSACTIONAL,
+    'ses_configuration_set' => 'transactional-emails',
+    'daily_limit_override' => 20000
+]);
+
+$authOptinValid = $domModel->isDomainAuthorizedForCategory('optin.axiora.test', EmailRouterService::CATEGORY_MARKETING_OPTIN);
+$authCrossBlock = $domModel->isDomainAuthorizedForCategory('cold.axiora.test', EmailRouterService::CATEGORY_MARKETING_OPTIN);
+assertOpt($authOptinValid['authorized'] === true && ($authOptinValid['domain']->ses_configuration_set ?? '') === 'marketing-optin', 'Opt-in domain authorized for marketing_optin with marketing-optin Config Set');
+assertOpt($authCrossBlock['authorized'] === false, 'Cold outreach domain blocked from marketing_optin category');
+
+$reqDns = DomainVerificationService::getRequiredDnsRecords($domModel->getById($optinDomId));
+assertOpt(isset($reqDns['spf'], $reqDns['dkim'], $reqDns['dmarc'], $reqDns['mx']), 'Domain DNS helper generates complete SPF/DKIM/DMARC/MX guide without touching live DNS');
+
+echo "[3/12] Testing Transactional Queue Isolation, Instant Dispatch & Idempotency...\n";
+TestInfraMockAdapter::reset();
+TestInfraMockAdapter::$overrideResult = null;
+// Simulate recent marketing dispatch so global marketing scheduler is on cooldown
+$db->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now') WHERE state_id = 1");
+
+$txBlockedCross = EmailQueueService::enqueueTransactionalEmail([
+    'to_email' => 'payroll-user@example.com',
+    'from_email' => 'noreply@optin.axiora.test',
+    'subject' => 'Cross-domain check',
+    'html_body' => '<p>Test</p>'
+]);
+assertOpt($txBlockedCross['success'] === false, 'Transactional send rejected on marketing_optin-locked domain');
+
+$tx1 = EmailQueueService::enqueueTransactionalEmail([
+    'to_email' => 'payroll-user@example.com',
+    'from_email' => 'noreply@tx.axiora.test',
+    'subject' => 'Payslip Ready',
+    'html_body' => '<p>Payslip PDF attached.</p>',
+    'idempotency_key' => 'tx-payslip-1001'
+]);
+$txDup = EmailQueueService::enqueueTransactionalEmail([
+    'to_email' => 'payroll-user@example.com',
+    'from_email' => 'noreply@tx.axiora.test',
+    'subject' => 'Payslip Ready',
+    'html_body' => '<p>Duplicate attempt</p>',
+    'idempotency_key' => 'tx-payslip-1001'
+]);
+assertOpt($tx1['success'] === true && $tx1['duplicate_prevented'] === false, 'Transactional email enqueued');
+assertOpt($txDup['success'] === true && $txDup['duplicate_prevented'] === true && $txDup['tx_queue_id'] === $tx1['tx_queue_id'], 'Transactional idempotency_key prevents duplicate queuing');
+
+$txRun = EmailQueueService::processTransactionalQueue(10, 'test_tx_worker');
+assertOpt($txRun['sent'] === 1 && count(TestInfraMockAdapter::getDispatchedMessages()) === 1, 'Transactional queue dispatches immediately despite active marketing cooldown');
+
+echo "[4/12] Testing Contact Import Validation, Segmentation Isolation & Consents...\n";
+$listModel = new CampaignList();
+$optinListId = $listModel->createList('Subscribed Newsletter', 'Opt-in subscribers', false, 'double', 1, CampaignList::CATEGORY_MARKETING_OPTIN);
+$coldListId  = $listModel->createList('Cold SaaS Prospects', 'Outreach list', false, 'single', 1, CampaignList::CATEGORY_COLD_OUTREACH);
+
+$tmpPurchasedCsv = sys_get_temp_dir() . '/test_purchased_' . uniqid() . '.csv';
+file_put_contents($tmpPurchasedCsv, "email\nlead1@example.com\n");
+$purchasedRes = ContactImportService::processCsv($tmpPurchasedCsv, [
+    'list_ids' => [$optinListId],
+    'check_mx' => false,
+    'consent_type' => 'explicit_optin',
+    'consent_source' => 'purchased'
+], 1);
+@unlink($tmpPurchasedCsv);
+assertOpt($purchasedRes['success'] === false, 'Purchased contact source blocked cleanly');
+
+$tmpMixCsv = sys_get_temp_dir() . '/test_mix_' . uniqid() . '.csv';
+file_put_contents($tmpMixCsv, "email\nprospect@b2b-example.com\n");
+$mixRes = ContactImportService::processCsv($tmpMixCsv, [
+    'list_ids' => [$optinListId],
+    'check_mx' => false,
+    'consent_type' => 'legitimate_interest',
+    'consent_source' => 'b2b_outreach'
+], 1);
+assertOpt($mixRes['success'] === false, 'Cold B2B prospects prevented from importing into Permission-Based Opt-In list');
+
+$okImport = ContactImportService::processCsv($tmpMixCsv, [
+    'list_ids' => [$coldListId],
+    'check_mx' => false,
+    'consent_type' => 'legitimate_interest',
+    'consent_source' => 'b2b_outreach'
+], 1);
+@unlink($tmpMixCsv);
+assertOpt($okImport['success'] === true && $okImport['imported'] === 1, 'Cold B2B CSV imports cleanly into Cold B2B Outreach list');
+
+$contactModel = new CampaignContact();
+$cCold = $contactModel->getByEmail('prospect@b2b-example.com');
+assertOpt($cCold && ($cCold->verification_status ?? '') === 'syntax_valid' && ($cCold->consent_source ?? '') === 'b2b_outreach', 'Contact persistence records verification_status & consent_source');
+
+echo "[5/12] Testing Intelligent Email Router & Category Pacing Controls...\n";
+$contactModel->upsertContact([
+    'email' => 'alice@example.com',
+    'first_name' => 'Alice',
+    'consent_type' => 'explicit_optin',
+    'consent_source' => 'webform',
+    'verification_status' => 'mx_verified',
+    'list_ids' => [$optinListId]
+]);
+$contactModel->upsertContact([
+    'email' => 'bob@example.com',
+    'first_name' => 'Bob',
+    'consent_type' => 'explicit_optin',
+    'consent_source' => 'webform',
+    'verification_status' => 'mx_verified',
+    'list_ids' => [$optinListId]
+]);
+
+assertOpt(MarketingSchedulerService::getEffectiveCategoryInterval('transactional', 120, $db) === 0, 'Transactional interval is 0s');
+assertOpt(MarketingSchedulerService::getEffectiveCategoryInterval('marketing_optin', 20, $db) === 20, 'Opt-in marketing honors configurable interval (>= 15s)');
+assertOpt(MarketingSchedulerService::getEffectiveCategoryInterval('cold_outreach', 20, $db) === 120, 'Cold outreach clamps aggressive interval up to >= 120s floor');
+
+$eligBad = EmailRouterService::evaluateEligibility([
+    'email' => 'throwaway@mailinator.com',
+    'category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'from_email' => 'news@optin.axiora.test'
+]);
+assertOpt($eligBad['eligible'] === false, 'Router blocks disposable email domains upfront');
+
+$eligScraped = EmailRouterService::evaluateEligibility([
+    'email' => 'alice@example.com',
+    'category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'consent_type' => 'scraped',
+    'from_email' => 'news@optin.axiora.test'
+]);
+assertOpt($eligScraped['eligible'] === false, 'Router blocks scraped consent basis');
+
+echo "[6/12] Testing Campaign Launch, Idempotency Keys, Pause/Resume & SES 454 Backoff...\n";
+$bModel = new CampaignBroadcast();
+$campId = $bModel->saveCampaign([
+    'name' => 'Opt-In Spring Update',
+    'from_name' => 'Axiora Marketing',
+    'from_email' => 'news@optin.axiora.test',
+    'reply_to' => 'support@optin.axiora.test',
+    'list_id' => $optinListId,
+    'subject_a' => 'Welcome {{first_name}}',
+    'html_content' => '<p>Hello {{first_name}}, read our update.</p><p>Axiora Global Solutions, Cyber City, Hyderabad, India | <a href="{{unsubscribe_url}}">Unsubscribe</a></p>',
+    'plain_text_content' => "Hello {{first_name}}, read our update.\n\nAxiora Global Solutions, Cyber City, Hyderabad, India | Unsubscribe: {{unsubscribe_url}}",
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'send_interval_seconds' => 20,
+    'daily_send_limit' => 200,
+    'bounce_pause_threshold' => 2.0,
+    'complaint_pause_threshold' => 0.1
+], 1);
+
+$launchRes = $bModel->launchCampaign($campId, 1);
+if (empty($launchRes['success'])) {
+    echo "    [DEBUG] launchCampaign error: " . ($launchRes['error'] ?? 'unknown') . "\n";
+}
+assertOpt($launchRes['success'] === true && ($launchRes['queued_count'] ?? 0) === 2, 'Campaign launches and queues 2 eligible opt-in subscribers');
+
+$qRows = $db->query("SELECT * FROM campaign_email_queue WHERE campaign_id = {$campId}")->fetchAll(PDO::FETCH_OBJ);
+assertOpt(count($qRows) === 2 && !empty($qRows[0]->idempotency_key) && ($qRows[0]->ses_configuration_set ?? '') === 'marketing-optin', 'Queued rows carry idempotency_key and marketing-optin Configuration Set');
+
+$pauseRes = $bModel->pauseCampaign($campId, 'Operator check', 1);
+$campAfterPause = $bModel->getById($campId);
+assertOpt($pauseRes['success'] === true && $campAfterPause->status === 'paused', 'Campaign pauses cleanly');
+
+$resumeRes = $bModel->resumeCampaign($campId, 1);
+$campAfterResume = $bModel->getById($campId);
+assertOpt($resumeRes['success'] === true && $campAfterResume->status === 'queued', 'Campaign resumes cleanly');
+
+// Simulate 454 throttling on queue dispatch
+$db->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now', '-5 minutes') WHERE state_id = 1");
+$db->exec("UPDATE campaign_domain_dispatch_state SET last_dispatched_at = datetime('now', '-5 minutes')");
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '-10 seconds') WHERE campaign_id = {$campId}");
+
+TestInfraMockAdapter::$overrideResult = MailerSendResult::failure('454 Throttling failure: Maximum sending rate exceeded', '454', true);
+$throttleBatch = EmailQueueService::processBatch(1, 5, 'worker_454_test');
+$rowRetry = $db->query("SELECT status, attempts, last_error, scheduled_at FROM campaign_email_queue WHERE campaign_id = {$campId} ORDER BY queue_id ASC LIMIT 1")->fetch(PDO::FETCH_OBJ);
+assertOpt($rowRetry && $rowRetry->status === 'pending' && (int)$rowRetry->attempts === 1 && str_contains((string)$rowRetry->last_error, '454'), 'SMTP 454 throttling requeues item with attempt counter for exponential backoff');
+
+echo "[7/12] Testing Stale Queue Worker Lock Recovery (Crash/Restart Safety)...\n";
+$firstQid  = isset($qRows[0]) ? (int)$qRows[0]->queue_id : 0;
+$secondQid = isset($qRows[1]) ? (int)$qRows[1]->queue_id : 0;
+if ($firstQid > 0) {
+    $db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '+5 minutes') WHERE queue_id = {$firstQid}");
+}
+if ($secondQid > 0) {
+    $db->exec("UPDATE campaign_email_queue SET status = 'processing', locked_by = 'dead_worker_99', locked_at = datetime('now', '-10 minutes'), scheduled_at = datetime('now', '-1 minute') WHERE queue_id = {$secondQid}");
+}
+$db->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now', '-5 minutes'), lock_owner = NULL, lock_expires_at = NULL WHERE state_id = 1");
+$db->exec("UPDATE campaign_domain_dispatch_state SET last_dispatched_at = datetime('now', '-5 minutes'), lock_owner = NULL, lock_expires_at = NULL");
+TestInfraMockAdapter::$overrideResult = null;
+$recoverBatch = EmailQueueService::processBatch(2, 5, 'recovery_worker');
+$recoveredRow = $secondQid > 0 ? $db->query("SELECT status FROM campaign_email_queue WHERE queue_id = {$secondQid}")->fetch(PDO::FETCH_OBJ) : null;
+assertOpt($recoveredRow && $recoveredRow->status === 'sent' && ($recoverBatch['sent'] ?? 0) >= 1, 'Stale processing lock (>5m old) automatically recovered and dispatched');
+
+echo "[8/12] Testing AWS SNS Cryptographic Signature Verification & SSRF Guard...\n";
+assertOpt(SesEventService::isOfficialAwsSnsUrl('https://sns.us-east-1.amazonaws.com/SimpleNotificationService-test.pem'), 'Official AWS SNS HTTPS endpoint passes URL validator');
+assertOpt(!SesEventService::isOfficialAwsSnsUrl('https://evil.example.com/sns.pem'), 'Untrusted non-AWS SigningCertURL rejected');
+assertOpt(!SesEventService::isOfficialAwsSnsUrl('http://sns.us-east-1.amazonaws.com/sns.pem'), 'Insecure HTTP SNS SigningCertURL rejected');
+
+// Generate temporary OpenSSL RSA certificate/keypair to test verifySnsSignature()
+$cnfCandidates = [
+    getenv('OPENSSL_CONF') ?: null,
+    dirname(PHP_BINARY) . '/extras/ssl/openssl.cnf',
+    'C:/xampp/apache/bin/openssl.cnf',
+    '/etc/ssl/openssl.cnf',
+];
+$opensslCnf = null;
+foreach ($cnfCandidates as $cand) {
+    if ($cand && file_exists($cand)) {
+        $opensslCnf = $cand;
+        break;
+    }
+}
+$sslOpts = ['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA];
+if ($opensslCnf) {
+    $sslOpts['config'] = $opensslCnf;
+}
+$snsPrivateKey = @openssl_pkey_new($sslOpts);
+$snsVerifiedOk = false;
+$snsTamperFail = false;
+if ($snsPrivateKey) {
+    $csr = @openssl_csr_new(['commonName' => 'sns.us-east-1.amazonaws.com'], $snsPrivateKey, $sslOpts);
+    $x509 = $csr ? @openssl_csr_sign($csr, null, $snsPrivateKey, 1, $sslOpts) : false;
+    $pubPem = '';
+    if ($x509) {
+        openssl_x509_export($x509, $pubPem);
+    } else {
+        $det = openssl_pkey_get_details($snsPrivateKey);
+        $pubPem = $det['key'] ?? '';
+    }
+    if ($pubPem !== '') {
+        $sampleMsg = [
+            'Type' => 'Notification',
+            'MessageId' => 'sns-msg-101',
+            'TopicArn' => 'arn:aws:sns:us-east-1:123456789012:ses-events',
+            'Subject' => 'Amazon SES Event',
+            'Message' => json_encode(['eventType' => 'Send', 'mail' => ['messageId' => 'm-1', 'source' => 'news@optin.axiora.test', 'destination' => ['alice@example.com']]]),
+            'Timestamp' => '2026-12-01T12:00:00.000Z',
+            'SignatureVersion' => '2',
+            'SigningCertURL' => 'https://sns.us-east-1.amazonaws.com/SimpleNotificationService-123.pem',
+        ];
+        $canonical = SesEventService::buildSnsCanonicalString($sampleMsg);
+        $rawSig = '';
+        openssl_sign($canonical, $rawSig, $snsPrivateKey, OPENSSL_ALGO_SHA256);
+        $sampleMsg['Signature'] = base64_encode($rawSig);
+
+        $fetcher = fn(string $u): string => $pubPem;
+        $snsVerifiedOk = SesEventService::verifySnsSignature($sampleMsg, $fetcher);
+
+        $tampered = $sampleMsg;
+        $tampered['Message'] = '{"eventType":"Complaint"}';
+        $snsTamperFail = !SesEventService::verifySnsSignature($tampered, $fetcher);
+    }
+}
+assertOpt($snsVerifiedOk === true, 'Valid OpenSSL SHA256 AWS SNS Notification signature verified');
+assertOpt($snsTamperFail === true, 'Tampered AWS SNS payload rejected by signature check');
+
+echo "[9/12] Testing All 7 AWS SES Event Types & Hard Bounce / Complaint Suppression...\n";
+$sqBaseMail = [
+    'messageId' => 'ses-msg-200',
+    'source' => 'news@optin.axiora.test',
+    'tags' => [
+        'campaign_id' => [(string)$campId],
+        'category' => ['marketing_optin'],
+        'ses:configuration-set' => ['marketing-optin']
+    ]
+];
+
+SesEventService::processSqsMessageBody(json_encode([
+    'Type' => 'Notification',
+    'Message' => json_encode(['eventType' => 'Send', 'mail' => $sqBaseMail + ['destination' => ['alice@example.com']]])
+]));
+SesEventService::processSqsMessageBody(json_encode([
+    'eventType' => 'Delivery',
+    'mail' => $sqBaseMail + ['destination' => ['alice@example.com']],
+    'delivery' => ['recipients' => ['alice@example.com'], 'smtpResponse' => '250 2.0.0 OK']
+]));
+SesEventService::processSqsMessageBody(json_encode([
+    'eventType' => 'Bounce',
+    'mail' => $sqBaseMail + ['destination' => ['softbounce@example.com']],
+    'bounce' => ['bounceType' => 'Transient', 'bounceSubType' => 'MailboxFull', 'bouncedRecipients' => [['emailAddress' => 'softbounce@example.com', 'diagnosticCode' => '452 Mailbox full']]]
+]));
+SesEventService::processSqsMessageBody(json_encode([
+    'eventType' => 'Bounce',
+    'mail' => $sqBaseMail + ['destination' => ['hardbounce@example.com']],
+    'bounce' => ['bounceType' => 'Permanent', 'bounceSubType' => 'General', 'bouncedRecipients' => [['emailAddress' => 'hardbounce@example.com', 'diagnosticCode' => '550 5.1.1 Unknown user']]]
+]));
+SesEventService::processSqsMessageBody(json_encode([
+    'eventType' => 'Complaint',
+    'mail' => $sqBaseMail + ['destination' => ['complainer@example.com']],
+    'complaint' => ['complaintFeedbackType' => 'abuse', 'complainedRecipients' => [['emailAddress' => 'complainer@example.com']]]
+]));
+SesEventService::processSqsMessageBody(json_encode([
+    'eventType' => 'Reject',
+    'mail' => $sqBaseMail + ['destination' => ['virus@example.com']],
+    'reject' => ['reason' => 'Bad content']
+]));
+SesEventService::processSqsMessageBody(json_encode([
+    'eventType' => 'DeliveryDelay',
+    'mail' => $sqBaseMail + ['destination' => ['delayed@example.com']],
+    'deliveryDelay' => ['delayType' => 'MailboxFull', 'delayedRecipients' => [['emailAddress' => 'delayed@example.com']]]
+]));
+SesEventService::processSqsMessageBody(json_encode([
+    'eventType' => 'Subscription',
+    'mail' => $sqBaseMail + ['destination' => ['unsub-ses@example.com']],
+    'subscription' => ['contactList' => 'marketing-optin-unsub']
+]));
+
+$supModel = new CampaignSuppression();
+assertOpt($supModel->isSuppressed('hardbounce@example.com'), 'Permanent Hard Bounce auto-added to Global Suppression List');
+assertOpt($supModel->isSuppressed('complainer@example.com'), 'Complaint auto-added to Global Suppression List');
+assertOpt($supModel->isSuppressed('unsub-ses@example.com'), 'SES Subscription unsubscribe auto-added to Global Suppression List');
+assertOpt(!$supModel->isSuppressed('softbounce@example.com'), 'Transient Soft Bounce NOT permanently suppressed');
+
+echo "[10/12] Testing Auto-Quarantine at >=2% Bounce / >=0.1% Complaint & No Bypass...\n";
+for ($i = 0; $i < 20; $i++) {
+    SesEventService::processSesEvent([
+        'eventType' => 'Send',
+        'mail' => ['messageId' => 'q-send-' . $i, 'source' => 'cold@cold.axiora.test', 'destination' => ["rec{$i}@example.com"]]
+    ]);
+}
+SesEventService::processSesEvent([
+    'eventType' => 'Bounce',
+    'mail' => ['messageId' => 'q-hb-1', 'source' => 'cold@cold.axiora.test', 'destination' => ['bad@example.com']],
+    'bounce' => ['bounceType' => 'Permanent', 'bouncedRecipients' => [['emailAddress' => 'bad@example.com', 'diagnosticCode' => '550 User unknown']]]
+]);
+$coldCheck = $domModel->isDomainAuthorizedForCategory('cold.axiora.test', EmailRouterService::CATEGORY_COLD_OUTREACH);
+assertOpt($coldCheck['authorized'] === false && str_contains(strtolower($coldCheck['reason'] ?? ''), 'quarantined'), 'Domain auto-quarantined when hard bounce rate >= 2%');
+
+$routerQuarantine = EmailRouterService::evaluateEligibility([
+    'email' => 'prospect@b2b-example.com',
+    'category' => EmailRouterService::CATEGORY_COLD_OUTREACH,
+    'from_email' => 'cold@cold.axiora.test'
+]);
+assertOpt($routerQuarantine['eligible'] === false, 'Intelligent Email Router blocks sends from quarantined domain (no automatic bypass)');
+
+echo "[11/12] Testing Analytics Telemetry, Google Postmaster & Health Report...\n";
+$db->exec("INSERT INTO google_postmaster_metrics (domain_name, metric_date, spam_rate, domain_reputation, ip_reputation) VALUES ('optin.axiora.test', '2026-12-01', 0.04, 'HIGH', 'HIGH')");
+$sesBreakdown = CampaignAnalyticsService::getSesEventBreakdown(null, 168);
+$domStats = CampaignAnalyticsService::getDomainSendingStats(168);
+$postmaster = CampaignAnalyticsService::getPostmasterMetrics(5);
+$health = DeliverabilityHealthReportService::collectHealthData();
+
+assertOpt(($sesBreakdown['counts']['Delivery'] ?? 0) >= 1 && ($sesBreakdown['counts']['HardBounce'] ?? 0) >= 1 && ($sesBreakdown['counts']['Complaint'] ?? 0) >= 1 && ($sesBreakdown['counts']['Reject'] ?? 0) >= 1 && ($sesBreakdown['counts']['DeliveryDelay'] ?? 0) >= 1 && ($sesBreakdown['counts']['Subscription'] ?? 0) >= 1, 'SES analytics breakdown aggregates all 7 event categories');
+assertOpt(count($domStats) >= 2 && count($postmaster) === 1 && (float)$postmaster[0]->spam_rate === 0.04, 'Domain stats and Google Postmaster metrics retrieved cleanly');
+assertOpt(isset($health['ses_events'], $health['ses_quota'], $health['postmaster']), 'DeliverabilityHealthReportService includes SES events, quotas & Postmaster telemetry');
+
+echo "[12/12] Testing Daily Campaign Limit Guard...\n";
+$eligOverCap = EmailRouterService::evaluateEligibility([
+    'email' => 'alice@example.com',
+    'category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'from_email' => 'news@optin.axiora.test',
+    'campaign_daily_limit' => 100,
+    'campaign_sent_today' => 100
+]);
+assertOpt($eligOverCap['eligible'] === false, 'Campaign daily_send_limit gate blocks excess sends cleanly');
+
+echo "\n====================================================================\n";
+echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
+echo "====================================================================\n";
+
+exit($failed > 0 ? 1 : 0);

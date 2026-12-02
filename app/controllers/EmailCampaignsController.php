@@ -74,6 +74,11 @@ class EmailCampaignsController extends Controller {
         $metrics = CampaignAnalyticsService::getSummaryMetrics($campaignId);
         $domainBreakdown = CampaignAnalyticsService::getDomainBreakdown($campaignId);
         $topLinks = CampaignAnalyticsService::getTopClickedLinks($campaignId, 10);
+        $sesEvents = CampaignAnalyticsService::getSesEventBreakdown($campaignId, 168);
+        $domainStats = CampaignAnalyticsService::getDomainSendingStats(168);
+        $postmasterMetrics = CampaignAnalyticsService::getPostmasterMetrics(14);
+        $queueHealth = CampaignAnalyticsService::getQueueHealthSummary();
+        $sesQuota = class_exists('EmailRouterService') ? EmailRouterService::getSesQuotaStatus() : null;
 
         $selectedCampaign = null;
         if ($campaignId > 0) {
@@ -88,7 +93,12 @@ class EmailCampaignsController extends Controller {
             'selected_campaign' => $selectedCampaign,
             'metrics' => $metrics,
             'domain_breakdown' => $domainBreakdown,
-            'top_links' => $topLinks
+            'top_links' => $topLinks,
+            'ses_events' => $sesEvents,
+            'domain_stats' => $domainStats,
+            'postmaster_metrics' => $postmasterMetrics,
+            'queue_health' => $queueHealth,
+            'ses_quota' => $sesQuota
         ];
 
         $this->viewWithLayout('email_campaigns/analytics/index', 'main', $data);
@@ -135,13 +145,17 @@ class EmailCampaignsController extends Controller {
         $domainTelemetry = class_exists('MarketingSchedulerService')
             ? MarketingSchedulerService::getDomainPacingTelemetry()
             : [];
+        $sesQuota = class_exists('EmailRouterService')
+            ? EmailRouterService::getSesQuotaStatus()
+            : null;
 
         $data = [
             'title' => 'Sending Domains & DNS Authentication | Raptor CRM',
             'active_tab' => 'email_campaigns_domains',
             'domains' => $domains,
             'sender_pool' => $senderPool,
-            'domain_telemetry' => $domainTelemetry
+            'domain_telemetry' => $domainTelemetry,
+            'ses_quota' => $sesQuota
         ];
 
         $this->viewWithLayout('email_campaigns/domains/index', 'main', $data);
@@ -158,14 +172,147 @@ class EmailCampaignsController extends Controller {
         $fromName  = trim($_POST['from_name'] ?? 'Axiora Global Solutions');
         $replyTo   = trim($_POST['reply_to'] ?? '');
         $capOverride = !empty($_POST['daily_cap_override']) ? (int)$_POST['daily_cap_override'] : null;
+        $categoryScope = trim($_POST['category_scope'] ?? 'marketing_optin');
+        $configSet = trim($_POST['ses_configuration_set'] ?? '');
 
         try {
-            $this->domainModel->addPoolSender($fromEmail, $fromName, $replyTo, $capOverride);
-            $_SESSION['flash_success'] = "Added '{$fromEmail}' to the Multi-Domain Sender Rotation Pool.";
+            $this->domainModel->addPoolSender(
+                $fromEmail,
+                $fromName,
+                $replyTo,
+                $capOverride,
+                $categoryScope,
+                $configSet !== '' ? $configSet : null
+            );
+            $_SESSION['flash_success'] = "Added '{$fromEmail}' ({$categoryScope}) to the Multi-Domain Sender Rotation Pool.";
         } catch (Throwable $e) {
             $_SESSION['flash_error'] = 'Could not add pool sender: ' . $e->getMessage();
         }
         $this->redirect('index.php?route=email_campaigns/domains');
+    }
+
+    public function domainGovernanceSave() {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect('index.php?route=email_campaigns/domains');
+            return;
+        }
+        $this->validateCsrf();
+
+        $domainId = (int)($_POST['domain_id'] ?? 0);
+        if ($domainId > 0) {
+            $ok = $this->domainModel->configureDomainGovernance($domainId, [
+                'category_scope' => trim($_POST['category_scope'] ?? 'marketing_optin'),
+                'ses_configuration_set' => trim($_POST['ses_configuration_set'] ?? ''),
+                'custom_mail_from_domain' => trim($_POST['custom_mail_from_domain'] ?? ''),
+                'daily_limit_override' => $_POST['daily_limit_override'] ?? null
+            ]);
+            $_SESSION[$ok ? 'flash_success' : 'flash_error'] = $ok
+                ? 'Domain governance & AWS SES Configuration Set policy updated.'
+                : 'Failed to update domain governance.';
+        }
+        $this->redirect('index.php?route=email_campaigns/domains');
+    }
+
+    public function domainUnquarantine() {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect('index.php?route=email_campaigns/domains');
+            return;
+        }
+        $this->validateCsrf();
+
+        $domainId = (int)($_POST['domain_id'] ?? 0);
+        if ($domainId > 0 && $this->domainModel->unquarantineDomain($domainId)) {
+            $_SESSION['flash_success'] = 'Sending domain restored from quarantine. Monitor bounce & complaint rates closely.';
+        } else {
+            $_SESSION['flash_error'] = 'Could not unquarantine sending domain.';
+        }
+        $this->redirect('index.php?route=email_campaigns/domains');
+    }
+
+    public function sesQuotaSave() {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect('index.php?route=email_campaigns/domains');
+            return;
+        }
+        $this->validateCsrf();
+
+        $max24h = max(200, (int)($_POST['max_24_hour_send'] ?? 50000));
+        $maxRate = max(1.0, (float)($_POST['max_send_rate'] ?? 14.0));
+        $optinInterval = max(5, (int)($_POST['per_domain_min_interval_optin'] ?? 15));
+        $outreachInterval = max(60, (int)($_POST['per_domain_min_interval_outreach'] ?? 120));
+
+        try {
+            $db = Database::getInstance()->getConnection();
+            $stmt = $db->prepare('UPDATE ses_account_quotas
+                                  SET max_24_hour_send = :m24,
+                                      max_send_rate = :msr,
+                                      per_domain_min_interval_optin = :optin,
+                                      per_domain_min_interval_outreach = :outreach,
+                                      updated_at = CURRENT_TIMESTAMP
+                                  WHERE quota_id = 1');
+            $stmt->execute([
+                ':m24' => $max24h,
+                ':msr' => $maxRate,
+                ':optin' => $optinInterval,
+                ':outreach' => $outreachInterval
+            ]);
+            $_SESSION['flash_success'] = 'AWS SES Quota & Category Pacing thresholds updated.';
+        } catch (Throwable $e) {
+            $_SESSION['flash_error'] = 'Failed to update SES quotas: ' . $e->getMessage();
+        }
+        $this->redirect('index.php?route=email_campaigns/domains');
+    }
+
+    public function postmasterSave() {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect('index.php?route=email_campaigns/analytics');
+            return;
+        }
+        $this->validateCsrf();
+
+        $domainName = strtolower(trim($_POST['domain_name'] ?? ''));
+        $metricDate = trim($_POST['metric_date'] ?? date('Y-m-d'));
+        $spamRate   = max(0.0, (float)($_POST['spam_rate'] ?? 0.0));
+        $domRep     = in_array($_POST['domain_reputation'] ?? '', ['HIGH', 'MEDIUM', 'LOW', 'BAD'], true) ? $_POST['domain_reputation'] : 'MEDIUM';
+        $ipRep      = in_array($_POST['ip_reputation'] ?? '', ['HIGH', 'MEDIUM', 'LOW', 'BAD'], true) ? $_POST['ip_reputation'] : 'MEDIUM';
+        $spfRate    = min(100.0, max(0.0, (float)($_POST['spf_success_rate'] ?? 100.0)));
+        $dkimRate   = min(100.0, max(0.0, (float)($_POST['dkim_success_rate'] ?? 100.0)));
+        $dmarcRate  = min(100.0, max(0.0, (float)($_POST['dmarc_success_rate'] ?? 100.0)));
+        $notes      = trim($_POST['notes'] ?? '');
+
+        if ($domainName !== '') {
+            try {
+                $db = Database::getInstance()->getConnection();
+                $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+                if ($driver === 'sqlite') {
+                    $sql = 'INSERT INTO google_postmaster_metrics
+                            (domain_name, metric_date, spam_rate, domain_reputation, ip_reputation, spf_success_rate, dkim_success_rate, dmarc_success_rate, notes)
+                            VALUES (:dom, :dt, :sr, :drep, :irep, :spf, :dkim, :dmarc, :notes)
+                            ON CONFLICT(domain_name, metric_date) DO UPDATE SET
+                                spam_rate = excluded.spam_rate, domain_reputation = excluded.domain_reputation,
+                                ip_reputation = excluded.ip_reputation, spf_success_rate = excluded.spf_success_rate,
+                                dkim_success_rate = excluded.dkim_success_rate, dmarc_success_rate = excluded.dmarc_success_rate, notes = excluded.notes';
+                } else {
+                    $sql = 'INSERT INTO google_postmaster_metrics
+                            (domain_name, metric_date, spam_rate, domain_reputation, ip_reputation, spf_success_rate, dkim_success_rate, dmarc_success_rate, notes)
+                            VALUES (:dom, :dt, :sr, :drep, :irep, :spf, :dkim, :dmarc, :notes)
+                            ON DUPLICATE KEY UPDATE
+                                spam_rate = VALUES(spam_rate), domain_reputation = VALUES(domain_reputation),
+                                ip_reputation = VALUES(ip_reputation), spf_success_rate = VALUES(spf_success_rate),
+                                dkim_success_rate = VALUES(dkim_success_rate), dmarc_success_rate = VALUES(dmarc_success_rate), notes = VALUES(notes)';
+                }
+                $stmt = $db->prepare($sql);
+                $stmt->execute([
+                    ':dom' => $domainName, ':dt' => $metricDate, ':sr' => $spamRate,
+                    ':drep' => $domRep, ':irep' => $ipRep, ':spf' => $spfRate,
+                    ':dkim' => $dkimRate, ':dmarc' => $dmarcRate, ':notes' => $notes ?: null
+                ]);
+                $_SESSION['flash_success'] = "Recorded Google Postmaster snapshot for {$domainName} ({$metricDate}).";
+            } catch (Throwable $e) {
+                $_SESSION['flash_error'] = 'Failed to save Postmaster metrics: ' . $e->getMessage();
+            }
+        }
+        $this->redirect('index.php?route=email_campaigns/analytics');
     }
 
     public function senderPoolToggle() {
@@ -1618,12 +1765,14 @@ PROMPT;
         $tagIds = isset($_POST['tag_ids']) && is_array($_POST['tag_ids']) ? array_map('intval', $_POST['tag_ids']) : [];
         $checkMx = !empty($_POST['check_mx']);
         $consentType = trim($_POST['consent_type'] ?? 'explicit_optin');
+        $consentSource = trim($_POST['consent_source'] ?? 'csv_import');
 
         $options = [
             'list_ids' => $listIds,
             'tag_ids' => $tagIds,
             'check_mx' => $checkMx,
             'consent_type' => $consentType,
+            'consent_source' => $consentSource,
             'consent_notes' => 'Imported via CSV: ' . htmlspecialchars($origName)
         ];
 
@@ -1702,12 +1851,16 @@ PROMPT;
             $this->redirect('index.php?route=email_campaigns/lists');
             return;
         }
+        $this->validateCsrf();
 
         $listId = (int)($_POST['list_id'] ?? 0);
         $name = trim($_POST['name'] ?? '');
         $desc = trim($_POST['description'] ?? '');
         $isInternal = !empty($_POST['is_internal']);
         $optinMode = in_array($_POST['optin_mode'] ?? '', ['single', 'double'], true) ? $_POST['optin_mode'] : 'single';
+        $listCategory = in_array($_POST['list_category'] ?? '', ['marketing_optin', 'cold_outreach'], true)
+            ? $_POST['list_category']
+            : 'marketing_optin';
 
         if (empty($name)) {
             $_SESSION['flash_error'] = 'List name cannot be empty.';
@@ -1717,10 +1870,10 @@ PROMPT;
 
         try {
             if ($listId > 0) {
-                $this->listModel->updateList($listId, $name, $desc, $optinMode);
+                $this->listModel->updateList($listId, $name, $desc, $optinMode, $listCategory);
                 $_SESSION['flash_success'] = 'List updated successfully.';
             } else {
-                $newListId = $this->listModel->createList($name, $desc, $isInternal, $optinMode, (int)($_SESSION['user_id'] ?? 0));
+                $newListId = $this->listModel->createList($name, $desc, $isInternal, $optinMode, (int)($_SESSION['user_id'] ?? 0), $listCategory);
                 $_SESSION['flash_success'] = 'List created successfully.';
             }
         } catch (Throwable $e) {

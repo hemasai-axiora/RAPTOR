@@ -143,6 +143,65 @@ class WebhookProcessorService {
         return ['success' => true, 'action' => 'delivered', 'email' => $cleanEmail];
     }
 
+    /**
+     * Process an SES Reject event (e.g., virus/policy block by SES before transmission).
+     */
+    public static function processReject(string $email, ?string $reason = null, ?int $campaignId = null, array $rawPayload = []): array {
+        $cleanEmail = strtolower(trim($email));
+        if ($cleanEmail === '') {
+            return ['success' => false, 'error' => 'Missing email address'];
+        }
+        self::logEvent($campaignId, $cleanEmail, 'reject', [
+            'reason' => $reason ?: 'SES Reject',
+            'raw' => $rawPayload
+        ]);
+        if ($campaignId > 0) {
+            try {
+                $db = Database::getInstance()->getConnection();
+                $db->prepare("UPDATE campaign_recipients SET status = 'failed', bounce_reason = :r WHERE campaign_id = :cid AND email = :email")
+                   ->execute([':r' => $reason ?: 'SES Reject', ':cid' => $campaignId, ':email' => $cleanEmail]);
+            } catch (Throwable $e) {}
+        }
+        return ['success' => true, 'action' => 'rejected_logged', 'email' => $cleanEmail];
+    }
+
+    /**
+     * Process an SES DeliveryDelay event (ISP throttling / temporary deferral).
+     */
+    public static function processDeliveryDelay(string $email, ?string $delayType = null, ?int $campaignId = null, array $rawPayload = []): array {
+        $cleanEmail = strtolower(trim($email));
+        if ($cleanEmail === '') {
+            return ['success' => false, 'error' => 'Missing email address'];
+        }
+        self::logEvent($campaignId, $cleanEmail, 'delivery_delay', [
+            'delay_type' => $delayType ?: 'TransientDelay',
+            'raw' => $rawPayload
+        ]);
+        return ['success' => true, 'action' => 'delivery_delay_logged', 'email' => $cleanEmail];
+    }
+
+    /**
+     * Process an SES Subscription / List-Management Unsubscribe event.
+     */
+    public static function processSubscription(string $email, ?string $source = null, ?int $campaignId = null, array $rawPayload = []): array {
+        $cleanEmail = strtolower(trim($email));
+        if ($cleanEmail === '') {
+            return ['success' => false, 'error' => 'Missing email address'];
+        }
+        $db = Database::getInstance()->getConnection();
+        (new CampaignSuppression())->suppress($cleanEmail, 'unsubscribe', 'SES Subscription Unsubscribe: ' . ($source ?: 'SES'), $campaignId);
+        $db->prepare("UPDATE campaign_contacts SET status = 'unsubscribed' WHERE email = :email")
+           ->execute([':email' => $cleanEmail]);
+        if ($campaignId > 0) {
+            try {
+                $db->prepare("UPDATE campaigns_broadcast SET unsubscribed_count = unsubscribed_count + 1 WHERE campaign_id = :cid")
+                   ->execute([':cid' => $campaignId]);
+            } catch (Throwable $e) {}
+        }
+        self::logEvent($campaignId, $cleanEmail, 'unsubscribe', ['source' => $source, 'raw' => $rawPayload]);
+        return ['success' => true, 'action' => 'subscription_unsubscribed', 'email' => $cleanEmail];
+    }
+
     private static function logEvent(?int $campId, string $email, string $eventType, array $payload): void {
         try {
             $db = Database::getInstance()->getConnection();
