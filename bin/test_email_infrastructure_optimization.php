@@ -776,7 +776,11 @@ assertOpt(CampaignTemplate::isProtectedPersonalOutreach('Webinar Proposal mail f
 
 $qpMime = EmailService::buildMimeMessage('u@example.com', 'Hema', 'contacts@axioraglobalsolutions.in', 'Axiora Global', 'Hello Hema', '<div style="font-family: \'Times New Roman\', Times, serif;"><p>Hi Hema</p></div>', 'Hi Hema', []);
 assertOpt(str_contains($qpMime, 'Content-Transfer-Encoding: quoted-printable') && !str_contains($qpMime, "Subject: =?UTF-8?B?"), 'EmailService uses quoted-printable MIME encoding & clean ASCII headers for human inbox parity');
-assertOpt(!str_contains(CampaignTemplate::getPersonalTemplateCollegeWebinar(), 'margin-bottom: 5px;'), 'College Webinar avoids per-element inline style bloat');
+assertOpt(!str_contains(CampaignTemplate::getPersonalTemplateCollegeWebinar(), 'margin-bottom: 5px;') && !str_contains(CampaignTemplate::getPersonalTemplateInfluencerCollaboration(), 'recurring partner revenue'), 'Concise conversational copy eliminates Promotions affiliate/newsletter keywords');
+
+require __DIR__ . '/../migrations/0085_conversational_primary_inbox_three_templates.php';
+$wsAfter85 = $db->query("SELECT subject_default, html_content FROM campaign_templates WHERE name = 'VNK Data Workshop Reg Mail Format'")->fetch(PDO::FETCH_OBJ);
+assertOpt($wsAfter85 && $wsAfter85->subject_default === 'Quick invite: Startup & Business Session' && str_contains($wsAfter85->html_content, 'Times New Roman'), 'Migration 0085 updates custom VNK Workshop format cleanly with conversational subject');
 
 echo "[14/14] Testing SesAdapter 554 Configuration Set Fallback & Migration 0082 Recovery...\n";
 SesAdapter::clearMissingConfigSetCache();
