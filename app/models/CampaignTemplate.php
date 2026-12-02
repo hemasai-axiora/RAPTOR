@@ -388,8 +388,9 @@ class CampaignTemplate extends Model {
             }
         }
 
-        // Also clean up any legacy "Workshop Invite" template to eliminate URL display mismatch & spam triggers
-        $stmtWorkshop = $db->query("SELECT template_id FROM campaign_templates WHERE name LIKE '%Workshop%' LIMIT 1");
+        // Also clean up any legacy prebuilt "Workshop Invite" template to eliminate URL display mismatch & spam triggers
+        // Strictly scope to legacy is_prebuilt=1 rows so user/personal Workshop templates are never overwritten
+        $stmtWorkshop = $db->query("SELECT template_id FROM campaign_templates WHERE name LIKE '%Workshop Invite%' AND is_prebuilt = 1 LIMIT 1");
         $wsRow = $stmtWorkshop ? $stmtWorkshop->fetch(PDO::FETCH_ASSOC) : null;
         if ($wsRow) {
             $cleanWsHtml = self::getPrebuiltTemplateCleanWorkshop();
@@ -810,27 +811,34 @@ HTML;
   <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Entrepreneurship Certification Webinar — Validate Before You Build</title>
+  <style type="text/css">
+    body, div, p, ul, ol, li, strong, span, a {
+      font-family: 'Times New Roman', Times, serif !important;
+      overflow-wrap: break-word;
+      word-wrap: break-word;
+    }
+  </style>
 </head>
-<body style="margin: 0; padding: 0; background-color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b;">
-  <div style="width: 100%; padding: 8px 4px; font-size: 15px; line-height: 1.65; color: #1e293b;">
-    <p style="margin-top: 0;">Dear {{first_name|Sir/Madam}},</p>
+<body style="margin: 0; padding: 0; width: 100% !important; background-color: #ffffff; font-family: 'Times New Roman', Times, serif; color: #1e293b; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%;">
+  <div style="width: 100%; max-width: 100%; box-sizing: border-box; margin: 0; padding: 12px 10px; font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; white-space: normal; word-wrap: break-word; overflow-wrap: break-word;">
+    <p style="margin-top: 0; font-family: 'Times New Roman', Times, serif;">Dear {{first_name|Sir/Madam}},</p>
 
-    <p>Greetings from Axiora Global Solutions Pvt. Ltd.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">Greetings from <strong>Axiora Global Solutions Pvt. Ltd.</strong></p>
 
-    <p>Axiora Global Solutions is a 5-year-old AI and technology company focused on intelligent platforms, automation, SaaS, and innovation-led business solutions. Through our entrepreneurship initiatives, we aim to bridge the gap between student ideas and real-world execution.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;"><strong>Axiora Global Solutions</strong> is a 5-year-old AI and technology company focused on intelligent platforms, automation, SaaS, and innovation-led business solutions. Through our entrepreneurship initiatives, we aim to bridge the gap between student ideas and real-world execution.</p>
 
-    <p><strong>90% of Startups &amp; Businesses Fail — Often Because They Build Before They Validate.</strong></p>
+    <p style="font-family: 'Times New Roman', Times, serif;"><strong>90% of Startups &amp; Businesses Fail — Often Because They Build Before They Validate.</strong></p>
 
-    <p>Today, colleges are not only expected to create graduates — they are increasingly becoming launchpads for future founders, innovators, and entrepreneurs.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">Today, colleges are not only expected to create graduates — they are increasingly becoming launchpads for future founders, innovators, and entrepreneurs.</p>
 
-    <p>To support this startup culture, we are pleased to invite your institution to our Online Entrepreneurship Certification Webinar:<br />
+    <p style="font-family: 'Times New Roman', Times, serif;">To support this startup culture, we are pleased to invite your institution to our <strong>Online Entrepreneurship Certification Webinar:</strong><br />
     <strong>“Validate Before You Build”</strong></p>
 
-    <p>An entrepreneurship awareness and startup-readiness program designed to help students understand how to validate an idea, study the market, understand customers, plan an MVP, and make smarter decisions before investing time and money.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">An entrepreneurship awareness and startup-readiness program designed to help students understand how to validate an idea, study the market, understand customers, plan an MVP, and make smarter decisions before investing time and money.</p>
 
-    <p style="font-weight: 600; margin: 18px 0 8px;">Why Does This Matters for Your Institution?</p>
-    <p style="margin-top: 0;">By encouraging industry-led entrepreneurship programs, your college can:</p>
-    <ul style="padding-left: 20px; margin: 0 0 16px;">
+    <p style="margin: 18px 0 8px; font-family: 'Times New Roman', Times, serif;"><strong>Why Does This Matters for Your Institution?</strong></p>
+    <p style="margin-top: 0; font-family: 'Times New Roman', Times, serif;">By encouraging industry-led entrepreneurship programs, your college can:</p>
+    <ul style="padding-left: 20px; margin: 0 0 16px; max-width: 100%; box-sizing: border-box; font-family: 'Times New Roman', Times, serif;">
       <li style="margin-bottom: 5px;">Strengthen its startup, innovation, and entrepreneurship culture</li>
       <li style="margin-bottom: 5px;">Enhance industry exposure through an AI/product-based technology company</li>
       <li style="margin-bottom: 5px;">Add value to E-Cells, Innovation Cells, Incubation Cells, and Student Development initiatives</li>
@@ -838,22 +846,22 @@ HTML;
       <li style="margin-bottom: 5px;">Encourage more students to explore entrepreneurship with the right awareness and guidance</li>
     </ul>
 
-    <p style="font-weight: 600; margin: 18px 0 8px;">What Students Will Gain</p>
-    <p style="margin-top: 0;">Students will learn how to:</p>
-    <ul style="padding-left: 20px; margin: 0 0 16px;">
+    <p style="margin: 18px 0 8px; font-family: 'Times New Roman', Times, serif;"><strong>What Students Will Gain</strong></p>
+    <p style="margin-top: 0; font-family: 'Times New Roman', Times, serif;">Students will learn how to:</p>
+    <ul style="padding-left: 20px; margin: 0 0 16px; max-width: 100%; box-sizing: border-box; font-family: 'Times New Roman', Times, serif;">
       <li style="margin-bottom: 5px;">Identify a real problem worth solving</li>
       <li style="margin-bottom: 5px;">Validate startup and business ideas before building</li>
       <li style="margin-bottom: 5px;">Understand customers, market demand, and willingness to pay</li>
       <li style="margin-bottom: 5px;">Learn MVP and business-model fundamentals</li>
       <li style="margin-bottom: 5px;">Use customer feedback and AI-powered insights for better decisions</li>
-      <li style="margin-bottom: 5px;">Decide whether to Build, Validate More, Pivot, Reduce Scope, or Hold</li>
+      <li style="margin-bottom: 5px;">Decide whether to <strong>Build, Validate More, Pivot, Reduce Scope, or Hold</strong></li>
     </ul>
 
-    <p>The webinar also includes a live demonstration of <strong>Axiora Pulse</strong> and <strong>Arya – the AI Mentor</strong>, giving students practical exposure to AI-powered idea validation and decision-making.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">The webinar also includes a live demonstration of <strong>Axiora Pulse</strong> and <strong>Arya – the AI Mentor</strong>, giving students practical exposure to AI-powered idea validation and decision-making.</p>
 
-    <p style="font-weight: 600; margin: 18px 0 8px;">Who Can Attend?</p>
-    <p style="margin-top: 0;">Open to all students and aspiring entrepreneurs — including MBA, BBA, Engineering, Commerce, and Management students, as well as:</p>
-    <ul style="padding-left: 20px; margin: 0 0 16px;">
+    <p style="margin: 18px 0 8px; font-family: 'Times New Roman', Times, serif;"><strong>Who Can Attend?</strong></p>
+    <p style="margin-top: 0; font-family: 'Times New Roman', Times, serif;">Open to all students and aspiring entrepreneurs — including MBA, BBA, Engineering, Commerce, and Management students, as well as:</p>
+    <ul style="padding-left: 20px; margin: 0 0 16px; max-width: 100%; box-sizing: border-box; font-family: 'Times New Roman', Times, serif;">
       <li style="margin-bottom: 5px;">Students with a startup or business idea</li>
       <li style="margin-bottom: 5px;">Aspiring entrepreneurs and future founders</li>
       <li style="margin-bottom: 5px;">Students planning to begin their entrepreneurship journey</li>
@@ -861,24 +869,24 @@ HTML;
       <li style="margin-bottom: 5px;">Anyone interested in startups, business, innovation, or entrepreneurship</li>
     </ul>
 
-    <p style="margin: 16px 0;">
+    <p style="margin: 16px 0; font-family: 'Times New Roman', Times, serif;">
       <strong>Mode:</strong> Online / Offline<br />
       <strong>Duration:</strong> 30 – 60 Minutes<br />
       <strong>Participation:</strong> Complimentary (No Fee)<br />
       <strong>Certification:</strong> Entrepreneurship Certificate
     </p>
 
-    <p>For your reference, we have included details on our Axiora Global Solutions Corporate Brochure, Entrepreneurship Program Presentation, and Webinar Poster upon request.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">For your reference, we have included details on our Axiora Global Solutions Corporate Brochure, Entrepreneurship Program Presentation, and Webinar Poster upon request.</p>
 
-    <p>We kindly request you to share this initiative with your students and encourage maximum participation. We would also be pleased to conduct an exclusive online/offline session for your institution based on your preferred date and time.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">We kindly request you to share this initiative with your students and encourage maximum participation. We would also be pleased to conduct an exclusive online/offline session for your institution based on your preferred date and time.</p>
 
-    <p>We look forward to your positive response and collaborating with your institution in building a stronger startup and entrepreneurship culture among students.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">We look forward to your positive response and collaborating with your institution in building a stronger startup and entrepreneurship culture among students.</p>
 
-    <p style="margin-top: 24px;">
+    <p style="margin-top: 24px; font-family: 'Times New Roman', Times, serif;">
       Best regards,<br />
       <strong>Axiora Global Solutions Pvt. Ltd.</strong><br />
-      Email: contacts@axioraglobalsolutions.com<br />
-      Phone: +91 77310 89602
+      <strong>Email:</strong> contacts@axioraglobalsolutions.com<br />
+      <strong>Phone:</strong> +91 77310 89602
     </p>
   </div>
 </body>
@@ -960,27 +968,34 @@ HTML;
   <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Collaboration Proposal with Axiora Pulse</title>
+  <style type="text/css">
+    body, div, p, ul, ol, li, strong, span, a {
+      font-family: 'Times New Roman', Times, serif !important;
+      overflow-wrap: break-word;
+      word-wrap: break-word;
+    }
+  </style>
 </head>
-<body style="margin: 0; padding: 0; background-color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b;">
-  <div style="width: 100%; padding: 8px 4px; font-size: 15px; line-height: 1.65; color: #1e293b;">
-    <p style="margin-top: 0;">Dear {{first_name|Sir/Madam}},</p>
+<body style="margin: 0; padding: 0; width: 100% !important; background-color: #ffffff; font-family: 'Times New Roman', Times, serif; color: #1e293b; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%;">
+  <div style="width: 100%; max-width: 100%; box-sizing: border-box; margin: 0; padding: 12px 10px; font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; white-space: normal; word-wrap: break-word; overflow-wrap: break-word;">
+    <p style="margin-top: 0; font-family: 'Times New Roman', Times, serif;">Dear {{first_name|Sir/Madam}},</p>
 
-    <p>Greetings from Axiora Global Solutions Pvt. Ltd.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">Greetings from <strong>Axiora Global Solutions Pvt. Ltd.</strong></p>
 
-    <p>We are building Axiora Pulse with a larger mission — to help aspiring entrepreneurs, startup founders and business owners move forward with the right clarity, guidance, resources and direction.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">We are building <strong>Axiora Pulse</strong> with a larger mission — to help aspiring entrepreneurs, startup founders and business owners move forward with the right clarity, guidance, resources and direction.</p>
 
-    <p>Many businesses struggle not because of a lack of ambition, but because of wrong decisions, poor validation, cash burn, limited mentorship, lack of essential business resources and weak execution.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">Many businesses struggle not because of a lack of ambition, but because of wrong decisions, poor validation, cash burn, limited mentorship, lack of essential business resources and weak execution.</p>
 
-    <p>That is where Axiora Pulse comes in.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;"><strong>That is where Axiora Pulse comes in.</strong></p>
 
-    <p>Through <strong>Arya</strong>, our 24/7 AI Mentor, and integrated Business Resource Support, Axiora Pulse aims to support entrepreneurs across all 10 critical business stages — from Idea Validation to Scale — providing personalised mentorship, practical execution guidance and access to essential business expertise and resources.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">Through <strong>Arya</strong>, our <strong>24/7 AI Mentor</strong>, and integrated <strong>Business Resource Support</strong>, Axiora Pulse aims to support entrepreneurs across all <strong>10 critical business stages — from Idea Validation to Scale</strong> — providing personalised mentorship, practical execution guidance and access to essential business expertise and resources.</p>
 
-    <p>This is more than a product. It is a mission to help create more entrepreneurs, stronger businesses, employment avenues and greater economic contribution.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">This is more than a product. It is a mission to help create more entrepreneurs, stronger businesses, employment avenues and greater economic contribution.</p>
 
-    <p>We invite you to become part of this mission.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;"><strong>We invite you to become part of this mission.</strong></p>
 
-    <p style="font-weight: 600; margin: 18px 0 8px;">As an Axiora Pulse Partner, you can:</p>
-    <ul style="padding-left: 20px; margin: 0 0 16px;">
+    <p style="margin: 18px 0 8px; font-family: 'Times New Roman', Times, serif;"><strong>As an Axiora Pulse Partner, you can:</strong></p>
+    <ul style="padding-left: 20px; margin: 0 0 16px; max-width: 100%; box-sizing: border-box; font-family: 'Times New Roman', Times, serif;">
       <li style="margin-bottom: 5px;">Add meaningful value to your followers and community.</li>
       <li style="margin-bottom: 5px;">Help aspiring founders access AI mentorship, business guidance and essential resources.</li>
       <li style="margin-bottom: 5px;">Offer your audience dedicated partner benefits.</li>
@@ -989,20 +1004,20 @@ HTML;
       <li style="margin-bottom: 5px;">Build a long-term association beyond one-time promotions.</li>
     </ul>
 
-    <p>Your influence can help someone move from:<br />
-    “I want to start” &rarr; “I know what to do” &rarr; “I have the right support” &rarr; “I am building and scaling.”</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">Your influence can help someone move from:<br />
+    <strong>“I want to start”</strong> &rarr; <strong>“I know what to do”</strong> &rarr; <strong>“I have the right support”</strong> &rarr; <strong>“I am building and scaling.”</strong></p>
 
-    <p>Your audience gains guidance and resources. You create impact and recurring revenue. Together, we help build tomorrow's entrepreneurs.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">Your audience gains guidance and resources. You create <strong>impact and recurring revenue</strong>. Together, we help build tomorrow's entrepreneurs.</p>
 
-    <p>If this vision connects with you, please reply with your contact number and convenient time.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">If this vision connects with you, please reply with your contact number and convenient time.</p>
 
-    <p>We would be pleased to arrange a brief call and product demonstration to discuss the collaboration model, partner benefits and revenue partnership.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">We would be pleased to arrange a brief call and product demonstration to discuss the collaboration model, partner benefits and revenue partnership.</p>
 
-    <p style="margin-top: 24px;">
+    <p style="margin-top: 24px; font-family: 'Times New Roman', Times, serif;">
       Best regards,<br />
       <strong>Axiora Global Solutions Pvt. Ltd.</strong><br />
-      Email: contacts@axioraglobalsolutions.com<br />
-      Phone: +91 77310 89602
+      <strong>Email:</strong> contacts@axioraglobalsolutions.com<br />
+      <strong>Phone:</strong> +91 77310 89602
     </p>
   </div>
 </body>
@@ -1018,15 +1033,22 @@ HTML;
   <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Startup &amp; Business Session — From Idea Validation to Scale</title>
+  <style type="text/css">
+    body, div, p, ul, ol, li, strong, span, a {
+      font-family: 'Times New Roman', Times, serif !important;
+      overflow-wrap: break-word;
+      word-wrap: break-word;
+    }
+  </style>
 </head>
-<body style="margin: 0; padding: 0; background-color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b;">
-  <div style="width: 100%; padding: 8px 4px; font-size: 15px; line-height: 1.65; color: #1e293b;">
-    <p style="margin-top: 0;">Hi {{first_name|there}},</p>
+<body style="margin: 0; padding: 0; width: 100% !important; background-color: #ffffff; font-family: 'Times New Roman', Times, serif; color: #1e293b; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%;">
+  <div style="width: 100%; max-width: 100%; box-sizing: border-box; margin: 0; padding: 12px 10px; font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; white-space: normal; word-wrap: break-word; overflow-wrap: break-word;">
+    <p style="margin-top: 0; font-family: 'Times New Roman', Times, serif;">Hi {{first_name|there}},</p>
 
-    <p>Every great business begins with a strong vision, yet without structured direction even promising ideas can struggle to gain real traction.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">Every great business begins with a strong vision, yet without structured direction even promising ideas can struggle to gain real traction.</p>
 
-    <p>If you are currently working through any of these questions:</p>
-    <ul style="padding-left: 20px; margin: 0 0 16px;">
+    <p style="margin: 16px 0 8px; font-family: 'Times New Roman', Times, serif;"><strong>If you are currently working through any of these questions:</strong></p>
+    <ul style="padding-left: 20px; margin: 0 0 16px; max-width: 100%; box-sizing: border-box; font-family: 'Times New Roman', Times, serif;">
       <li style="margin-bottom: 5px;">Looking to start a venture and mapping out the right first steps</li>
       <li style="margin-bottom: 5px;">Testing whether a business concept has genuine market demand</li>
       <li style="margin-bottom: 5px;">Carefully planning capital before committing major investments</li>
@@ -1034,10 +1056,11 @@ HTML;
       <li style="margin-bottom: 5px;">Looking for structured mentorship on what stage to focus on next</li>
     </ul>
 
-    <p>Our team at <strong>Axiora Global Solutions</strong> is hosting an interactive session: <strong>Startup &amp; Business Session — From Idea Validation to Scale</strong>.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">Our team at <strong>Axiora Global Solutions</strong> is hosting an interactive session: <strong>Startup &amp; Business Session — From Idea Validation to Scale</strong>.</p>
 
-    <p>Every venture moves through 10 distinct stages. During this practical walkthrough, we will share frameworks to help you:</p>
-    <ol style="padding-left: 20px; margin: 0 0 18px;">
+    <p style="font-family: 'Times New Roman', Times, serif;">Every venture moves through <strong>10 distinct stages</strong>. During this practical walkthrough, we will share frameworks to help you:</p>
+    <p style="margin: 14px 0 8px; font-family: 'Times New Roman', Times, serif;"><strong>What You Will Learn:</strong></p>
+    <ol style="padding-left: 20px; margin: 0 0 18px; max-width: 100%; box-sizing: border-box; font-family: 'Times New Roman', Times, serif;">
       <li style="margin-bottom: 5px;">Validate your concept and customer problem before heavy build-out.</li>
       <li style="margin-bottom: 5px;">Evaluate your target audience, real demand, and market positioning.</li>
       <li style="margin-bottom: 5px;">Structure your financial runway, capital budget, and business model.</li>
@@ -1046,17 +1069,17 @@ HTML;
       <li style="margin-bottom: 5px;">Identify your current business stage and prioritize your immediate next steps.</li>
     </ol>
 
-    <p>Whether you are a student, working professional, aspiring entrepreneur, startup founder, or business owner, the discussion provides a realistic roadmap for more confident decision-making.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">Whether you are a student, working professional, aspiring entrepreneur, startup founder, or business owner, the discussion provides a realistic roadmap for more confident decision-making.</p>
 
-    <p><strong>Session Access:</strong> If you plan to attend, you can confirm your seat here: <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">Confirm Workshop Attendance</a>.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;"><strong>Session Access:</strong> If you plan to attend, you can confirm your seat here: <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline; font-family: 'Times New Roman', Times, serif; word-break: break-word; overflow-wrap: break-word;"><strong>Confirm Workshop Attendance</strong></a>.</p>
 
-    <p>Feel free to share this note with colleagues or fellow founders who might find it helpful. If you have any questions about the agenda or timing, just reply directly to this email.</p>
+    <p style="font-family: 'Times New Roman', Times, serif;">Feel free to share this note with colleagues or fellow founders who might find it helpful. If you have any questions about the agenda or timing, just reply directly to this email.</p>
 
-    <p style="margin-top: 24px;">
+    <p style="margin-top: 24px; font-family: 'Times New Roman', Times, serif;">
       Best regards,<br />
       <strong>Axiora Global Solutions Pvt. Ltd.</strong><br />
-      Email: contacts@axioraglobalsolutions.com<br />
-      Phone: +91 77310 89602
+      <strong>Email:</strong> contacts@axioraglobalsolutions.com<br />
+      <strong>Phone:</strong> +91 77310 89602
     </p>
   </div>
 </body>
@@ -1066,12 +1089,12 @@ HTML;
 
     /**
      * Workshop personal outreach variant including both the attendance confirmation link
-     * and the Founders WhatsApp Community link in clean, minimal fluid-desktop formatting.
+     * and the Founders WhatsApp Community link in clean, responsive Times New Roman formatting.
      */
     public static function getPersonalTemplateWorkshopInviteWithBothLinks(): string {
         $base = self::getPersonalTemplateWorkshopInvite();
-        $singleAnchor = '<p><strong>Session Access:</strong> If you plan to attend, you can confirm your seat here: <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">Confirm Workshop Attendance</a>.</p>';
-        $bothAnchors  = $singleAnchor . "\n\n    " . '<p><strong>Founders WhatsApp Community:</strong> You are also welcome to <a href="https://chat.whatsapp.com/LXAaBAkSmNy15ri3bRgNhM" target="_blank" style="color: #1e40af; text-decoration: underline;">join our WhatsApp group</a> for session updates and entrepreneurship notes.</p>';
+        $singleAnchor = '<p style="font-family: \'Times New Roman\', Times, serif;"><strong>Session Access:</strong> If you plan to attend, you can confirm your seat here: <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline; font-family: \'Times New Roman\', Times, serif; word-break: break-word; overflow-wrap: break-word;"><strong>Confirm Workshop Attendance</strong></a>.</p>';
+        $bothAnchors  = $singleAnchor . "\n\n    " . '<p style="font-family: \'Times New Roman\', Times, serif;"><strong>Founders WhatsApp Community:</strong> You are also welcome to <a href="https://chat.whatsapp.com/LXAaBAkSmNy15ri3bRgNhM" target="_blank" style="color: #1e40af; text-decoration: underline; font-family: \'Times New Roman\', Times, serif; word-break: break-word; overflow-wrap: break-word;"><strong>join our WhatsApp group</strong></a> for session updates and entrepreneurship notes.</p>';
         return str_replace($singleAnchor, $bothAnchors, $base);
     }
 }
