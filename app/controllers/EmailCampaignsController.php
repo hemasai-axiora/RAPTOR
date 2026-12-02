@@ -206,6 +206,9 @@ class EmailCampaignsController extends Controller {
                 'custom_mail_from_domain' => trim($_POST['custom_mail_from_domain'] ?? ''),
                 'daily_limit_override' => $_POST['daily_limit_override'] ?? null
             ]);
+            if ($ok && class_exists('SesAdapter')) {
+                SesAdapter::clearMissingConfigSetCache();
+            }
             $_SESSION[$ok ? 'flash_success' : 'flash_error'] = $ok
                 ? 'Domain governance & AWS SES Configuration Set policy updated.'
                 : 'Failed to update domain governance.';
