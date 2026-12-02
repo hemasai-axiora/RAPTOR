@@ -339,6 +339,9 @@
                                 </td>
                                 <td class="text-end">
                                     <div class="d-inline-flex gap-1">
+                                        <button type="button" class="btn btn-sm btn-outline-primary" title="Edit Daily Quota Cap" onclick="openPoolCapModal(<?php echo (int)$ps->sender_id; ?>, '<?php echo htmlspecialchars($ps->from_email, ENT_QUOTES); ?>', '<?php echo (int)$dailyCap; ?>')">
+                                            <i class="fa-solid fa-sliders"></i>
+                                        </button>
                                         <form method="POST" action="index.php?route=email_campaigns/senderPoolToggle" class="d-inline">
                                             <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
                                             <input type="hidden" name="sender_id" value="<?php echo (int)$ps->sender_id; ?>">
@@ -402,7 +405,7 @@
                     </div>
                     <div class="mb-0">
                         <label class="form-label fw-medium">Custom Daily Cap Override (Optional)</label>
-                        <input type="number" name="daily_cap_override" min="10" max="10000" class="form-control" placeholder="Leave blank to follow automatic Warm-Up Stage cap">
+                        <input type="number" name="daily_cap_override" min="10" max="50000" class="form-control" placeholder="Leave blank to follow automatic Warm-Up Stage cap">
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -499,6 +502,13 @@
     </div>
 </div>
 <script>
+function openPoolCapModal(senderId, fromEmail, currentCap) {
+    document.getElementById('pool_cap_sender_id').value = senderId;
+    document.getElementById('pool_cap_email_label').textContent = fromEmail;
+    document.getElementById('pool_cap_input').value = currentCap || '';
+    var m = bootstrap.Modal.getOrCreateInstance(document.getElementById('editPoolCapModal'));
+    m.show();
+}
 function openDomainGovernanceModal(id, domName, scope, configSet, mailFrom, dailyCap) {
     document.getElementById('gov_domain_id').value = id;
     document.getElementById('gov_domain_label').textContent = domName;
@@ -510,4 +520,30 @@ function openDomainGovernanceModal(id, domName, scope, configSet, mailFrom, dail
     m.show();
 }
 </script>
+
+<!-- Modal: Edit Pool Sender Daily Cap -->
+<div class="modal fade" id="editPoolCapModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-sm">
+        <form method="POST" action="index.php?route=email_campaigns/senderPoolCapSave">
+            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+            <input type="hidden" name="sender_id" id="pool_cap_sender_id" value="">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h6 class="modal-title fw-bold"><i class="fa-solid fa-sliders text-primary me-2"></i>Daily Quota Override</h6>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="small text-muted font-monospace mb-2" id="pool_cap_email_label"></div>
+                    <label class="form-label fw-semibold small">Daily Cap (emails/day)</label>
+                    <input type="number" name="daily_cap_override" id="pool_cap_input" min="10" max="50000" class="form-control form-control-sm" placeholder="e.g. 1100 (blank = auto stage)">
+                    <div class="form-text small">Leave blank to revert to automatic progressive warm-up stage cap.</div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Update Quota</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
 

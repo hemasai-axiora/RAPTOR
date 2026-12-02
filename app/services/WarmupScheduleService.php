@@ -84,15 +84,10 @@ class WarmupScheduleService {
             $stage = self::calculateCurrentStage($domainId);
             $cap = self::STAGES[$stage]['cap'] ?? 50;
 
-            // Honor optional domain or sender-pool cap override cleanly
-            try {
-                $ovr = $db->prepare('SELECT daily_limit_override FROM campaign_domains WHERE domain_id = :did LIMIT 1');
-                $ovr->execute([':did' => $domainId]);
-                $domOverride = $ovr->fetchColumn();
-                if (!empty($domOverride) && (int)$domOverride > 0) {
-                    $cap = (int)$domOverride;
-                }
-            } catch (Throwable $e) {}
+            $overrideCap = self::resolveCapOverride($db, $domainId, $cleanDomain);
+            if ($overrideCap !== null) {
+                $cap = $overrideCap;
+            }
 
             return [
                 'stage' => $stage,
@@ -104,6 +99,10 @@ class WarmupScheduleService {
         }
 
         $cap = (int)$row->daily_cap;
+        $overrideCap = self::resolveCapOverride($db, $domainId, $cleanDomain);
+        if ($overrideCap !== null) {
+            $cap = $overrideCap;
+        }
         $sent = (int)$row->sent_today;
         return [
             'stage' => (int)$row->current_stage,
@@ -112,6 +111,31 @@ class WarmupScheduleService {
             'remaining_today' => max(0, $cap - $sent),
             'date' => $today
         ];
+    }
+
+    /**
+     * Resolve explicit daily cap override configured on domain governance or sender pool.
+     */
+    private static function resolveCapOverride(PDO $db, int $domainId, string $cleanDomain): ?int {
+        try {
+            $ovr = $db->prepare('SELECT daily_limit_override FROM campaign_domains WHERE domain_id = :did LIMIT 1');
+            $ovr->execute([':did' => $domainId]);
+            $domOverride = $ovr->fetchColumn();
+            if (!empty($domOverride) && (int)$domOverride > 0) {
+                return (int)$domOverride;
+            }
+        } catch (Throwable $e) {}
+
+        try {
+            $pOvr = $db->prepare('SELECT MAX(daily_cap_override) FROM campaign_sender_pool WHERE (domain_id = :did OR LOWER(domain_name) = :dom) AND is_active = 1 AND daily_cap_override IS NOT NULL AND daily_cap_override > 0');
+            $pOvr->execute([':did' => $domainId, ':dom' => $cleanDomain]);
+            $poolOverride = $pOvr->fetchColumn();
+            if (!empty($poolOverride) && (int)$poolOverride > 0) {
+                return (int)$poolOverride;
+            }
+        } catch (Throwable $e) {}
+
+        return null;
     }
 
     /**

@@ -191,6 +191,27 @@ class EmailCampaignsController extends Controller {
         $this->redirect('index.php?route=email_campaigns/domains');
     }
 
+    public function senderPoolCapSave() {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect('index.php?route=email_campaigns/domains');
+            return;
+        }
+        $this->validateCsrf();
+
+        $senderId = (int)($_POST['sender_id'] ?? 0);
+        $rawCap = trim((string)($_POST['daily_cap_override'] ?? ''));
+        $capOverride = ($rawCap !== '') ? (int)$rawCap : null;
+
+        if ($senderId > 0 && $this->domainModel->updatePoolSenderDailyCap($senderId, $capOverride)) {
+            $_SESSION['flash_success'] = $capOverride !== null
+                ? 'Sender daily quota override updated to ' . number_format(max(10, min(50000, $capOverride))) . '/day.'
+                : 'Sender daily quota reset to automatic progressive warm-up stage cap.';
+        } else {
+            $_SESSION['flash_error'] = 'Failed to update sender daily quota override.';
+        }
+        $this->redirect('index.php?route=email_campaigns/domains');
+    }
+
     public function domainGovernanceSave() {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             $this->redirect('index.php?route=email_campaigns/domains');
