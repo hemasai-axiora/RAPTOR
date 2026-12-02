@@ -173,6 +173,30 @@
                                     </div>
                                 </div>
                             </div>
+                            <div class="col-md-6">
+                                <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light">
+                                    <div>
+                                        <div class="fw-semibold small"><i class="fa-solid fa-eye text-success me-1"></i>Track Email Opens</div>
+                                        <div class="text-muted" style="font-size:0.75rem;">Updates Opens count in dashboard when recipient loads email.</div>
+                                    </div>
+                                    <div class="form-check form-switch mb-0">
+                                        <input type="hidden" name="track_opens" value="0">
+                                        <input class="form-check-input" type="checkbox" name="track_opens" id="track_opens" value="1" <?php echo (!isset($campaign->track_opens) || (int)$campaign->track_opens === 1) ? 'checked' : ''; ?>>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light">
+                                    <div>
+                                        <div class="fw-semibold small"><i class="fa-solid fa-arrow-pointer text-info me-1"></i>Track Link Clicks</div>
+                                        <div class="text-muted" style="font-size:0.75rem;">Updates Clicks count in dashboard when recipient clicks links.</div>
+                                    </div>
+                                    <div class="form-check form-switch mb-0">
+                                        <input type="hidden" name="track_clicks" value="0">
+                                        <input class="form-check-input" type="checkbox" name="track_clicks" id="track_clicks" value="1" <?php echo (!isset($campaign->track_clicks) || (int)$campaign->track_clicks === 1) ? 'checked' : ''; ?>>
+                                    </div>
+                                </div>
+                            </div>
                             <div class="col-12 <?php echo $isRotEnabled ? '' : 'd-none'; ?>" id="sender-pool-selector-box">
                                 <div class="p-3 border rounded bg-light-subtle">
                                     <div class="small fw-semibold mb-2 text-dark">

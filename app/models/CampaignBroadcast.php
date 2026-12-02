@@ -289,6 +289,15 @@ class CampaignBroadcast extends Model
         $hasDailyLimit = $this->hasCampaignColumn('daily_send_limit');
         $hasBounceThresh = $this->hasCampaignColumn('bounce_pause_threshold');
         $hasComplaintThresh = $this->hasCampaignColumn('complaint_pause_threshold');
+        $hasTrackOpens = $this->hasCampaignColumn('track_opens');
+        $hasTrackClicks = $this->hasCampaignColumn('track_clicks');
+
+        $trackOpensVal = array_key_exists('track_opens', $data)
+            ? (!empty($data['track_opens']) ? 1 : 0)
+            : (($communicationIntent === 'personal_style') ? 0 : 1);
+        $trackClicksVal = array_key_exists('track_clicks', $data)
+            ? (!empty($data['track_clicks']) ? 1 : 0)
+            : (($communicationIntent === 'personal_style') ? 0 : 1);
 
         $campaignCategory = in_array($data['campaign_category'] ?? '', ['transactional', 'marketing_optin', 'cold_outreach'], true)
             ? $data['campaign_category']
@@ -353,6 +362,12 @@ class CampaignBroadcast extends Model
             if ($hasComplaintThresh) {
                 $sql .= ', complaint_pause_threshold = :cthresh';
             }
+            if ($hasTrackOpens) {
+                $sql .= ', track_opens = :topens';
+            }
+            if ($hasTrackClicks) {
+                $sql .= ', track_clicks = :tclicks';
+            }
             $sql .= ', updated_at = CURRENT_TIMESTAMP WHERE campaign_id = :id';
 
             $this->query($sql);
@@ -399,6 +414,12 @@ class CampaignBroadcast extends Model
             }
             if ($hasComplaintThresh) {
                 $this->bind(':cthresh', $complaintThresh);
+            }
+            if ($hasTrackOpens) {
+                $this->bind(':topens', $trackOpensVal);
+            }
+            if ($hasTrackClicks) {
+                $this->bind(':tclicks', $trackClicksVal);
             }
             $this->bind(':id', $campaignId);
             $this->execute();
@@ -454,6 +475,14 @@ class CampaignBroadcast extends Model
             $insCols .= ', complaint_pause_threshold';
             $insVals .= ', :cthresh';
         }
+        if ($hasTrackOpens) {
+            $insCols .= ', track_opens';
+            $insVals .= ', :topens';
+        }
+        if ($hasTrackClicks) {
+            $insCols .= ', track_clicks';
+            $insVals .= ', :tclicks';
+        }
 
         $insCols .= ', status, created_by';
         $insVals .= ', "draft", :uid';
@@ -503,6 +532,12 @@ class CampaignBroadcast extends Model
         }
         if ($hasComplaintThresh) {
             $this->bind(':cthresh', $complaintThresh);
+        }
+        if ($hasTrackOpens) {
+            $this->bind(':topens', $trackOpensVal);
+        }
+        if ($hasTrackClicks) {
+            $this->bind(':tclicks', $trackClicksVal);
         }
         $this->bind(':uid', $userId);
         $this->execute();
