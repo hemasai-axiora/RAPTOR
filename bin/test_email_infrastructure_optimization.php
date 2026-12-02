@@ -772,6 +772,49 @@ $vnkCustom = $db->query("SELECT html_content FROM campaign_templates WHERE name 
 assertOpt(str_contains((string)$untouchedB2b, 'sans-serif'), '4th template left untouched ("these 3 mails only")');
 assertOpt(str_contains((string)$vnkCustom, 'Times New Roman') && str_contains((string)$vnkCustom, 'overflow-wrap: break-word'), 'Custom VNK Data Workshop row normalized to Times New Roman & auto-wrap');
 
+echo "[14/14] Testing SesAdapter 554 Configuration Set Fallback & Migration 0082 Recovery...\n";
+SesAdapter::clearMissingConfigSetCache();
+$sesCalls = [];
+$fallbackSes = new SesAdapter(['configuration_set' => 'marketing-optin'], function (array $smtpCfg, array $msg) use (&$sesCalls): MailerSendResult {
+    $sesCalls[] = $msg['headers'];
+    if (!empty($msg['headers']['X-SES-CONFIGURATION-SET'])) {
+        return MailerSendResult::failure('SMTP DATA send failed: 554 Configuration Set does not exist: marketing-optin', '554', false);
+    }
+    return MailerSendResult::success('ses-fallback-ok-1');
+});
+
+$rFallback = $fallbackSes->send([
+    'to' => 'alice@example.com',
+    'from_email' => 'news@optin.axiora.test',
+    'subject' => 'Test SES Fallback',
+    'html' => '<p>Hello</p>',
+    'headers' => ['X-SES-CONFIGURATION-SET' => 'marketing-optin', 'X-SES-MESSAGE-TAGS' => 'campaign_id=1,category=marketing_optin']
+]);
+assertOpt($rFallback->isSuccess() && count($sesCalls) === 2 && !isset($sesCalls[1]['X-SES-CONFIGURATION-SET']), 'SesAdapter detects 554 Configuration Set missing, strips SES headers, and retries immediately');
+
+$sesCalls2 = [];
+$fallbackSes2 = new SesAdapter(['configuration_set' => 'marketing-optin'], function (array $smtpCfg, array $msg) use (&$sesCalls2): MailerSendResult {
+    $sesCalls2[] = $msg['headers'];
+    return MailerSendResult::success('ses-cached-skip-ok');
+});
+$rCachedSkip = $fallbackSes2->send([
+    'to' => 'bob@example.com',
+    'from_email' => 'news@optin.axiora.test',
+    'subject' => 'Second Send',
+    'html' => '<p>Hello</p>',
+    'headers' => ['X-SES-CONFIGURATION-SET' => 'marketing-optin']
+]);
+assertOpt($rCachedSkip->isSuccess() && count($sesCalls2) === 1 && !isset($sesCalls2[0]['X-SES-CONFIGURATION-SET']), 'Cached missing Configuration Set skips doomed first attempt on subsequent sends');
+
+$db->exec("INSERT INTO campaign_recipients (campaign_id, email, status, bounce_reason) VALUES ({$campId}, 'recover554@example.com', 'failed', 'Marketing SMTP Error: SMTP DATA send failed: 554 Configuration Set does not exist')");
+$rec554Id = (int)$db->lastInsertId();
+$db->exec("INSERT INTO campaign_email_queue (campaign_id, recipient_id, status, attempts, last_error) VALUES ({$campId}, {$rec554Id}, 'failed', 1, 'Marketing SMTP Error: SMTP DATA send failed: 554 Configuration Set does not exist')");
+$q554Id = (int)$db->lastInsertId();
+require __DIR__ . '/../migrations/0082_ses_config_set_graceful_fallback.php';
+$q554After = $db->query("SELECT status, attempts, last_error FROM campaign_email_queue WHERE queue_id = {$q554Id}")->fetch(PDO::FETCH_OBJ);
+assertOpt($q554After && $q554After->status === 'pending' && (int)$q554After->attempts === 0 && $q554After->last_error === null, 'Migration 0082 re-queues items failed from 554 Configuration Set error');
+SesAdapter::clearMissingConfigSetCache();
+
 echo "\n====================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";
