@@ -179,6 +179,7 @@ class SmtpAdapter implements MailerAdapterInterface {
             $mail->Port = $this->config['port'];
             $mail->Timeout = $this->config['timeout'];
             $mail->CharSet = 'UTF-8';
+            $mail->Encoding = 'quoted-printable';
             $mail->XMailer = ' ';
 
             // Clean header injection (strip \r and \n)
@@ -194,7 +195,9 @@ class SmtpAdapter implements MailerAdapterInterface {
 
             if (!empty($message['reply_to'])) {
                 $replyTo = str_replace(["\r", "\n"], '', $message['reply_to']);
-                $mail->addReplyTo($replyTo);
+                if (strcasecmp($replyTo, $fromEmail) !== 0) {
+                    $mail->addReplyTo($replyTo);
+                }
             }
 
             // Custom deliverability headers
