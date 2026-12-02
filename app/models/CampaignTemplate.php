@@ -776,7 +776,7 @@ HTML;
                 'name' => 'College Webinar Proposal (Validate Before You Build)',
                 'category' => 'personal',
                 'intent' => 'personal_style',
-                'subject_default' => 'Guest session for your students — Validate Before You Build',
+                'subject_default' => 'Student startup session on idea validation',
                 'html' => self::getPersonalTemplateCollegeWebinar()
             ],
             [
@@ -790,14 +790,14 @@ HTML;
                 'name' => 'Influencer & Creator Collaboration Proposal (Axiora Pulse)',
                 'category' => 'personal',
                 'intent' => 'personal_style',
-                'subject_default' => 'Quick collaboration note — Axiora Pulse',
+                'subject_default' => 'Quick question from Axiora Pulse',
                 'html' => self::getPersonalTemplateInfluencerCollaboration()
             ],
             [
                 'name' => 'Workshop Registration Invitation (Startup & Business Workshop)',
                 'category' => 'personal',
                 'intent' => 'personal_style',
-                'subject_default' => 'Quick invite: Startup & Business Session',
+                'subject_default' => "Notes on this week's startup & business discussion",
                 'html' => self::getPersonalTemplateWorkshopInvite()
             ]
         ];
@@ -812,18 +812,22 @@ HTML;
         $markers = [
             'validate before you build',
             'guest session for your students',
+            'student startup session on idea validation',
             'college webinar proposal',
             'webinar proposal mail for colleges',
             'collaboration proposal with axiora pulse',
             'quick collaboration note — axiora pulse',
+            'quick question from axiora pulse',
             'influencer & creator collaboration',
             'influencer / creator collaboration',
             'creator partnership arrangement',
             'startup & business session',
             'startup & business workshop',
+            "notes on this week's startup",
             'vnk data workshop',
             'confirm workshop attendance',
             'confirm your attendance here',
+            'confirm your seat here',
         ];
         foreach ($markers as $marker) {
             if (strpos($haystack, $marker) !== false) {
@@ -835,35 +839,22 @@ HTML;
 
     public static function getPersonalTemplateCollegeWebinar(): string {
         return <<<'HTML'
-<!DOCTYPE html>
-<html>
-<head>
-  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Guest Session — Validate Before You Build</title>
-</head>
-<body style="margin: 0; padding: 0; background-color: #ffffff; font-family: 'Times New Roman', Times, serif; color: #1e293b;">
-  <div style="width: 100%; font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; word-wrap: break-word; overflow-wrap: break-word;">
-    <p>Dear {{first_name|Sir/Madam}},</p>
+<div style="font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; width: 100%; word-wrap: break-word; overflow-wrap: break-word;">
+  <p>Dear {{first_name|Sir/Madam}},</p>
 
-    <p>I hope you are doing well.</p>
+  <p>I hope your week is going well.</p>
 
-    <p>I am writing from <strong>Axiora Global Solutions</strong> regarding a practical guest webinar we conduct for college students titled <strong>“Validate Before You Build”</strong>.</p>
+  <p>I am reaching out from <strong>Axiora Global Solutions</strong>. We conduct a short 30 to 60-minute practical session for college students titled <strong>“Validate Before You Build”</strong>, covering how to test startup ideas with real customers, evaluate demand, and plan a lean first version before investing heavy time or money — including a short walkthrough of <strong>Axiora Pulse</strong> and <strong>Arya</strong>.</p>
 
-    <p>Many student startup projects spend months building before checking real customer demand. In this <strong>30 to 60-minute</strong> interactive walkthrough, we help students (MBA, BBA, Engineering, Commerce, and E-Cell members) learn how to evaluate a real problem, understand customer willingness to pay, plan a lean MVP, and make clear build-or-pivot decisions — including a brief live demo of <strong>Axiora Pulse</strong> and <strong>Arya</strong> (our AI Mentor).</p>
+  <p>We host this at <strong>no cost to the college or students</strong> (online or in person) for E-Cells, innovation clubs, MBA, BBA, and engineering students, with participation certificates provided.</p>
 
-    <p>There is <strong>no fee</strong> for the institution or students, and participating students receive a completion certificate. Sessions can be arranged online or offline based on your academic calendar.</p>
+  <p>Could you let me know who coordinates student entrepreneurship sessions at your campus, or share a convenient date to discuss scheduling one?</p>
 
-    <p>Would you be open to sharing a convenient date and time, or letting me know who coordinates E-Cell and entrepreneurship activities at your college?</p>
-
-    <p>
-      Warm regards,<br />
-      <strong>Axiora Global Solutions</strong><br />
-      <strong>Phone:</strong> +91 77310 89602
-    </p>
-  </div>
-</body>
-</html>
+  <p>
+    Warm regards,<br />
+    <strong>Axiora Global Solutions</strong>
+  </p>
+</div>
 HTML;
     }
 
@@ -935,65 +926,43 @@ HTML;
 
     public static function getPersonalTemplateInfluencerCollaboration(): string {
         return <<<'HTML'
-<!DOCTYPE html>
-<html>
-<head>
-  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Collaboration Note — Axiora Pulse</title>
-</head>
-<body style="margin: 0; padding: 0; background-color: #ffffff; font-family: 'Times New Roman', Times, serif; color: #1e293b;">
-  <div style="width: 100%; font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; word-wrap: break-word; overflow-wrap: break-word;">
-    <p>Hi {{first_name|there}},</p>
+<div style="font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; width: 100%; word-wrap: break-word; overflow-wrap: break-word;">
+  <p>Hi {{first_name|there}},</p>
 
-    <p>I have been following your content and wanted to reach out personally from <strong>Axiora Global Solutions</strong>.</p>
+  <p>I have been following your work and wanted to send a quick personal note from <strong>Axiora Global Solutions</strong>.</p>
 
-    <p>We built <strong>Axiora Pulse</strong> along with <strong>Arya</strong> (our 24/7 AI Mentor) to help aspiring founders and early-stage builders avoid common mistakes around idea validation, cash burn, and practical next-step execution across all <strong>10 stages of building a business</strong>.</p>
+  <p>We recently built <strong>Axiora Pulse</strong> along with <strong>Arya</strong> (our 24/7 AI Mentor) to help aspiring founders work step by step through validating an idea and executing across the <strong>10 stages of building a business</strong>.</p>
 
-    <p>I think this could be genuinely useful to your audience — especially people in your community thinking about starting up or deciding what to build next. We are looking to partner closely with a small group of creators through dedicated access for their community and a <strong>long-term creator partnership arrangement</strong>.</p>
+  <p>Since your audience asks thoughtful questions about starting up, I would love to explore collaborating closely with you.</p>
 
-    <p>If this resonates with you, please reply with your phone number and a convenient time so we can set up a brief call and live walkthrough.</p>
+  <p>Would you be open to a quick 10-minute call sometime this week? Simply reply with a convenient day or number.</p>
 
-    <p>
-      Best regards,<br />
-      <strong>Axiora Global Solutions</strong><br />
-      <strong>Phone:</strong> +91 77310 89602
-    </p>
-  </div>
-</body>
-</html>
+  <p>
+    Best regards,<br />
+    <strong>Axiora Global Solutions</strong>
+  </p>
+</div>
 HTML;
     }
 
     public static function getPersonalTemplateWorkshopInvite(): string {
         return <<<'HTML'
-<!DOCTYPE html>
-<html>
-<head>
-  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Startup &amp; Business Session</title>
-</head>
-<body style="margin: 0; padding: 0; background-color: #ffffff; font-family: 'Times New Roman', Times, serif; color: #1e293b;">
-  <div style="width: 100%; font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; word-wrap: break-word; overflow-wrap: break-word;">
-    <p>Hi {{first_name|there}},</p>
+<div style="font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; width: 100%; word-wrap: break-word; overflow-wrap: break-word;">
+  <p>Hi {{first_name|there}},</p>
 
-    <p>I wanted to share a quick note about an interactive session our team at <strong>Axiora Global Solutions</strong> is hosting: <strong>Startup &amp; Business Session — From Idea Validation to Scale</strong>.</p>
+  <p>I wanted to pass along a quick note about an interactive discussion our team at <strong>Axiora Global Solutions</strong> is hosting: <strong>Startup &amp; Business Session — From Idea Validation to Scale</strong>.</p>
 
-    <p>Whether you are exploring a new business idea, checking real market demand before committing capital, or seeking clearer next steps for an early venture, this walkthrough covers the <strong>10 practical stages every business moves through</strong> — from concept validation and positioning to financial planning and steady customer growth.</p>
+  <p>If you are exploring a new idea or figuring out the next practical steps for an early venture, we will cover the <strong>10 core stages</strong> from concept validation and customer demand to financial planning.</p>
 
-    <p><strong>Session Access:</strong> If you plan to attend, you can <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">confirm your attendance here</a>.</p>
+  <p><strong>Session Access:</strong> You can <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">confirm your seat here</a>.</p>
 
-    <p>Feel free to reply directly to this email if you have any questions, or forward this note to a friend or colleague who might find it helpful.</p>
+  <p>Just reply here if you have any questions ahead of time.</p>
 
-    <p>
-      Best regards,<br />
-      <strong>Axiora Global Solutions</strong><br />
-      <strong>Phone:</strong> +91 77310 89602
-    </p>
-  </div>
-</body>
-</html>
+  <p>
+    Best regards,<br />
+    <strong>Axiora Global Solutions</strong>
+  </p>
+</div>
 HTML;
     }
 
@@ -1003,8 +972,8 @@ HTML;
      */
     public static function getPersonalTemplateWorkshopInviteWithBothLinks(): string {
         $base = self::getPersonalTemplateWorkshopInvite();
-        $singleAnchor = '<p><strong>Session Access:</strong> If you plan to attend, you can <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">confirm your attendance here</a>.</p>';
-        $bothAnchors  = $singleAnchor . "\n\n    " . '<p><strong>Founders WhatsApp Community:</strong> You are also welcome to <a href="https://chat.whatsapp.com/LXAaBAkSmNy15ri3bRgNhM" target="_blank" style="color: #1e40af; text-decoration: underline;">join our WhatsApp group</a> for session updates and notes.</p>';
+        $singleAnchor = '<p><strong>Session Access:</strong> You can <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">confirm your seat here</a>.</p>';
+        $bothAnchors  = '<p><strong>Session Access:</strong> You can <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">confirm your seat here</a>, and you are also welcome to <a href="https://chat.whatsapp.com/LXAaBAkSmNy15ri3bRgNhM" target="_blank" style="color: #1e40af; text-decoration: underline;">join the WhatsApp group</a> for session updates and notes.</p>';
         return str_replace($singleAnchor, $bothAnchors, $base);
     }
 }
