@@ -864,6 +864,50 @@ $q554After = $db->query("SELECT status, attempts, last_error FROM campaign_email
 assertOpt($q554After && $q554After->status === 'pending' && (int)$q554After->attempts === 0 && $q554After->last_error === null, 'Migration 0082 re-queues items failed from 554 Configuration Set error');
 SesAdapter::clearMissingConfigSetCache();
 
+echo "[16/16] Testing Audience Reachability Diagnostics & Un-Suppress Restoration...\n";
+$noAudienceCampId = $bModel->saveCampaign([
+    'name' => 'No Audience Test',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'news@optin.axiora.test',
+    'subject_a' => 'Checking Missing Audience Diagnostic',
+    'html_content' => '<p>Hello team, sharing a quick note regarding this week session schedule.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$noAudienceRes = $bModel->launchCampaign($noAudienceCampId, 1);
+assertOpt($noAudienceRes['success'] === false && str_contains($noAudienceRes['error'] ?? '', 'no Subscriber List or Dynamic Segment'), 'Launch gives clear diagnostic when no list or segment is attached');
+
+$restoreListId = $listModel->createList('Restore Reachability Test', 'Test list', false, 'single', 1, EmailRouterService::CATEGORY_MARKETING_OPTIN);
+$restoreEmail = 'restore.check@example.com';
+$restoreContactModel = new CampaignContact();
+$restoreContactModel->upsertContact([
+    'email' => $restoreEmail,
+    'first_name' => 'Restore',
+    'last_name' => 'User',
+    'status' => 'subscribed',
+    'consent_type' => 'explicit_optin',
+    'consent_source' => 'webform',
+    'verification_status' => 'syntax_valid',
+    'list_ids' => [$restoreListId]
+]);
+$supModel->suppress($restoreEmail, 'unsubscribe', 'Accidental test unsub');
+$restoreCampId = $bModel->saveCampaign([
+    'name' => 'Suppressed Diagnostic Test',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'news@optin.axiora.test',
+    'list_id' => $restoreListId,
+    'subject_a' => 'Hello Restore Session Update',
+    'html_content' => '<p>Hello Restore, sharing quick details regarding your upcoming session.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$blockedBySupRes = $bModel->launchCampaign($restoreCampId, 1);
+assertOpt($blockedBySupRes['success'] === false && str_contains($blockedBySupRes['error'] ?? '', '1 unsubscribed'), 'Launch reports exact contact status count when all members in list are unsubscribed/suppressed');
+
+$supModel->remove($restoreEmail);
+$restoredLaunchRes = $bModel->launchCampaign($restoreCampId, 1);
+assertOpt(($restoredLaunchRes['success'] ?? false) === true && ($restoredLaunchRes['queued_count'] ?? 0) === 1, 'Removing address from Global Suppression restores subscribed/active state so campaign launches cleanly');
+
 echo "\n====================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";

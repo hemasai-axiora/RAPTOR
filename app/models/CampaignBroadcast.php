@@ -562,10 +562,22 @@ class CampaignBroadcast extends Model
     {
         $camp = $this->getById($campaignId);
         if (!$camp) {
-            return ['reachable_count' => 0, 'suppressed_count' => 0, 'contacts' => []];
+            return [
+                'total_subscribers' => 0,
+                'reachable_count' => 0,
+                'suppressed_count' => 0,
+                'raw_member_count' => 0,
+                'audience_missing' => true,
+                'status_breakdown' => [],
+                'contacts' => []
+            ];
         }
 
         $db = Database::getInstance()->getConnection();
+
+        $audienceMissing = empty($camp->segment_id) && empty($camp->list_id);
+        $rawMemberCount = 0;
+        $statusBreakdown = [];
 
         // 1. Get raw subscriber contacts from assigned list or segment
         $contacts = [];
@@ -590,6 +602,25 @@ class CampaignBroadcast extends Model
                 }
                 $stmt->execute();
                 $contacts = $stmt->fetchAll(PDO::FETCH_OBJ);
+
+                if (empty($contacts)) {
+                    $diagSql = "SELECT c.status, COUNT(*) AS cnt FROM campaign_contacts c WHERE " . $compiled['where'] . " GROUP BY c.status";
+                    $dStmt = $db->prepare($diagSql);
+                    foreach ($compiled['params'] as $k => $v) {
+                        $dStmt->bindValue($k, $v);
+                    }
+                    $dStmt->execute();
+                    foreach ($dStmt->fetchAll(PDO::FETCH_ASSOC) as $dRow) {
+                        $cnt = (int)($dRow['cnt'] ?? 0);
+                        $rawMemberCount += $cnt;
+                        $st = (string)($dRow['status'] ?? 'unknown');
+                        if ($st !== 'subscribed' && $cnt > 0) {
+                            $statusBreakdown[$st] = ($statusBreakdown[$st] ?? 0) + $cnt;
+                        }
+                    }
+                } else {
+                    $rawMemberCount = count($contacts);
+                }
             }
         } elseif (!empty($camp->list_id)) {
             if ((int)$camp->list_id === -1) {
@@ -597,6 +628,20 @@ class CampaignBroadcast extends Model
                                     FROM campaign_contacts c
                                     WHERE c.status = \"subscribed\"");
                 $contacts = $stmt->fetchAll(PDO::FETCH_OBJ);
+
+                if (empty($contacts)) {
+                    $dStmt = $db->query("SELECT c.status, COUNT(*) AS cnt FROM campaign_contacts c GROUP BY c.status");
+                    foreach ($dStmt->fetchAll(PDO::FETCH_ASSOC) as $dRow) {
+                        $cnt = (int)($dRow['cnt'] ?? 0);
+                        $rawMemberCount += $cnt;
+                        $st = (string)($dRow['status'] ?? 'unknown');
+                        if ($st !== 'subscribed' && $cnt > 0) {
+                            $statusBreakdown[$st] = ($statusBreakdown[$st] ?? 0) + $cnt;
+                        }
+                    }
+                } else {
+                    $rawMemberCount = count($contacts);
+                }
             } else {
                 $stmt = $db->prepare("SELECT c.contact_id, c.email, c.first_name, c.last_name, c.company_name, c.custom_fields, c.status{$extraContactCols}
                                       FROM campaign_contacts c
@@ -604,6 +649,28 @@ class CampaignBroadcast extends Model
                                       WHERE lc.list_id = :lid AND lc.status = \"active\" AND c.status = \"subscribed\"");
                 $stmt->execute([':lid' => (int)$camp->list_id]);
                 $contacts = $stmt->fetchAll(PDO::FETCH_OBJ);
+
+                if (empty($contacts)) {
+                    $dStmt = $db->prepare("SELECT c.status AS contact_status, lc.status AS list_status, COUNT(*) AS cnt
+                                           FROM campaign_list_contacts lc
+                                           JOIN campaign_contacts c ON c.contact_id = lc.contact_id
+                                           WHERE lc.list_id = :lid
+                                           GROUP BY c.status, lc.status");
+                    $dStmt->execute([':lid' => (int)$camp->list_id]);
+                    foreach ($dStmt->fetchAll(PDO::FETCH_ASSOC) as $dRow) {
+                        $cnt = (int)($dRow['cnt'] ?? 0);
+                        $rawMemberCount += $cnt;
+                        $cSt = (string)($dRow['contact_status'] ?? 'unknown');
+                        $lSt = (string)($dRow['list_status'] ?? 'unknown');
+                        if ($cSt !== 'subscribed') {
+                            $statusBreakdown[$cSt] = ($statusBreakdown[$cSt] ?? 0) + $cnt;
+                        } elseif ($lSt !== 'active') {
+                            $statusBreakdown['list_' . $lSt] = ($statusBreakdown['list_' . $lSt] ?? 0) + $cnt;
+                        }
+                    }
+                } else {
+                    $rawMemberCount = count($contacts);
+                }
             }
         }
 
@@ -634,6 +701,9 @@ class CampaignBroadcast extends Model
             'total_subscribers' => count($contacts),
             'reachable_count' => count($reachable),
             'suppressed_count' => $suppressedCount,
+            'raw_member_count' => $rawMemberCount,
+            'audience_missing' => $audienceMissing,
+            'status_breakdown' => $statusBreakdown,
             'contacts' => $reachable
         ];
     }
@@ -758,9 +828,32 @@ class CampaignBroadcast extends Model
         $recipients = $recipientData['contacts'];
 
         if (empty($recipients)) {
+            $errMsg = 'Target audience has 0 reachable subscribers';
+            if (!empty($recipientData['audience_missing'])) {
+                $errMsg .= ': no Subscriber List or Dynamic Segment is selected on this campaign. Select an audience list or segment before launching.';
+            } elseif (($recipientData['total_subscribers'] ?? 0) > 0 && ($recipientData['suppressed_count'] ?? 0) > 0) {
+                $errMsg .= sprintf(
+                    ': all %d active subscriber(s) are blocked on the Global Suppression List (%d suppressed).',
+                    (int)$recipientData['total_subscribers'],
+                    (int)$recipientData['suppressed_count']
+                );
+            } elseif (($recipientData['raw_member_count'] ?? 0) === 0) {
+                $errMsg .= ': the selected Subscriber List or Segment currently contains 0 contacts. Add or import contacts first.';
+            } else {
+                $breakdownParts = [];
+                foreach ((array)($recipientData['status_breakdown'] ?? []) as $st => $cnt) {
+                    $breakdownParts[] = "{$cnt} {$st}";
+                }
+                $detail = !empty($breakdownParts) ? implode(', ', $breakdownParts) : 'none subscribed';
+                $errMsg .= sprintf(
+                    ' out of %d contact(s) in this audience (%s). Review contact statuses in Contacts or remove test addresses from Global Suppression.',
+                    (int)$recipientData['raw_member_count'],
+                    $detail
+                );
+            }
             return [
                 'success' => false,
-                'error' => 'Target audience has 0 reachable subscribers (all either empty, unsubscribed, or globally suppressed).'
+                'error' => $errMsg
             ];
         }
 
