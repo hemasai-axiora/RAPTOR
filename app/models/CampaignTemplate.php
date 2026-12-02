@@ -776,7 +776,7 @@ HTML;
                 'name' => 'College Webinar Proposal (Validate Before You Build)',
                 'category' => 'personal',
                 'intent' => 'personal_style',
-                'subject_default' => '90% of Startups Fail — Help Your Students Validate Before They Build',
+                'subject_default' => 'Guest session for your students — Validate Before You Build',
                 'html' => self::getPersonalTemplateCollegeWebinar()
             ],
             [
@@ -790,14 +790,14 @@ HTML;
                 'name' => 'Influencer & Creator Collaboration Proposal (Axiora Pulse)',
                 'category' => 'personal',
                 'intent' => 'personal_style',
-                'subject_default' => 'Collaboration Proposal with Axiora Pulse | Create Impact & Build Recurring Revenue',
+                'subject_default' => 'Quick collaboration note — Axiora Pulse',
                 'html' => self::getPersonalTemplateInfluencerCollaboration()
             ],
             [
                 'name' => 'Workshop Registration Invitation (Startup & Business Workshop)',
                 'category' => 'personal',
                 'intent' => 'personal_style',
-                'subject_default' => 'Personal Invitation: Startup & Business Session — From Idea Validation to Scale',
+                'subject_default' => 'Quick invite: Startup & Business Session',
                 'html' => self::getPersonalTemplateWorkshopInvite()
             ]
         ];
@@ -811,15 +811,19 @@ HTML;
         $haystack = strtolower($titleOrSubject . "\n" . strip_tags($html));
         $markers = [
             'validate before you build',
+            'guest session for your students',
             'college webinar proposal',
             'webinar proposal mail for colleges',
             'collaboration proposal with axiora pulse',
+            'quick collaboration note — axiora pulse',
             'influencer & creator collaboration',
             'influencer / creator collaboration',
+            'creator partnership arrangement',
             'startup & business session',
             'startup & business workshop',
             'vnk data workshop',
             'confirm workshop attendance',
+            'confirm your attendance here',
         ];
         foreach ($markers as $marker) {
             if (strpos($haystack, $marker) !== false) {
@@ -836,75 +840,25 @@ HTML;
 <head>
   <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Entrepreneurship Certification Webinar — Validate Before You Build</title>
+  <title>Guest Session — Validate Before You Build</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #ffffff; font-family: 'Times New Roman', Times, serif; color: #1e293b;">
   <div style="width: 100%; font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; word-wrap: break-word; overflow-wrap: break-word;">
     <p>Dear {{first_name|Sir/Madam}},</p>
 
-    <p>Greetings from <strong>Axiora Global Solutions Pvt. Ltd.</strong></p>
+    <p>I hope you are doing well.</p>
 
-    <p><strong>Axiora Global Solutions</strong> is a 5-year-old AI and technology company focused on intelligent platforms, automation, SaaS, and innovation-led business solutions. Through our entrepreneurship initiatives, we aim to bridge the gap between student ideas and real-world execution.</p>
+    <p>I am writing from <strong>Axiora Global Solutions</strong> regarding a practical guest webinar we conduct for college students titled <strong>“Validate Before You Build”</strong>.</p>
 
-    <p><strong>90% of Startups &amp; Businesses Fail — Often Because They Build Before They Validate.</strong></p>
+    <p>Many student startup projects spend months building before checking real customer demand. In this <strong>30 to 60-minute</strong> interactive walkthrough, we help students (MBA, BBA, Engineering, Commerce, and E-Cell members) learn how to evaluate a real problem, understand customer willingness to pay, plan a lean MVP, and make clear build-or-pivot decisions — including a brief live demo of <strong>Axiora Pulse</strong> and <strong>Arya</strong> (our AI Mentor).</p>
 
-    <p>Today, colleges are not only expected to create graduates — they are increasingly becoming launchpads for future founders, innovators, and entrepreneurs.</p>
+    <p>There is <strong>no fee</strong> for the institution or students, and participating students receive a completion certificate. Sessions can be arranged online or offline based on your academic calendar.</p>
 
-    <p>To support this startup culture, we are pleased to invite your institution to our Online Entrepreneurship Certification Webinar:<br />
-    <strong>“Validate Before You Build”</strong></p>
-
-    <p>An entrepreneurship awareness and startup-readiness program designed to help students understand how to validate an idea, study the market, understand customers, plan an MVP, and make smarter decisions before investing time and money.</p>
-
-    <p><strong>Why Does This Matters for Your Institution?</strong></p>
-    <p>By encouraging industry-led entrepreneurship programs, your college can:</p>
-    <ul>
-      <li>Strengthen its startup, innovation, and entrepreneurship culture</li>
-      <li>Enhance industry exposure through an AI/product-based technology company</li>
-      <li>Add value to E-Cells, Innovation Cells, Incubation Cells, and Student Development initiatives</li>
-      <li>Position the institution as one that actively promotes innovation, entrepreneurship, and future-ready learning</li>
-      <li>Encourage more students to explore entrepreneurship with the right awareness and guidance</li>
-    </ul>
-
-    <p><strong>What Students Will Gain</strong></p>
-    <p>Students will learn how to:</p>
-    <ul>
-      <li>Identify a real problem worth solving</li>
-      <li>Validate startup and business ideas before building</li>
-      <li>Understand customers, market demand, and willingness to pay</li>
-      <li>Learn MVP and business-model fundamentals</li>
-      <li>Use customer feedback and AI-powered insights for better decisions</li>
-      <li>Decide whether to <strong>Build, Validate More, Pivot, Reduce Scope, or Hold</strong></li>
-    </ul>
-
-    <p>The webinar also includes a live demonstration of <strong>Axiora Pulse</strong> and <strong>Arya – the AI Mentor</strong>, giving students practical exposure to AI-powered idea validation and decision-making.</p>
-
-    <p><strong>Who Can Attend?</strong></p>
-    <p>Open to all students and aspiring entrepreneurs — including MBA, BBA, Engineering, Commerce, and Management students, as well as:</p>
-    <ul>
-      <li>Students with a startup or business idea</li>
-      <li>Aspiring entrepreneurs and future founders</li>
-      <li>Students planning to begin their entrepreneurship journey</li>
-      <li>Members of E-Cells, Innovation Clubs, and Incubation Cells</li>
-      <li>Anyone interested in startups, business, innovation, or entrepreneurship</li>
-    </ul>
+    <p>Would you be open to sharing a convenient date and time, or letting me know who coordinates E-Cell and entrepreneurship activities at your college?</p>
 
     <p>
-      <strong>Mode:</strong> Online / Offline<br />
-      <strong>Duration:</strong> 30 – 60 Minutes<br />
-      <strong>Participation:</strong> Complimentary (No Fee)<br />
-      <strong>Certification:</strong> Entrepreneurship Certificate
-    </p>
-
-    <p>For your reference, we have included details on our Axiora Global Solutions Corporate Brochure, Entrepreneurship Program Presentation, and Webinar Poster upon request.</p>
-
-    <p>We kindly request you to share this initiative with your students and encourage maximum participation. We would also be pleased to conduct an exclusive online/offline session for your institution based on your preferred date and time.</p>
-
-    <p>We look forward to your positive response and collaborating with your institution in building a stronger startup and entrepreneurship culture among students.</p>
-
-    <p>
-      Best regards,<br />
-      <strong>Axiora Global Solutions Pvt. Ltd.</strong><br />
-      <strong>Email:</strong> contacts@axioraglobalsolutions.com<br />
+      Warm regards,<br />
+      <strong>Axiora Global Solutions</strong><br />
       <strong>Phone:</strong> +91 77310 89602
     </p>
   </div>
@@ -986,49 +940,23 @@ HTML;
 <head>
   <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Collaboration Proposal with Axiora Pulse</title>
+  <title>Collaboration Note — Axiora Pulse</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #ffffff; font-family: 'Times New Roman', Times, serif; color: #1e293b;">
   <div style="width: 100%; font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; word-wrap: break-word; overflow-wrap: break-word;">
-    <p>Dear {{first_name|Sir/Madam}},</p>
+    <p>Hi {{first_name|there}},</p>
 
-    <p>Greetings from <strong>Axiora Global Solutions Pvt. Ltd.</strong></p>
+    <p>I have been following your content and wanted to reach out personally from <strong>Axiora Global Solutions</strong>.</p>
 
-    <p>We are building <strong>Axiora Pulse</strong> with a larger mission — to help aspiring entrepreneurs, startup founders and business owners move forward with the right clarity, guidance, resources and direction.</p>
+    <p>We built <strong>Axiora Pulse</strong> along with <strong>Arya</strong> (our 24/7 AI Mentor) to help aspiring founders and early-stage builders avoid common mistakes around idea validation, cash burn, and practical next-step execution across all <strong>10 stages of building a business</strong>.</p>
 
-    <p>Many businesses struggle not because of a lack of ambition, but because of wrong decisions, poor validation, cash burn, limited mentorship, lack of essential business resources and weak execution.</p>
+    <p>I think this could be genuinely useful to your audience — especially people in your community thinking about starting up or deciding what to build next. We are looking to partner closely with a small group of creators through dedicated access for their community and a <strong>long-term creator partnership arrangement</strong>.</p>
 
-    <p>That is where <strong>Axiora Pulse</strong> comes in.</p>
-
-    <p>Through <strong>Arya</strong>, our 24/7 AI Mentor, and integrated Business Resource Support, Axiora Pulse aims to support entrepreneurs across all <strong>10 critical business stages — from Idea Validation to Scale</strong> — providing personalised mentorship, practical execution guidance and access to essential business expertise and resources.</p>
-
-    <p>This is more than a product. It is a mission to help create more entrepreneurs, stronger businesses, employment avenues and greater economic contribution.</p>
-
-    <p>We invite you to become part of this mission.</p>
-
-    <p><strong>As an Axiora Pulse Partner, you can:</strong></p>
-    <ul>
-      <li>Add meaningful value to your followers and community.</li>
-      <li>Help aspiring founders access AI mentorship, business guidance and essential resources.</li>
-      <li>Offer your audience dedicated partner benefits.</li>
-      <li>Earn recurring partner revenue from eligible referred customers.</li>
-      <li>Track referrals, conversions and earnings through our partnership model.</li>
-      <li>Build a long-term association beyond one-time promotions.</li>
-    </ul>
-
-    <p>Your influence can help someone move from:<br />
-    “I want to start” &rarr; “I know what to do” &rarr; “I have the right support” &rarr; “I am building and scaling.”</p>
-
-    <p>Your audience gains guidance and resources. You create <strong>impact and recurring revenue</strong>. Together, we help build tomorrow's entrepreneurs.</p>
-
-    <p>If this vision connects with you, please reply with your contact number and convenient time.</p>
-
-    <p>We would be pleased to arrange a brief call and product demonstration to discuss the collaboration model, partner benefits and revenue partnership.</p>
+    <p>If this resonates with you, please reply with your phone number and a convenient time so we can set up a brief call and live walkthrough.</p>
 
     <p>
       Best regards,<br />
-      <strong>Axiora Global Solutions Pvt. Ltd.</strong><br />
-      <strong>Email:</strong> contacts@axioraglobalsolutions.com<br />
+      <strong>Axiora Global Solutions</strong><br />
       <strong>Phone:</strong> +91 77310 89602
     </p>
   </div>
@@ -1044,45 +972,23 @@ HTML;
 <head>
   <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Startup &amp; Business Session — From Idea Validation to Scale</title>
+  <title>Startup &amp; Business Session</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #ffffff; font-family: 'Times New Roman', Times, serif; color: #1e293b;">
   <div style="width: 100%; font-family: 'Times New Roman', Times, serif; font-size: 16px; line-height: 1.65; color: #1e293b; word-wrap: break-word; overflow-wrap: break-word;">
     <p>Hi {{first_name|there}},</p>
 
-    <p>Every great business begins with a strong vision, yet without structured direction even promising ideas can struggle to gain real traction.</p>
+    <p>I wanted to share a quick note about an interactive session our team at <strong>Axiora Global Solutions</strong> is hosting: <strong>Startup &amp; Business Session — From Idea Validation to Scale</strong>.</p>
 
-    <p><strong>If you are currently working through any of these questions:</strong></p>
-    <ul>
-      <li>Looking to start a venture and mapping out the right first steps</li>
-      <li>Testing whether a business concept has genuine market demand</li>
-      <li>Carefully planning capital before committing major investments</li>
-      <li>Operating an early business and seeking predictable customer growth</li>
-      <li>Looking for structured mentorship on what stage to focus on next</li>
-    </ul>
+    <p>Whether you are exploring a new business idea, checking real market demand before committing capital, or seeking clearer next steps for an early venture, this walkthrough covers the <strong>10 practical stages every business moves through</strong> — from concept validation and positioning to financial planning and steady customer growth.</p>
 
-    <p>Our team at <strong>Axiora Global Solutions</strong> is hosting an interactive session: <strong>Startup &amp; Business Session — From Idea Validation to Scale</strong>.</p>
+    <p><strong>Session Access:</strong> If you plan to attend, you can <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">confirm your attendance here</a>.</p>
 
-    <p>Every venture moves through <strong>10 distinct stages</strong>. During this practical walkthrough, we will share frameworks to help you:</p>
-    <ol>
-      <li>Validate your concept and customer problem before heavy build-out.</li>
-      <li>Evaluate your target audience, real demand, and market positioning.</li>
-      <li>Structure your financial runway, capital budget, and business model.</li>
-      <li>Translate ideas into a clear, actionable execution roadmap.</li>
-      <li>Build repeatable channels for customer acquisition and revenue growth.</li>
-      <li>Identify your current business stage and prioritize your immediate next steps.</li>
-    </ol>
-
-    <p>Whether you are a student, working professional, aspiring entrepreneur, startup founder, or business owner, the discussion provides a realistic roadmap for more confident decision-making.</p>
-
-    <p><strong>Session Access:</strong> If you plan to attend, you can confirm your seat here: <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">Confirm Workshop Attendance</a>.</p>
-
-    <p>Feel free to share this note with colleagues or fellow founders who might find it helpful. If you have any questions about the agenda or timing, just reply directly to this email.</p>
+    <p>Feel free to reply directly to this email if you have any questions, or forward this note to a friend or colleague who might find it helpful.</p>
 
     <p>
       Best regards,<br />
-      <strong>Axiora Global Solutions Pvt. Ltd.</strong><br />
-      <strong>Email:</strong> contacts@axioraglobalsolutions.com<br />
+      <strong>Axiora Global Solutions</strong><br />
       <strong>Phone:</strong> +91 77310 89602
     </p>
   </div>
@@ -1097,8 +1003,8 @@ HTML;
      */
     public static function getPersonalTemplateWorkshopInviteWithBothLinks(): string {
         $base = self::getPersonalTemplateWorkshopInvite();
-        $singleAnchor = '<p><strong>Session Access:</strong> If you plan to attend, you can confirm your seat here: <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">Confirm Workshop Attendance</a>.</p>';
-        $bothAnchors  = $singleAnchor . "\n\n    " . '<p><strong>Founders WhatsApp Community:</strong> You are also welcome to <a href="https://chat.whatsapp.com/LXAaBAkSmNy15ri3bRgNhM" target="_blank" style="color: #1e40af; text-decoration: underline;">join our WhatsApp group</a> for session updates and entrepreneurship notes.</p>';
+        $singleAnchor = '<p><strong>Session Access:</strong> If you plan to attend, you can <a href="https://forms.office.com/r/zGPmq1YAaJ" target="_blank" style="color: #1e40af; text-decoration: underline;">confirm your attendance here</a>.</p>';
+        $bothAnchors  = $singleAnchor . "\n\n    " . '<p><strong>Founders WhatsApp Community:</strong> You are also welcome to <a href="https://chat.whatsapp.com/LXAaBAkSmNy15ri3bRgNhM" target="_blank" style="color: #1e40af; text-decoration: underline;">join our WhatsApp group</a> for session updates and notes.</p>';
         return str_replace($singleAnchor, $bothAnchors, $base);
     }
 }
