@@ -107,9 +107,9 @@ $stats = $stats ?? [
                     <h5 class="fw-bold mb-0 text-dark">Marketing Email Dispatcher &amp; Live Monitor</h5>
                     <?php $domTelemetry = $monitoring['domain_telemetry'] ?? []; ?>
                     <?php if (count($domTelemetry) > 1): ?>
-                        <span class="text-secondary small">Multi-domain parallel dispatch active across <strong><?php echo count($domTelemetry); ?> domains</strong> (120s anti-burst spacing per domain)</span>
+                        <span class="text-secondary small">Multi-domain parallel dispatch active across <strong><?php echo count($domTelemetry); ?> domains</strong> (configurable per-domain category pacing)</span>
                     <?php else: ?>
-                        <span class="text-secondary small">Strict 120-second minimum interval enforced per domain across all marketing campaigns</span>
+                        <span class="text-secondary small">Category-aware per-domain pacing active (Opt-In &ge;15s, Cold Outreach &ge;120s, Transactional instant)</span>
                     <?php endif; ?>
                 </div>
             </div>

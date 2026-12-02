@@ -239,10 +239,17 @@ class EmailQueueService {
             return false; // Require minimum sample size before evaluating ratios
         }
 
-        $bounceRate = (int)$item->bounced_count / $sent;
-        $complaintRate = (int)$item->complained_count / $sent;
+        $bounceRatePct = ((int)$item->bounced_count / $sent) * 100.0;
+        $complaintRatePct = ((int)$item->complained_count / $sent) * 100.0;
 
-        return ($bounceRate > self::MAX_BOUNCE_RATE || $complaintRate > self::MAX_COMPLAINT_RATE);
+        $bounceThresholdPct = isset($item->bounce_pause_threshold) && (float)$item->bounce_pause_threshold > 0
+            ? (float)$item->bounce_pause_threshold
+            : (self::MAX_BOUNCE_RATE * 100.0);
+        $complaintThresholdPct = isset($item->complaint_pause_threshold) && (float)$item->complaint_pause_threshold > 0
+            ? (float)$item->complaint_pause_threshold
+            : (self::MAX_COMPLAINT_RATE * 100.0);
+
+        return ($bounceRatePct >= $bounceThresholdPct || $complaintRatePct >= $complaintThresholdPct);
     }
 
     public static function autoPauseCampaign(int $campaignId, string $reason): void {
@@ -409,10 +416,13 @@ class EmailQueueService {
 
         $hasPacingCol = self::hasCampaignColumn('send_interval_seconds');
         $pacingExpr = $hasPacingCol ? 'MIN(COALESCE(c.send_interval_seconds, 120))' : '120';
+        $hasCatCol = self::hasCampaignColumn('campaign_category');
+        $catExpr = $hasCatCol ? "MAX(COALESCE(c.campaign_category, 'cold_outreach'))" : "'cold_outreach'";
 
         $dueDomains = $db->query("
             SELECT LOWER(COALESCE(NULLIF(q.assigned_domain, ''), SUBSTR(c.from_email, INSTR(c.from_email, '@') + 1))) AS eff_domain,
-                   {$pacingExpr} AS interval_sec
+                   {$pacingExpr} AS interval_sec,
+                   {$catExpr} AS camp_category
             FROM campaign_email_queue q
             JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
             WHERE q.status = 'pending' AND q.scheduled_at <= {$nowSql}
@@ -439,14 +449,15 @@ class EmailQueueService {
                 continue;
             }
 
-            $intervalSec = max(MarketingSchedulerService::GLOBAL_INTERVAL_SECONDS, (int)($domRow['interval_sec'] ?? 120));
+            $domCategory = trim((string)($domRow['camp_category'] ?? 'cold_outreach'));
+            $intervalSec = (int)($domRow['interval_sec'] ?? 120);
             if (!MarketingSchedulerService::acquireDomainLock($dom, $worker, $db)) {
                 $minWait = ($minWait === 0) ? 5 : min($minWait, 5);
                 continue;
             }
 
             try {
-                $domWait = MarketingSchedulerService::getSecondsUntilNextDomainDispatch($dom, $intervalSec, $db);
+                $domWait = MarketingSchedulerService::getSecondsUntilNextDomainDispatch($dom, $intervalSec, $db, $domCategory);
                 if ($domWait > 0) {
                     $minWait = ($minWait === 0) ? $domWait : min($minWait, $domWait);
                     continue;
@@ -537,6 +548,14 @@ class EmailQueueService {
         $pacingSelect = $hasPacingCol ? 'c.send_interval_seconds,' : '120 as send_interval_seconds,';
         $hasIntentCol = self::hasCampaignColumn('communication_intent');
         $intentSelect = $hasIntentCol ? 'c.communication_intent,' : "'promotional' as communication_intent,";
+        $hasCategoryCol = self::hasCampaignColumn('campaign_category');
+        $categorySelect = $hasCategoryCol ? 'c.campaign_category,' : "'marketing_optin' as campaign_category,";
+        $hasDailyLimitCol = self::hasCampaignColumn('daily_send_limit');
+        $dailyLimitSelect = $hasDailyLimitCol ? 'c.daily_send_limit,' : 'NULL as daily_send_limit,';
+        $hasBThreshCol = self::hasCampaignColumn('bounce_pause_threshold');
+        $bThreshSelect = $hasBThreshCol ? 'c.bounce_pause_threshold,' : '2.0 as bounce_pause_threshold,';
+        $hasCThreshCol = self::hasCampaignColumn('complaint_pause_threshold');
+        $cThreshSelect = $hasCThreshCol ? 'c.complaint_pause_threshold,' : '0.1 as complaint_pause_threshold,';
 
         $sql = "SELECT q.*, 
                        r.email as recipient_email, 
@@ -558,6 +577,10 @@ class EmailQueueService {
                        {$warmupSelect}
                        {$pacingSelect}
                        {$intentSelect}
+                       {$categorySelect}
+                       {$dailyLimitSelect}
+                       {$bThreshSelect}
+                       {$cThreshSelect}
                        c.status as campaign_status,
                        c.bounced_count,
                        c.complained_count,
@@ -602,9 +625,56 @@ class EmailQueueService {
             }
 
             if (self::shouldAutoPauseCampaign($item)) {
-                self::autoPauseCampaign((int)$item->campaign_id, 'Deliverability safeguard: Bounce/Complaint threshold breached during sending.');
+                $reason = 'Deliverability safeguard: Bounce/Complaint threshold breached during sending.';
+                self::autoPauseCampaign((int)$item->campaign_id, $reason);
+                if ($fromDomain !== '' && class_exists('CampaignDomain')) {
+                    try {
+                        (new CampaignDomain())->quarantineDomain($fromDomain, $reason);
+                    } catch (Throwable $qe) {}
+                }
                 self::unlockQueueItem((int)$item->queue_id);
                 return;
+            }
+
+            // Domain Quarantine / Category Authorization Gate (never silently rotate past quarantined domains)
+            $campaignCategory = !empty($item->campaign_category) ? (string)$item->campaign_category : (($item->communication_intent ?? '') === 'personal_style' ? 'cold_outreach' : 'marketing_optin');
+            if ($fromDomain !== '' && class_exists('CampaignDomain')) {
+                try {
+                    $domAuth = (new CampaignDomain())->isDomainAuthorizedForCategory($fromDomain, $campaignCategory);
+                    if (empty($domAuth['authorized'])) {
+                        self::autoPauseCampaign((int)$item->campaign_id, $domAuth['reason'] ?? "Domain '{$fromDomain}' blocked/quarantined.");
+                        self::unlockQueueItem((int)$item->queue_id);
+                        return;
+                    }
+                } catch (Throwable $de) {}
+            }
+
+            // Per-campaign daily send limit guard
+            if (!empty($item->daily_send_limit) && (int)$item->daily_send_limit > 0) {
+                try {
+                    $since24 = ($driver === 'sqlite') ? "datetime('now', '-24 hours')" : "DATE_SUB(UTC_TIMESTAMP(), INTERVAL 24 HOUR)";
+                    $cSentStmt = $db->prepare("SELECT COUNT(*) FROM campaign_email_queue WHERE campaign_id = :cid AND status = 'sent' AND dispatched_at >= {$since24}");
+                    $cSentStmt->execute([':cid' => $item->campaign_id]);
+                    if ((int)$cSentStmt->fetchColumn() >= (int)$item->daily_send_limit) {
+                        $stats['throttled']++;
+                        $tomorrow = gmdate('Y-m-d 09:00:00', strtotime('+1 day'));
+                        $db->prepare("UPDATE campaign_email_queue SET status = 'pending', scheduled_at = :next, locked_at = NULL WHERE queue_id = :qid")
+                           ->execute([':next' => $tomorrow, ':qid' => $item->queue_id]);
+                        return;
+                    }
+                } catch (Throwable $ce) {}
+            }
+
+            // Account-level AWS SES 24h quota check (never keep sending once quota is exhausted)
+            if (class_exists('EmailRouterService')) {
+                $sesQuota = EmailRouterService::getSesQuotaStatus($db);
+                if ($sesQuota['max_24_hour_send'] > 0 && $sesQuota['sent_last_24_hours'] >= $sesQuota['max_24_hour_send']) {
+                    $stats['throttled']++;
+                    $nextHour = gmdate('Y-m-d H:i:s', time() + 3600);
+                    $db->prepare("UPDATE campaign_email_queue SET status = 'pending', scheduled_at = :next, locked_at = NULL WHERE queue_id = :qid")
+                       ->execute([':next' => $nextHour, ':qid' => $item->queue_id]);
+                    return;
+                }
             }
 
             if ($item->recipient_status === 'sent' || $item->recipient_status === 'delivered') {
@@ -682,6 +752,10 @@ class EmailQueueService {
                 }
             }
 
+            $effectiveConfigSet = !empty($item->ses_configuration_set)
+                ? trim((string)$item->ses_configuration_set)
+                : (class_exists('EmailRouterService') ? EmailRouterService::resolveConfigurationSet($campaignCategory) : null);
+
             if ($isPersonalStyle) {
                 $headers = [];
             } else {
@@ -694,6 +768,12 @@ class EmailQueueService {
                     $headers['List-Unsubscribe'] = "<{$oneClickUrl}>";
                     $headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
                 }
+            }
+
+            // Attach AWS SES Configuration Set & Message Tags when dispatching via SesAdapter
+            if ($mailer instanceof SesAdapter && !empty($effectiveConfigSet)) {
+                $headers['X-SES-CONFIGURATION-SET'] = $effectiveConfigSet;
+                $headers['X-SES-MESSAGE-TAGS'] = "campaign_id={$item->campaign_id},category={$campaignCategory}";
             }
 
             $messagePayload = [
@@ -761,8 +841,26 @@ class EmailQueueService {
                     'provider_message_id' => $result->getMessageId(),
                     'provider' => $mailer->getName(),
                     'from_email' => $effectiveFromEmail,
-                    'domain' => $fromDomain
+                    'domain' => $fromDomain,
+                    'category' => $campaignCategory,
+                    'configuration_set' => $effectiveConfigSet
                 ]);
+
+                // Record Send telemetry in ses_event_logs & increment ses_account_quotas counter when available
+                try {
+                    $recDom = strtolower(trim((string)substr(strrchr($cleanEmail, '@') ?: '', 1)));
+                    $db->prepare("INSERT INTO ses_event_logs (event_type, campaign_id, queue_channel, domain_name, recipient_email, recipient_domain, provider_message_id, ses_configuration_set)
+                                  VALUES ('Send', :cid, :chan, :dom, :rem, :rdom, :pmid, :cset)")
+                       ->execute([
+                           ':cid' => $item->campaign_id,
+                           ':chan' => $campaignCategory,
+                           ':dom' => $fromDomain,
+                           ':rem' => $cleanEmail,
+                           ':rdom' => $recDom,
+                           ':pmid' => $provMsgId,
+                           ':cset' => $effectiveConfigSet
+                       ]);
+                } catch (Throwable $se) {}
             } else {
                 $stats['failed']++;
                 $errorMsg = $result->getErrorMessage();
@@ -821,6 +919,171 @@ class EmailQueueService {
         if ($delayMicroseconds > 0) {
             usleep($delayMicroseconds);
         }
+    }
+
+    // =========================================================================
+    // DEDICATED TRANSACTIONAL EMAIL QUEUE (ISOLATED FROM MARKETING BURSTS)
+    // =========================================================================
+
+    /**
+     * Enqueue a transactional email into the isolated transactional_email_queue table
+     * with idempotency protection and 'transactional-emails' Configuration Set.
+     */
+    public static function enqueueTransactionalEmail(array $msg): array {
+        $toEmail = strtolower(trim((string)($msg['to_email'] ?? '')));
+        if ($toEmail === '' || !filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
+            return ['success' => false, 'error' => 'Invalid recipient email address'];
+        }
+
+        // Prevent sending to previously hard-bounced / complained recipients
+        if (class_exists('EmailRouterService')) {
+            $elig = EmailRouterService::evaluateEligibility([
+                'email' => $toEmail,
+                'category' => 'transactional',
+                'from_email' => $msg['from_email'] ?? ''
+            ]);
+            if (!$elig['eligible']) {
+                return ['success' => false, 'error' => implode('; ', $elig['reasons'])];
+            }
+        }
+
+        $db = Database::getInstance()->getConnection();
+        $idemKey = !empty($msg['idempotency_key']) ? substr(trim((string)$msg['idempotency_key']), 0, 64) : null;
+
+        if ($idemKey !== null) {
+            try {
+                $dupStmt = $db->prepare("SELECT tx_queue_id, status FROM transactional_email_queue WHERE idempotency_key = :k LIMIT 1");
+                $dupStmt->execute([':k' => $idemKey]);
+                $existing = $dupStmt->fetch(PDO::FETCH_ASSOC);
+                if ($existing) {
+                    return ['success' => true, 'tx_queue_id' => (int)$existing['tx_queue_id'], 'duplicate_prevented' => true];
+                }
+            } catch (Throwable $e) {}
+        }
+
+        $fromEmail = trim((string)($msg['from_email'] ?? 'accounts@axioraglobalsolutions.com'));
+        $stmt = $db->prepare("INSERT INTO transactional_email_queue
+            (to_email, to_name, from_email, from_name, reply_to, subject, html_body, text_body, ses_configuration_set, idempotency_key, priority)
+            VALUES (:to, :toname, :from, :fromname, :reply, :subj, :html, :txt, :cset, :idem, :prio)");
+        $stmt->execute([
+            ':to'       => $toEmail,
+            ':toname'   => trim((string)($msg['to_name'] ?? '')) ?: null,
+            ':from'     => $fromEmail,
+            ':fromname' => trim((string)($msg['from_name'] ?? 'Axiora Global Solutions')),
+            ':reply'    => trim((string)($msg['reply_to'] ?? '')) ?: $fromEmail,
+            ':subj'     => (string)($msg['subject'] ?? 'Notification'),
+            ':html'     => (string)($msg['html_body'] ?? ''),
+            ':txt'      => (string)($msg['text_body'] ?? strip_tags((string)($msg['html_body'] ?? ''))),
+            ':cset'     => 'transactional-emails',
+            ':idem'     => $idemKey,
+            ':prio'     => (int)($msg['priority'] ?? 1)
+        ]);
+
+        return ['success' => true, 'tx_queue_id' => (int)$db->lastInsertId(), 'duplicate_prevented' => false];
+    }
+
+    /**
+     * Dispatch pending transactional queue items immediately (zero 120s marketing pacing).
+     */
+    public static function processTransactionalQueue(int $batchSize = 25, ?string $workerId = null): array {
+        $worker = $workerId ?: ('tx_worker_' . getmypid());
+        $db = Database::getInstance()->getConnection();
+        $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $nowSql = ($driver === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+
+        $stats = ['processed' => 0, 'sent' => 0, 'failed' => 0];
+
+        try {
+            $sel = $db->prepare("SELECT * FROM transactional_email_queue WHERE status = 'pending' AND scheduled_at <= {$nowSql} ORDER BY priority ASC, tx_queue_id ASC LIMIT :lim");
+            $sel->bindValue(':lim', max(1, $batchSize), PDO::PARAM_INT);
+            $sel->execute();
+            $rows = $sel->fetchAll(PDO::FETCH_OBJ) ?: [];
+        } catch (Throwable $e) {
+            return $stats;
+        }
+
+        if (empty($rows)) {
+            return $stats;
+        }
+
+        if (!class_exists('EmailService')) {
+            require_once (defined('APPROOT') ? APPROOT : dirname(__DIR__)) . '/services/EmailService.php';
+        }
+
+        $mailer = MailerFactory::getAdapter();
+        foreach ($rows as $row) {
+            // Atomic claim per row
+            $claim = $db->prepare("UPDATE transactional_email_queue SET status = 'processing', locked_at = {$nowSql}, locked_by = :w WHERE tx_queue_id = :id AND status = 'pending'");
+            $claim->execute([':w' => $worker, ':id' => $row->tx_queue_id]);
+            if ($claim->rowCount() === 0) {
+                continue;
+            }
+
+            $stats['processed']++;
+            $headers = [];
+            if ($mailer instanceof SesAdapter) {
+                $headers['X-SES-CONFIGURATION-SET'] = $row->ses_configuration_set ?: 'transactional-emails';
+                $headers['X-SES-MESSAGE-TAGS'] = 'category=transactional';
+            }
+
+            // Use Mock/SesAdapter when non-SMTP or test harness active; otherwise EmailService::getConfig() (Corporate SMTP)
+            $useAdapter = (!($mailer instanceof SmtpAdapter));
+            if ($useAdapter) {
+                $res = $mailer->send([
+                    'to'         => $row->to_email,
+                    'to_name'    => $row->to_name ?? '',
+                    'from_email' => $row->from_email,
+                    'from_name'  => $row->from_name ?? 'Axiora Global Solutions',
+                    'reply_to'   => $row->reply_to ?: $row->from_email,
+                    'subject'    => $row->subject,
+                    'html'       => $row->html_body,
+                    'text'       => $row->text_body ?? strip_tags($row->html_body),
+                    'headers'    => $headers
+                ]);
+                $ok = $res->isSuccess();
+                $errMsg = $res->getErrorMessage();
+                $isTransient = $res->isTransient();
+                $msgId = $res->getMessageId();
+            } else {
+                $cfg = EmailService::getConfig();
+                $cfg['from_address'] = $row->from_email;
+                $cfg['from_name'] = $row->from_name ?: ($cfg['from_name'] ?? 'Axiora Global Solutions');
+                $cfg['reply_to'] = $row->reply_to ?: $row->from_email;
+                $cfg['custom_headers'] = $headers;
+                $sendRes = EmailService::send($row->to_email, $row->to_name ?? '', $row->subject, $row->html_body, $row->text_body ?? '', [], $cfg);
+                $ok = !empty($sendRes['success']);
+                $errMsg = (string)($sendRes['error'] ?? 'Transactional dispatch failed');
+                $isTransient = SmtpAdapter::isTransientSmtpError($errMsg);
+                $msgId = $sendRes['message_id'] ?? ('tx-' . bin2hex(random_bytes(8)));
+            }
+
+            if ($ok) {
+                $stats['sent']++;
+                $db->prepare("UPDATE transactional_email_queue SET status = 'sent', dispatched_at = {$nowSql}, provider_message_id = :mid, locked_at = NULL, locked_by = NULL WHERE tx_queue_id = :id")
+                   ->execute([':mid' => $msgId, ':id' => $row->tx_queue_id]);
+                try {
+                    $rdom = strtolower(trim((string)substr(strrchr($row->to_email, '@') ?: '', 1)));
+                    $fdom = strtolower(trim((string)substr(strrchr($row->from_email, '@') ?: '', 1)));
+                    $db->prepare("INSERT INTO ses_event_logs (event_type, queue_channel, domain_name, recipient_email, recipient_domain, provider_message_id, ses_configuration_set)
+                                  VALUES ('Send', 'transactional', :dom, :rem, :rdom, :pmid, :cset)")
+                       ->execute([':dom' => $fdom, ':rem' => $row->to_email, ':rdom' => $rdom, ':pmid' => $msgId, ':cset' => $row->ses_configuration_set ?: 'transactional-emails']);
+                } catch (Throwable $e) {}
+            } else {
+                $stats['failed']++;
+                $nextAttempts = (int)$row->attempts + 1;
+                if ($isTransient && $nextAttempts < (int)$row->max_attempts) {
+                    $delayMin = match ($nextAttempts) { 1 => 2, 2 => 10, default => 30 };
+                    $nextSched = ($driver === 'sqlite') ? date('Y-m-d H:i:s', strtotime("+{$delayMin} minutes")) : gmdate('Y-m-d H:i:s', strtotime("+{$delayMin} minutes"));
+                    $db->prepare("UPDATE transactional_email_queue SET status = 'pending', attempts = :att, scheduled_at = :sched, last_error = :err, locked_at = NULL WHERE tx_queue_id = :id")
+                       ->execute([':att' => $nextAttempts, ':sched' => $nextSched, ':err' => $errMsg, ':id' => $row->tx_queue_id]);
+                } else {
+                    $db->prepare("UPDATE transactional_email_queue SET status = 'failed', attempts = :att, last_error = :err, locked_at = NULL WHERE tx_queue_id = :id")
+                       ->execute([':att' => $nextAttempts, ':err' => $errMsg, ':id' => $row->tx_queue_id]);
+                }
+            }
+        }
+
+        return $stats;
     }
 }
 

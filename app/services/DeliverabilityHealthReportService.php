@@ -107,6 +107,19 @@ class DeliverabilityHealthReportService {
             $blacklistResults = BlacklistMonitorService::checkDomain($defaultDomain->domain_name);
         }
 
+        $sesEvents = class_exists('CampaignAnalyticsService')
+            ? CampaignAnalyticsService::getSesEventBreakdown(null, 24)
+            : ['counts' => [], 'recent_errors' => []];
+        $sesQuota = class_exists('EmailRouterService')
+            ? EmailRouterService::getSesQuotaStatus()
+            : null;
+        $domainStats = class_exists('CampaignAnalyticsService')
+            ? CampaignAnalyticsService::getDomainSendingStats(24)
+            : [];
+        $postmasterMetrics = class_exists('CampaignAnalyticsService')
+            ? CampaignAnalyticsService::getPostmasterMetrics(7)
+            : [];
+
         return [
             'timestamp' => date('Y-m-d H:i:s'),
             'metrics_24h' => [
@@ -129,7 +142,11 @@ class DeliverabilityHealthReportService {
             ],
             'domains' => $domainAuthSummary,
             'suppressions_total' => $suppressionCount,
-            'blacklist' => $blacklistResults
+            'blacklist' => $blacklistResults,
+            'ses_events' => $sesEvents,
+            'ses_quota' => $sesQuota,
+            'domain_stats' => $domainStats,
+            'postmaster' => $postmasterMetrics
         ];
     }
 

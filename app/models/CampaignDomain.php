@@ -12,6 +12,15 @@ class CampaignDomain extends Model {
     public const STATUS_VALID = 'valid';
     public const STATUS_INVALID = 'invalid';
 
+    public const CATEGORY_TRANSACTIONAL   = 'transactional';
+    public const CATEGORY_MARKETING_OPTIN = 'marketing_optin';
+    public const CATEGORY_COLD_OUTREACH   = 'cold_outreach';
+    public const CATEGORY_ALL             = 'all';
+
+    public const REPUTATION_HEALTHY     = 'healthy';
+    public const REPUTATION_WARNING     = 'warning';
+    public const REPUTATION_QUARANTINED = 'quarantined';
+
     public function getAllDomains(): array {
         $this->query('SELECT * FROM campaign_domains ORDER BY is_default DESC, domain_name ASC');
         return $this->resultSet() ?: [];
@@ -226,7 +235,14 @@ class CampaignDomain extends Model {
         }
     }
 
-    public function addPoolSender(string $fromEmail, string $fromName = 'Axiora Global Solutions', string $replyTo = '', ?int $dailyCapOverride = null): int {
+    public function addPoolSender(
+        string $fromEmail,
+        string $fromName = 'Axiora Global Solutions',
+        string $replyTo = '',
+        ?int $dailyCapOverride = null,
+        string $categoryScope = self::CATEGORY_MARKETING_OPTIN,
+        ?string $sesConfigurationSet = null
+    ): int {
         $cleanEmail = strtolower(trim($fromEmail));
         if (empty($cleanEmail) || !filter_var($cleanEmail, FILTER_VALIDATE_EMAIL)) {
             throw new InvalidArgumentException('Please enter a valid sender email address.');
@@ -237,6 +253,13 @@ class CampaignDomain extends Model {
         if ($cleanReplyTo !== '' && !filter_var($cleanReplyTo, FILTER_VALIDATE_EMAIL)) {
             throw new InvalidArgumentException('Reply-To address is invalid.');
         }
+
+        $cleanScope = in_array($categoryScope, [
+            self::CATEGORY_TRANSACTIONAL,
+            self::CATEGORY_MARKETING_OPTIN,
+            self::CATEGORY_COLD_OUTREACH,
+            self::CATEGORY_ALL
+        ], true) ? $categoryScope : self::CATEGORY_MARKETING_OPTIN;
 
         $domainName = strtolower(trim((string)substr(strrchr($cleanEmail, '@') ?: '', 1)));
         $db = Database::getInstance()->getConnection();
@@ -251,18 +274,144 @@ class CampaignDomain extends Model {
             }
         } catch (Throwable $e) {}
 
-        $ins = $db->prepare('INSERT INTO campaign_sender_pool (domain_id, domain_name, from_name, from_email, reply_to, daily_cap_override, is_active)
-                             VALUES (:did, :dom, :fn, :fe, :rt, :cap, 1)');
-        $ins->execute([
-            ':did' => $domainId,
-            ':dom' => $domainName,
-            ':fn'  => $cleanName,
-            ':fe'  => $cleanEmail,
-            ':rt'  => $cleanReplyTo ?: null,
-            ':cap' => ($dailyCapOverride !== null && $dailyCapOverride > 0) ? $dailyCapOverride : null
-        ]);
+        try {
+            $ins = $db->prepare('INSERT INTO campaign_sender_pool (domain_id, domain_name, from_name, from_email, reply_to, daily_cap_override, category_scope, ses_configuration_set, is_active)
+                                 VALUES (:did, :dom, :fn, :fe, :rt, :cap, :scope, :cset, 1)');
+            $ins->execute([
+                ':did'   => $domainId,
+                ':dom'   => $domainName,
+                ':fn'    => $cleanName,
+                ':fe'    => $cleanEmail,
+                ':rt'    => $cleanReplyTo ?: null,
+                ':cap'   => ($dailyCapOverride !== null && $dailyCapOverride > 0) ? $dailyCapOverride : null,
+                ':scope' => $cleanScope,
+                ':cset'  => $sesConfigurationSet ? trim($sesConfigurationSet) : null
+            ]);
+        } catch (Throwable $fallback) {
+            $ins = $db->prepare('INSERT INTO campaign_sender_pool (domain_id, domain_name, from_name, from_email, reply_to, daily_cap_override, is_active)
+                                 VALUES (:did, :dom, :fn, :fe, :rt, :cap, 1)');
+            $ins->execute([
+                ':did' => $domainId,
+                ':dom' => $domainName,
+                ':fn'  => $cleanName,
+                ':fe'  => $cleanEmail,
+                ':rt'  => $cleanReplyTo ?: null,
+                ':cap' => ($dailyCapOverride !== null && $dailyCapOverride > 0) ? $dailyCapOverride : null
+            ]);
+        }
 
         return (int)$db->lastInsertId();
+    }
+
+    public function configureDomainGovernance(int $domainId, array $opts): bool {
+        $db = Database::getInstance()->getConnection();
+        $scope = in_array($opts['category_scope'] ?? '', [
+            self::CATEGORY_TRANSACTIONAL,
+            self::CATEGORY_MARKETING_OPTIN,
+            self::CATEGORY_COLD_OUTREACH,
+            self::CATEGORY_ALL
+        ], true) ? $opts['category_scope'] : self::CATEGORY_MARKETING_OPTIN;
+
+        $customMailFrom = strtolower(trim((string)($opts['custom_mail_from_domain'] ?? '')));
+        $configSet = trim((string)($opts['ses_configuration_set'] ?? ''));
+        $dailyLimit = !empty($opts['daily_limit_override']) ? max(10, (int)$opts['daily_limit_override']) : null;
+
+        try {
+            $stmt = $db->prepare("UPDATE campaign_domains
+                                  SET category_scope = :scope,
+                                      ses_configuration_set = :cset,
+                                      custom_mail_from_domain = :mf,
+                                      daily_limit_override = :dlim
+                                  WHERE domain_id = :id");
+            return $stmt->execute([
+                ':scope' => $scope,
+                ':cset'  => $configSet ?: null,
+                ':mf'    => $customMailFrom ?: null,
+                ':dlim'  => $dailyLimit,
+                ':id'    => $domainId
+            ]);
+        } catch (Throwable $e) {
+            return false;
+        }
+    }
+
+    public function quarantineDomain(string $domainName, string $reason): void {
+        $cleanDom = strtolower(trim($domainName));
+        if ($cleanDom === '') {
+            return;
+        }
+        $db = Database::getInstance()->getConnection();
+        $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $nowSql = ($driver === 'sqlite') ? "datetime('now')" : "UTC_TIMESTAMP()";
+
+        try {
+            $db->prepare("UPDATE campaign_domains
+                          SET reputation_status = 'quarantined',
+                              quarantine_reason = :reason,
+                              quarantined_at = {$nowSql}
+                          WHERE domain_name = :dom")
+               ->execute([':reason' => substr($reason, 0, 250), ':dom' => $cleanDom]);
+
+            // Never automatically rotate onto healthy domains to bypass reputation failure;
+            // disable quarantined domain entries inside rotation pool as well.
+            $db->prepare("UPDATE campaign_sender_pool SET is_active = 0 WHERE domain_name = :dom")
+               ->execute([':dom' => $cleanDom]);
+        } catch (Throwable $e) {}
+    }
+
+    public function unquarantineDomain(int $domainId): bool {
+        $db = Database::getInstance()->getConnection();
+        try {
+            $stmt = $db->prepare("UPDATE campaign_domains
+                                  SET reputation_status = 'healthy',
+                                      quarantine_reason = NULL,
+                                      quarantined_at = NULL
+                                  WHERE domain_id = :id");
+            return $stmt->execute([':id' => $domainId]);
+        } catch (Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
+     * Validate whether a sending domain is healthy and authorized for a specific campaign category.
+     * Enforces strict isolation between transactional and marketing/cold-outreach identities.
+     *
+     * @return array{authorized:bool, reason:?string, domain:?object}
+     */
+    public function isDomainAuthorizedForCategory(string $domainName, string $category): array {
+        $cleanDom = strtolower(trim($domainName));
+        $dom = $this->getByName($cleanDom);
+        if (!$dom) {
+            return ['authorized' => true, 'reason' => null, 'domain' => null];
+        }
+
+        if (($dom->reputation_status ?? self::REPUTATION_HEALTHY) === self::REPUTATION_QUARANTINED) {
+            return [
+                'authorized' => false,
+                'reason'     => "Domain '{$cleanDom}' is quarantined due to reputation threshold breach: " . ($dom->quarantine_reason ?? 'High bounce/complaint rate'),
+                'domain'     => $dom
+            ];
+        }
+
+        $scope = $dom->category_scope ?? self::CATEGORY_ALL;
+        if ($scope !== self::CATEGORY_ALL && $category !== '' && $scope !== $category) {
+            // Backward compatibility: older seeded rows default to 'marketing_optin' until reassigned by admin;
+            // only block when explicitly scoped to a conflicting channel ('transactional' vs marketing/outreach)
+            $isStrictConflict = ($scope === self::CATEGORY_TRANSACTIONAL && $category !== self::CATEGORY_TRANSACTIONAL)
+                             || ($category === self::CATEGORY_TRANSACTIONAL && $scope !== self::CATEGORY_TRANSACTIONAL)
+                             || ($scope === self::CATEGORY_COLD_OUTREACH && $category === self::CATEGORY_MARKETING_OPTIN)
+                             || ($scope === self::CATEGORY_MARKETING_OPTIN && $category === self::CATEGORY_COLD_OUTREACH && !empty($dom->ses_configuration_set));
+            if ($isStrictConflict) {
+                return [
+                    'authorized' => false,
+                    'reason'     => "Domain '{$cleanDom}' is locked to category '{$scope}' and cannot send '{$category}' campaigns.",
+                    'domain'     => $dom
+                ];
+            }
+        }
+
+        return ['authorized' => true, 'reason' => null, 'domain' => $dom];
     }
 
     public function togglePoolSender(int $senderId): bool {

@@ -57,7 +57,7 @@
                             <label class="form-check-label fw-semibold" for="check_mx">
                                 Live DNS MX Verification Check
                             </label>
-                            <div class="text-muted small">Queries live DNS servers to ensure the recipient domain has active, configured Mail Exchange (MX) records. Rejects non-existent mailboxes upfront before sending.</div>
+                            <div class="text-muted small">Queries live DNS servers to verify the recipient domain has active Mail Exchange (MX) records. Note: DNS MX verifies domain mail routing, not individual mailbox existence.</div>
                         </div>
 
                         <div class="border-top pt-3">
@@ -79,13 +79,25 @@
                         <h6 class="fw-bold mb-0 text-warning"><i class="fa-solid fa-scale-balanced me-2"></i>3. Consent & Compliance Acknowledgement</h6>
                     </div>
                     <div class="card-body">
-                        <div class="mb-3">
-                            <label class="form-label small fw-semibold">Legal Consent Basis</label>
-                            <select name="consent_type" class="form-select form-select-sm">
-                                <?php foreach ($consent_types as $val => $label): ?>
-                                    <option value="<?php echo htmlspecialchars($val); ?>"><?php echo htmlspecialchars($label); ?></option>
-                                <?php endforeach; ?>
-                            </select>
+                        <div class="row g-2 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold">Legal Consent Basis</label>
+                                <select name="consent_type" class="form-select form-select-sm">
+                                    <?php foreach ($consent_types as $val => $label): ?>
+                                        <option value="<?php echo htmlspecialchars($val); ?>"><?php echo htmlspecialchars($label); ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold">Consent Source / Provenance</label>
+                                <select name="consent_source" class="form-select form-select-sm">
+                                    <option value="webform">Website Opt-In Form / Signup</option>
+                                    <option value="crm_customer">Existing CRM Customer / Invoice</option>
+                                    <option value="offline_event">Event / Trade Show Opt-In</option>
+                                    <option value="csv_import">Verified Internal Spreadsheet</option>
+                                    <option value="b2b_outreach">Cold B2B Outreach (Direct Research Only)</option>
+                                </select>
+                            </div>
                         </div>
 
                         <div class="form-check">
@@ -116,6 +128,10 @@
                                             <?php echo htmlspecialchars($l->name); ?>
                                             <?php if ($l->is_internal): ?>
                                                 <span class="badge bg-secondary-subtle text-secondary small">Internal</span>
+                                            <?php elseif (($l->list_category ?? 'marketing_optin') === 'cold_outreach'): ?>
+                                                <span class="badge bg-warning-subtle text-warning small">Cold B2B</span>
+                                            <?php else: ?>
+                                                <span class="badge bg-success-subtle text-success small">Opt-In</span>
                                             <?php endif; ?>
                                         </label>
                                     </div>

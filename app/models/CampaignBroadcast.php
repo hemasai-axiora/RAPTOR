@@ -281,10 +281,22 @@ class CampaignBroadcast extends Model
         $hasPacing = $this->hasCampaignColumn('send_interval_seconds');
         $hasRotation = $this->hasCampaignColumn('use_domain_rotation');
         $hasSenderPool = $this->hasCampaignColumn('sender_pool_json');
+        $hasCategory = $this->hasCampaignColumn('campaign_category');
+        $hasDailyLimit = $this->hasCampaignColumn('daily_send_limit');
+        $hasBounceThresh = $this->hasCampaignColumn('bounce_pause_threshold');
+        $hasComplaintThresh = $this->hasCampaignColumn('complaint_pause_threshold');
+
+        $campaignCategory = in_array($data['campaign_category'] ?? '', ['transactional', 'marketing_optin', 'cold_outreach'], true)
+            ? $data['campaign_category']
+            : (($communicationIntent === 'operational') ? 'transactional' : (($communicationIntent === 'personal_style') ? 'cold_outreach' : 'marketing_optin'));
 
         $isWarmup = isset($data['is_warmup_enabled']) ? (int)$data['is_warmup_enabled'] : 1;
-        $pacingSec = isset($data['send_interval_seconds']) ? max(120, (int)$data['send_interval_seconds']) : 120;
+        $minAllowedPacing = ($campaignCategory === 'marketing_optin') ? 15 : 120;
+        $pacingSec = isset($data['send_interval_seconds']) ? max($minAllowedPacing, (int)$data['send_interval_seconds']) : 120;
         $useRotation = !empty($data['use_domain_rotation']) ? 1 : 0;
+        $dailySendLimit = !empty($data['daily_send_limit']) ? max(1, (int)$data['daily_send_limit']) : null;
+        $bounceThresh = isset($data['bounce_pause_threshold']) ? max(0.5, min(20.0, (float)$data['bounce_pause_threshold'])) : 2.0;
+        $complaintThresh = isset($data['complaint_pause_threshold']) ? max(0.05, min(5.0, (float)$data['complaint_pause_threshold'])) : 0.1;
 
         $poolJson = null;
         if (!empty($data['sender_pool_emails']) && is_array($data['sender_pool_emails'])) {
@@ -325,6 +337,18 @@ class CampaignBroadcast extends Model
             if ($hasSenderPool) {
                 $sql .= ', sender_pool_json = :spool';
             }
+            if ($hasCategory) {
+                $sql .= ', campaign_category = :ccat';
+            }
+            if ($hasDailyLimit) {
+                $sql .= ', daily_send_limit = :dlimit';
+            }
+            if ($hasBounceThresh) {
+                $sql .= ', bounce_pause_threshold = :bthresh';
+            }
+            if ($hasComplaintThresh) {
+                $sql .= ', complaint_pause_threshold = :cthresh';
+            }
             $sql .= ', updated_at = CURRENT_TIMESTAMP WHERE campaign_id = :id';
 
             $this->query($sql);
@@ -359,6 +383,18 @@ class CampaignBroadcast extends Model
             }
             if ($hasSenderPool) {
                 $this->bind(':spool', $poolJson);
+            }
+            if ($hasCategory) {
+                $this->bind(':ccat', $campaignCategory);
+            }
+            if ($hasDailyLimit) {
+                $this->bind(':dlimit', $dailySendLimit);
+            }
+            if ($hasBounceThresh) {
+                $this->bind(':bthresh', $bounceThresh);
+            }
+            if ($hasComplaintThresh) {
+                $this->bind(':cthresh', $complaintThresh);
             }
             $this->bind(':id', $campaignId);
             $this->execute();
@@ -398,6 +434,22 @@ class CampaignBroadcast extends Model
             $insCols .= ', sender_pool_json';
             $insVals .= ', :spool';
         }
+        if ($hasCategory) {
+            $insCols .= ', campaign_category';
+            $insVals .= ', :ccat';
+        }
+        if ($hasDailyLimit) {
+            $insCols .= ', daily_send_limit';
+            $insVals .= ', :dlimit';
+        }
+        if ($hasBounceThresh) {
+            $insCols .= ', bounce_pause_threshold';
+            $insVals .= ', :bthresh';
+        }
+        if ($hasComplaintThresh) {
+            $insCols .= ', complaint_pause_threshold';
+            $insVals .= ', :cthresh';
+        }
 
         $insCols .= ', status, created_by';
         $insVals .= ', "draft", :uid';
@@ -436,6 +488,18 @@ class CampaignBroadcast extends Model
         if ($hasSenderPool) {
             $this->bind(':spool', $poolJson);
         }
+        if ($hasCategory) {
+            $this->bind(':ccat', $campaignCategory);
+        }
+        if ($hasDailyLimit) {
+            $this->bind(':dlimit', $dailySendLimit);
+        }
+        if ($hasBounceThresh) {
+            $this->bind(':bthresh', $bounceThresh);
+        }
+        if ($hasComplaintThresh) {
+            $this->bind(':cthresh', $complaintThresh);
+        }
         $this->bind(':uid', $userId);
         $this->execute();
 
@@ -466,12 +530,19 @@ class CampaignBroadcast extends Model
 
         // 1. Get raw subscriber contacts from assigned list or segment
         $contacts = [];
+        $extraContactCols = '';
+        if ($this->hasTableColumn('campaign_contacts', 'consent_type')) {
+            $extraContactCols .= ', c.consent_type';
+        }
+        if ($this->hasTableColumn('campaign_contacts', 'verification_status')) {
+            $extraContactCols .= ', c.verification_status';
+        }
         if (!empty($camp->segment_id)) {
             $segmentModel = new CampaignSegment();
             $seg = $segmentModel->getById((int)$camp->segment_id);
             if ($seg) {
                 $compiled = $segmentModel->compileSegmentSql($seg->rules, $seg->match_type ?? 'all');
-                $sql = "SELECT c.contact_id, c.email, c.first_name, c.last_name, c.company_name, c.custom_fields, c.status
+                $sql = "SELECT c.contact_id, c.email, c.first_name, c.last_name, c.company_name, c.custom_fields, c.status{$extraContactCols}
                         FROM campaign_contacts c
                         WHERE c.status = 'subscribed' AND " . $compiled['where'];
                 $stmt = $db->prepare($sql);
@@ -483,15 +554,15 @@ class CampaignBroadcast extends Model
             }
         } elseif (!empty($camp->list_id)) {
             if ((int)$camp->list_id === -1) {
-                $stmt = $db->query('SELECT c.contact_id, c.email, c.first_name, c.last_name, c.company_name, c.custom_fields, c.status
+                $stmt = $db->query("SELECT c.contact_id, c.email, c.first_name, c.last_name, c.company_name, c.custom_fields, c.status{$extraContactCols}
                                     FROM campaign_contacts c
-                                    WHERE c.status = "subscribed"');
+                                    WHERE c.status = \"subscribed\"");
                 $contacts = $stmt->fetchAll(PDO::FETCH_OBJ);
             } else {
-                $stmt = $db->prepare('SELECT c.contact_id, c.email, c.first_name, c.last_name, c.company_name, c.custom_fields, c.status
+                $stmt = $db->prepare("SELECT c.contact_id, c.email, c.first_name, c.last_name, c.company_name, c.custom_fields, c.status{$extraContactCols}
                                       FROM campaign_contacts c
                                       JOIN campaign_list_contacts lc ON c.contact_id = lc.contact_id
-                                      WHERE lc.list_id = :lid AND lc.status = "active" AND c.status = "subscribed"');
+                                      WHERE lc.list_id = :lid AND lc.status = \"active\" AND c.status = \"subscribed\"");
                 $stmt->execute([':lid' => (int)$camp->list_id]);
                 $contacts = $stmt->fetchAll(PDO::FETCH_OBJ);
             }
@@ -673,12 +744,18 @@ class CampaignBroadcast extends Model
                 $qInsCols .= ', assigned_domain, assigned_from_email, assigned_from_name, assigned_reply_to';
                 $qInsVals .= ', :adom, :afemail, :afname, :areply';
             }
+            $hasQueueChannelCols = $this->hasQueueColumn('queue_channel') && $this->hasQueueColumn('ses_configuration_set') && $this->hasQueueColumn('idempotency_key');
+            if ($hasQueueChannelCols) {
+                $qInsCols .= ', queue_channel, ses_configuration_set, idempotency_key';
+                $qInsVals .= ', :qchan, :qcset, :qidem';
+            }
 
             $qIns = $db->prepare("INSERT INTO campaign_email_queue ({$qInsCols}) VALUES ({$qInsVals})");
 
             $hasAb = (!empty($camp->subject_b) && $camp->ab_split_percent > 0);
             $abSplitCount = $hasAb ? (int)ceil(count($recipients) * ($camp->ab_split_percent / 100)) : 0;
             $seededCount = 0;
+            $ineligibleSkipped = 0;
             $hasPacingCol = $this->hasCampaignColumn('send_interval_seconds');
             $pacingSeconds = $hasPacingCol
                 ? ((isset($camp->send_interval_seconds) && (int)$camp->send_interval_seconds > 0) ? (int)$camp->send_interval_seconds : 120)
@@ -690,10 +767,41 @@ class CampaignBroadcast extends Model
                     require_once $mssFile;
                 }
             }
+            if (!class_exists('EmailRouterService')) {
+                $erFile = defined('APPROOT') ? (APPROOT . '/services/EmailRouterService.php') : (dirname(__DIR__) . '/services/EmailRouterService.php');
+                if (file_exists($erFile)) {
+                    require_once $erFile;
+                }
+            }
 
-            $senderPool = $this->resolveCampaignSenderPool($camp, $db);
+            $campaignCategory = !empty($camp->campaign_category)
+                ? (string)$camp->campaign_category
+                : ((($camp->communication_intent ?? '') === 'operational') ? 'transactional' : ((($camp->communication_intent ?? '') === 'personal_style') ? 'cold_outreach' : 'marketing_optin'));
+
+            $senderPool = $this->resolveCampaignSenderPool($camp, $db, $campaignCategory);
+            if (empty($senderPool)) {
+                if ($db->inTransaction()) {
+                    $db->rollBack();
+                }
+                return [
+                    'success' => false,
+                    'error' => "Launch Blocked: Sending domain is quarantined or unauthorized for '{$campaignCategory}' campaigns."
+                ];
+            }
+
             $poolCount = count($senderPool);
             $isRotatingPool = ($poolCount > 1);
+            $configSet = class_exists('EmailRouterService') ? EmailRouterService::resolveConfigurationSet($campaignCategory) : 'marketing-optin';
+
+            // Look up optional list category for strict cold outreach vs opted-in segmentation enforcement
+            $listCategory = '';
+            if (!empty($camp->list_id) && (int)$camp->list_id > 0) {
+                try {
+                    $lcStmt = $db->prepare("SELECT list_category FROM campaign_lists WHERE list_id = :lid LIMIT 1");
+                    $lcStmt->execute([':lid' => (int)$camp->list_id]);
+                    $listCategory = (string)($lcStmt->fetchColumn() ?: '');
+                } catch (Throwable $e) {}
+            }
 
             $domainBaseTime = [];
             $domainCounters = [];
@@ -701,7 +809,7 @@ class CampaignBroadcast extends Model
                 foreach ($senderPool as $sEntry) {
                     $dName = $sEntry['domain_name'];
                     if (!isset($domainBaseTime[$dName])) {
-                        $domainBaseTime[$dName] = MarketingSchedulerService::calculateNextAvailableSlotForDomain($dName, $campaignId, max(120, $pacingSeconds ?: 120), $db);
+                        $domainBaseTime[$dName] = MarketingSchedulerService::calculateNextAvailableSlotForDomain($dName, $campaignId, $pacingSeconds ?: 120, $db, $campaignCategory);
                         $domainCounters[$dName] = 0;
                     }
                 }
@@ -713,6 +821,27 @@ class CampaignBroadcast extends Model
 
             foreach ($recipients as $idx => $r) {
                 $cleanEmail = strtolower(trim($r->email));
+                $senderSlot = $senderPool[$idx % $poolCount];
+                $assignedDomain = $senderSlot['domain_name'];
+
+                // Phase 3 Pre-Queue Intelligent Email Router Gate
+                if (class_exists('EmailRouterService')) {
+                    $routeCheck = EmailRouterService::evaluateEligibility([
+                        'email'               => $cleanEmail,
+                        'category'            => $campaignCategory,
+                        'list_category'       => $listCategory,
+                        'contact_status'      => $r->status ?? 'subscribed',
+                        'consent_type'        => $r->consent_type ?? '',
+                        'verification_status' => $r->verification_status ?? '',
+                        'from_email'          => $senderSlot['from_email'],
+                        'sending_domain'      => $assignedDomain,
+                        'is_warmup_enabled'   => false // Daily warmup cap throttles at queue dispatch across multi-day campaigns
+                    ]);
+                    if (!$routeCheck['eligible']) {
+                        $ineligibleSkipped++;
+                        continue;
+                    }
+                }
 
                 // A/B test subject split
                 $variant = 'A';
@@ -732,8 +861,6 @@ class CampaignBroadcast extends Model
                 ]);
 
                 $recipientId = (int)$db->lastInsertId();
-                $senderSlot = $senderPool[$idx % $poolCount];
-                $assignedDomain = $senderSlot['domain_name'];
 
                 // Per-domain independent timeline when rotating across multiple domains,
                 // or global 120s staggered sequence for single-sender campaigns
@@ -761,10 +888,25 @@ class CampaignBroadcast extends Model
                     $qParams[':afname']  = $senderSlot['from_name'];
                     $qParams[':areply']  = $senderSlot['reply_to'];
                 }
+                if ($hasQueueChannelCols) {
+                    $qParams[':qchan'] = $campaignCategory;
+                    $qParams[':qcset'] = $senderSlot['ses_configuration_set'] ?? $configSet;
+                    $qParams[':qidem'] = hash('sha256', $campaignId . '|' . $cleanEmail);
+                }
 
                 $qIns->execute($qParams);
 
                 $seededCount++;
+            }
+
+            if ($seededCount === 0) {
+                if ($db->inTransaction()) {
+                    $db->rollBack();
+                }
+                return [
+                    'success' => false,
+                    'error' => "Launch Blocked: 0 eligible recipients passed Email Router checks ({$ineligibleSkipped} blocked by consent/segmentation/verification/suppression)."
+                ];
             }
 
             // Update campaign status to queued
@@ -946,18 +1088,30 @@ class CampaignBroadcast extends Model
      *
      * @return array<int, array{domain_name:string, from_email:string, from_name:string, reply_to:?string}>
      */
-    private function resolveCampaignSenderPool(object $camp, PDO $db): array {
+    private function resolveCampaignSenderPool(object $camp, PDO $db, string $campaignCategory = 'marketing_optin'): array {
         $fallbackEmail = strtolower(trim((string)($camp->from_email ?? 'contacts@axioraglobalsolutions.in')));
         $fallbackDomain = strtolower(trim((string)substr(strrchr($fallbackEmail, '@') ?: '', 1))) ?: 'axioraglobalsolutions.in';
         $fallbackName = trim((string)($camp->from_name ?? 'Axiora Global'));
         $fallbackReply = !empty($camp->reply_to) ? trim((string)$camp->reply_to) : null;
 
-        $fallbackPool = [[
-            'domain_name' => $fallbackDomain,
-            'from_email'  => $fallbackEmail,
-            'from_name'   => $fallbackName,
-            'reply_to'    => $fallbackReply
-        ]];
+        $domModel = class_exists('CampaignDomain') ? new CampaignDomain() : null;
+        $isAllowedDomain = function (string $dom) use ($domModel, $campaignCategory): bool {
+            if ($domModel && method_exists($domModel, 'isDomainAuthorizedForCategory')) {
+                $res = $domModel->isDomainAuthorizedForCategory($dom, $campaignCategory);
+                return !empty($res['authorized']);
+            }
+            return true;
+        };
+
+        $defaultConfigSet = class_exists('EmailRouterService') ? EmailRouterService::resolveConfigurationSet($campaignCategory) : 'marketing-optin';
+
+        $fallbackPool = $isAllowedDomain($fallbackDomain) ? [[
+            'domain_name'           => $fallbackDomain,
+            'from_email'            => $fallbackEmail,
+            'from_name'             => $fallbackName,
+            'reply_to'              => $fallbackReply,
+            'ses_configuration_set' => $defaultConfigSet
+        ]] : [];
 
         if (empty($camp->use_domain_rotation)) {
             return $fallbackPool;
@@ -977,7 +1131,7 @@ class CampaignBroadcast extends Model
 
         $pool = [];
         try {
-            $stmt = $db->query("SELECT domain_name, from_name, from_email, reply_to FROM campaign_sender_pool WHERE is_active = 1 ORDER BY sender_id ASC");
+            $stmt = $db->query("SELECT * FROM campaign_sender_pool WHERE is_active = 1 ORDER BY sender_id ASC");
             $rows = $stmt ? ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: []) : [];
             foreach ($rows as $row) {
                 $email = strtolower(trim((string)($row['from_email'] ?? '')));
@@ -991,27 +1145,30 @@ class CampaignBroadcast extends Model
                 if ($dom === '') {
                     $dom = strtolower(trim((string)substr(strrchr($email, '@') ?: '', 1)));
                 }
+                if (!$isAllowedDomain($dom)) {
+                    continue; // Never bypass quarantined or category-restricted domains
+                }
                 $pool[$email] = [
-                    'domain_name' => $dom,
-                    'from_email'  => $email,
-                    'from_name'   => trim((string)($row['from_name'] ?? '')) ?: $fallbackName,
-                    'reply_to'    => !empty($row['reply_to']) ? trim((string)$row['reply_to']) : $fallbackReply
+                    'domain_name'           => $dom,
+                    'from_email'            => $email,
+                    'from_name'             => trim((string)($row['from_name'] ?? '')) ?: $fallbackName,
+                    'reply_to'              => !empty($row['reply_to']) ? trim((string)$row['reply_to']) : $fallbackReply,
+                    'ses_configuration_set' => !empty($row['ses_configuration_set']) ? trim((string)$row['ses_configuration_set']) : $defaultConfigSet
                 ];
             }
-        } catch (Throwable $e) {
-            // Table might not exist in isolated mocks; fall through cleanly
-        }
+        } catch (Throwable $e) {}
 
         // Support inline selected emails even if not explicitly seeded into campaign_sender_pool
         foreach (array_keys($selectedFilter) as $selEmail) {
             if (!isset($pool[$selEmail])) {
                 $dom = strtolower(trim((string)substr(strrchr($selEmail, '@') ?: '', 1)));
-                if ($dom !== '') {
+                if ($dom !== '' && $isAllowedDomain($dom)) {
                     $pool[$selEmail] = [
-                        'domain_name' => $dom,
-                        'from_email'  => $selEmail,
-                        'from_name'   => $fallbackName,
-                        'reply_to'    => $fallbackReply
+                        'domain_name'           => $dom,
+                        'from_email'            => $selEmail,
+                        'from_name'             => $fallbackName,
+                        'reply_to'              => $fallbackReply,
+                        'ses_configuration_set' => $defaultConfigSet
                     ];
                 }
             }

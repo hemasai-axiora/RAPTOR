@@ -120,6 +120,18 @@ class DomainVerificationService {
         // Persist update
         $domainModel->updateStatuses((int)$domain->domain_id, $statuses);
 
+        // Optional Custom MAIL FROM verification (only validates subdomain MX/SPF when configured; never edits DNS)
+        $mailFromValid = null;
+        if (!empty($domain->custom_mail_from_domain)) {
+            $mfHost = strtolower(trim((string)$domain->custom_mail_from_domain));
+            $mailFromValid = self::checkMx($mfHost) && self::checkSpf($mfHost);
+            try {
+                $db = Database::getInstance()->getConnection();
+                $db->prepare("UPDATE campaign_domains SET custom_mail_from_status = :mfs WHERE domain_id = :id")
+                   ->execute([':mfs' => $mailFromValid ? CampaignDomain::STATUS_VALID : CampaignDomain::STATUS_INVALID, ':id' => $domain->domain_id]);
+            } catch (Throwable $e) {}
+        }
+
         $allPassed = ($spfValid && $dkimValid && $dmarcValid && $mxValid);
 
         return [
@@ -131,7 +143,8 @@ class DomainVerificationService {
                 'spf' => ['valid' => $spfValid, 'status' => $statuses['spf_status']],
                 'dkim' => ['valid' => $dkimValid, 'status' => $statuses['dkim_status']],
                 'dmarc' => ['valid' => $dmarcValid, 'status' => $statuses['dmarc_status']],
-                'mx' => ['valid' => $mxValid, 'status' => $statuses['mx_status']]
+                'mx' => ['valid' => $mxValid, 'status' => $statuses['mx_status']],
+                'mail_from' => ['configured' => !empty($domain->custom_mail_from_domain), 'valid' => $mailFromValid]
             ]
         ];
     }

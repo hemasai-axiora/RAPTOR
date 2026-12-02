@@ -428,8 +428,44 @@ class MarketingSchedulerService {
         return null;
     }
 
-    public static function getSecondsUntilNextDomainDispatch(string $domain, int $intervalSeconds = self::GLOBAL_INTERVAL_SECONDS, ?PDO $pdo = null): int {
-        $interval = max(self::GLOBAL_INTERVAL_SECONDS, $intervalSeconds);
+    /**
+     * Resolve effective per-domain interval seconds based on campaign category policy:
+     * - transactional   : 0s (immediate via dedicated transactional queue)
+     * - marketing_optin : configurable down to SES quota per_domain_min_interval_optin (default 15s)
+     * - cold_outreach   : conservative human cadence >= per_domain_min_interval_outreach (default 120s)
+     */
+    public static function getEffectiveCategoryInterval(string $category, int $requestedSeconds = self::GLOBAL_INTERVAL_SECONDS, ?PDO $pdo = null): int {
+        if ($category === 'transactional') {
+            return 0;
+        }
+
+        $optinMin = 15;
+        $outreachMin = self::GLOBAL_INTERVAL_SECONDS;
+        try {
+            $db = self::getDb($pdo);
+            $qRow = $db->query("SELECT per_domain_min_interval_optin, per_domain_min_interval_outreach FROM ses_account_quotas WHERE quota_id = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+            if ($qRow) {
+                $optinMin = max(5, (int)($qRow['per_domain_min_interval_optin'] ?? 15));
+                $outreachMin = max(60, (int)($qRow['per_domain_min_interval_outreach'] ?? 120));
+            }
+        } catch (Throwable $e) {}
+
+        if ($category === 'marketing_optin') {
+            return max($optinMin, $requestedSeconds > 0 ? $requestedSeconds : $optinMin);
+        }
+        return max($outreachMin, $requestedSeconds > 0 ? $requestedSeconds : $outreachMin);
+    }
+
+    public static function getSecondsUntilNextDomainDispatch(
+        string $domain,
+        int $intervalSeconds = self::GLOBAL_INTERVAL_SECONDS,
+        ?PDO $pdo = null,
+        string $category = 'cold_outreach'
+    ): int {
+        $interval = self::getEffectiveCategoryInterval($category, $intervalSeconds, $pdo);
+        if ($interval <= 0) {
+            return 0;
+        }
         $lastSent = self::getLastDomainDispatchedAt($domain, $pdo);
         if (!$lastSent) {
             return 0;
@@ -447,8 +483,8 @@ class MarketingSchedulerService {
         return max(0, $interval - $elapsed);
     }
 
-    public static function canDispatchDomainNow(string $domain, int $intervalSeconds = self::GLOBAL_INTERVAL_SECONDS, ?PDO $pdo = null): bool {
-        return self::getSecondsUntilNextDomainDispatch($domain, $intervalSeconds, $pdo) === 0;
+    public static function canDispatchDomainNow(string $domain, int $intervalSeconds = self::GLOBAL_INTERVAL_SECONDS, ?PDO $pdo = null, string $category = 'cold_outreach'): bool {
+        return self::getSecondsUntilNextDomainDispatch($domain, $intervalSeconds, $pdo, $category) === 0;
     }
 
     public static function acquireDomainLock(string $domain, string $workerId, ?PDO $pdo = null): bool {
@@ -560,10 +596,11 @@ class MarketingSchedulerService {
         string $domain,
         ?int $excludeCampaignId = null,
         int $intervalSeconds = self::GLOBAL_INTERVAL_SECONDS,
-        ?PDO $pdo = null
+        ?PDO $pdo = null,
+        string $category = 'cold_outreach'
     ): int {
         $cleanDomain = self::normalizeDomain($domain);
-        $interval = max(self::GLOBAL_INTERVAL_SECONDS, $intervalSeconds);
+        $interval = self::getEffectiveCategoryInterval($category, $intervalSeconds, $pdo);
         $db = self::getDb($pdo);
         $now = time();
         $earliestSlot = $now;

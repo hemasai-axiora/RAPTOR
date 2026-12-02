@@ -197,6 +197,29 @@ $q = $health['queue'];
         </div>
     <?php endif; ?>
 
+    <!-- Phase 6: SES Configuration Sets & Quota Summary -->
+    <?php if (!empty($health['ses_quota']) || !empty($health['ses_events']['counts'])): ?>
+        <?php $sq = $health['ses_quota']; $sec = $health['ses_events']['counts'] ?? []; ?>
+        <div class="card border-0 shadow-sm rounded-3 mb-4">
+            <div class="card-header bg-transparent border-bottom py-3 d-flex justify-content-between align-items-center">
+                <h5 class="card-title mb-0 fw-semibold"><i class="fa-brands fa-aws text-primary me-2"></i>AWS SES 24h Quota &amp; Event Stream</h5>
+                <?php if ($sq): ?>
+                    <span class="badge bg-info-subtle text-info border"><?php echo number_format((int)$sq->sent_last_24_hours); ?> / <?php echo number_format((int)$sq->max_24_hour_send); ?> (<?php echo htmlspecialchars((string)$sq->max_send_rate); ?>/sec)</span>
+                <?php endif; ?>
+            </div>
+            <div class="card-body">
+                <div class="row g-2 text-center small">
+                    <div class="col-md-2"><div class="p-2 bg-light rounded"><strong>SES Sent:</strong> <?php echo number_format($sec['Send'] ?? 0); ?></div></div>
+                    <div class="col-md-2"><div class="p-2 bg-success-subtle rounded"><strong>Delivered:</strong> <?php echo number_format($sec['Delivery'] ?? 0); ?></div></div>
+                    <div class="col-md-2"><div class="p-2 bg-danger-subtle rounded"><strong>Hard Bounce:</strong> <?php echo number_format($sec['HardBounce'] ?? 0); ?></div></div>
+                    <div class="col-md-2"><div class="p-2 bg-warning-subtle rounded"><strong>Soft Bounce:</strong> <?php echo number_format($sec['SoftBounce'] ?? 0); ?></div></div>
+                    <div class="col-md-2"><div class="p-2 bg-danger-subtle rounded"><strong>Complaints:</strong> <?php echo number_format($sec['Complaint'] ?? 0); ?></div></div>
+                    <div class="col-md-2"><div class="p-2 bg-light rounded"><strong>Delays / Rejects:</strong> <?php echo number_format(($sec['DeliveryDelay'] ?? 0) + ($sec['Reject'] ?? 0)); ?></div></div>
+                </div>
+            </div>
+        </div>
+    <?php endif; ?>
+
     <!-- Cron Automation Instruction Card -->
     <div class="card border-0 shadow-sm bg-light mb-4">
         <div class="card-body">

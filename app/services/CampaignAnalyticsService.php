@@ -209,5 +209,185 @@ class CampaignAnalyticsService {
 
         return $csvContent;
     }
+
+    /**
+     * Phase 5/6: SES Event Monitoring Breakdown (Send, Delivery, Bounce, Complaint, Reject, DeliveryDelay, Subscription).
+     * Gracefully returns zeroed metrics when ses_event_logs table is absent (e.g. minimal unit test fixtures).
+     */
+    public static function getSesEventBreakdown(?int $campaignId = null, int $hours = 168): array {
+        $counts = [
+            'Send' => 0,
+            'Delivery' => 0,
+            'Bounce' => 0,
+            'HardBounce' => 0,
+            'SoftBounce' => 0,
+            'Complaint' => 0,
+            'Reject' => 0,
+            'DeliveryDelay' => 0,
+            'Subscription' => 0,
+        ];
+        $recentErrors = [];
+
+        try {
+            $db = Database::getInstance()->getConnection();
+            $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+            $since = gmdate('Y-m-d H:i:s', time() - max(1, $hours) * 3600);
+            $params = [':since' => $since];
+            $campWhere = '';
+            if ($campaignId !== null && $campaignId > 0) {
+                $campWhere = ' AND campaign_id = :cid';
+                $params[':cid'] = $campaignId;
+            }
+
+            $sql = "SELECT event_type, bounce_type, COUNT(*) AS cnt
+                    FROM ses_event_logs
+                    WHERE created_at >= :since{$campWhere}
+                    GROUP BY event_type, bounce_type";
+            $stmt = $db->prepare($sql);
+            $stmt->execute($params);
+            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $evt = (string)($row['event_type'] ?? '');
+                $cnt = (int)($row['cnt'] ?? 0);
+                if (array_key_exists($evt, $counts)) {
+                    $counts[$evt] += $cnt;
+                }
+                if ($evt === 'Bounce') {
+                    $bType = strtolower((string)($row['bounce_type'] ?? ''));
+                    if ($bType === 'permanent' || $bType === 'hard') {
+                        $counts['HardBounce'] += $cnt;
+                    } else {
+                        $counts['SoftBounce'] += $cnt;
+                    }
+                }
+            }
+
+            $errSql = "SELECT event_type, domain_name, recipient_email, bounce_type, diagnostic_code, created_at
+                       FROM ses_event_logs
+                       WHERE event_type IN ('Bounce','Complaint','Reject','DeliveryDelay'){$campWhere}
+                       ORDER BY ses_event_id DESC
+                       LIMIT 15";
+            $errStmt = $db->prepare($errSql);
+            if ($campaignId !== null && $campaignId > 0) {
+                $errStmt->execute([':cid' => $campaignId]);
+            } else {
+                $errStmt->execute();
+            }
+            $recentErrors = $errStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        } catch (Throwable $e) {
+            // Table not present in stripped unit test DB
+        }
+
+        return [
+            'counts' => $counts,
+            'recent_errors' => $recentErrors,
+        ];
+    }
+
+    /**
+     * Phase 6: Domain-level reputation & SES event summary.
+     */
+    public static function getDomainSendingStats(int $hours = 168): array {
+        $rows = [];
+        try {
+            $db = Database::getInstance()->getConnection();
+            $since = gmdate('Y-m-d H:i:s', time() - max(1, $hours) * 3600);
+            $doms = $db->query('SELECT * FROM campaign_domains ORDER BY is_default DESC, domain_name ASC')->fetchAll(PDO::FETCH_OBJ) ?: [];
+
+            $evtMap = [];
+            try {
+                $eStmt = $db->prepare("SELECT domain_name, event_type, bounce_type, COUNT(*) AS cnt
+                                       FROM ses_event_logs
+                                       WHERE created_at >= :since AND domain_name IS NOT NULL
+                                       GROUP BY domain_name, event_type, bounce_type");
+                $eStmt->execute([':since' => $since]);
+                foreach ($eStmt->fetchAll(PDO::FETCH_ASSOC) as $er) {
+                    $dn = strtolower((string)$er['domain_name']);
+                    if (!isset($evtMap[$dn])) {
+                        $evtMap[$dn] = ['sent' => 0, 'delivered' => 0, 'hard_bounce' => 0, 'soft_bounce' => 0, 'complaint' => 0, 'delay' => 0];
+                    }
+                    $cnt = (int)$er['cnt'];
+                    if ($er['event_type'] === 'Send') {
+                        $evtMap[$dn]['sent'] += $cnt;
+                    } elseif ($er['event_type'] === 'Delivery') {
+                        $evtMap[$dn]['delivered'] += $cnt;
+                    } elseif ($er['event_type'] === 'Bounce') {
+                        if (in_array(strtolower((string)$er['bounce_type']), ['permanent', 'hard'], true)) {
+                            $evtMap[$dn]['hard_bounce'] += $cnt;
+                        } else {
+                            $evtMap[$dn]['soft_bounce'] += $cnt;
+                        }
+                    } elseif ($er['event_type'] === 'Complaint') {
+                        $evtMap[$dn]['complaint'] += $cnt;
+                    } elseif ($er['event_type'] === 'DeliveryDelay') {
+                        $evtMap[$dn]['delay'] += $cnt;
+                    }
+                }
+            } catch (Throwable $e) {}
+
+            foreach ($doms as $d) {
+                $dn = strtolower((string)$d->domain_name);
+                $ev = $evtMap[$dn] ?? ['sent' => 0, 'delivered' => 0, 'hard_bounce' => 0, 'soft_bounce' => 0, 'complaint' => 0, 'delay' => 0];
+                $rows[] = [
+                    'domain_id' => (int)$d->domain_id,
+                    'domain_name' => $d->domain_name,
+                    'category_scope' => $d->category_scope ?? 'marketing_optin',
+                    'reputation_status' => $d->reputation_status ?? 'healthy',
+                    'quarantine_reason' => $d->quarantine_reason ?? null,
+                    'ses_configuration_set' => $d->ses_configuration_set ?? null,
+                    'sent' => $ev['sent'],
+                    'delivered' => $ev['delivered'],
+                    'hard_bounce' => $ev['hard_bounce'],
+                    'soft_bounce' => $ev['soft_bounce'],
+                    'complaint' => $ev['complaint'],
+                    'delay' => $ev['delay'],
+                ];
+            }
+        } catch (Throwable $e) {}
+
+        return $rows;
+    }
+
+    /**
+     * Phase 6: Retrieve stored Google Postmaster Tools metrics (API-ingested or admin-recorded).
+     */
+    public static function getPostmasterMetrics(int $limit = 14): array {
+        try {
+            $db = Database::getInstance()->getConnection();
+            $stmt = $db->prepare('SELECT * FROM google_postmaster_metrics ORDER BY metric_date DESC, metric_id DESC LIMIT :lim');
+            $stmt->bindValue(':lim', $limit, PDO::PARAM_INT);
+            $stmt->execute();
+            return $stmt->fetchAll(PDO::FETCH_OBJ) ?: [];
+        } catch (Throwable $e) {
+            return [];
+        }
+    }
+
+    /**
+     * Phase 4/9: Transactional + Marketing queue summary counts.
+     */
+    public static function getQueueHealthSummary(): array {
+        $summary = ['marketing' => ['pending' => 0, 'processing' => 0, 'sent' => 0, 'failed' => 0], 'transactional' => ['pending' => 0, 'processing' => 0, 'sent' => 0, 'failed' => 0]];
+        try {
+            $db = Database::getInstance()->getConnection();
+            $mStmt = $db->query('SELECT status, COUNT(*) AS cnt FROM campaign_email_queue GROUP BY status');
+            foreach ($mStmt ? $mStmt->fetchAll(PDO::FETCH_ASSOC) : [] as $r) {
+                $st = (string)$r['status'];
+                if (isset($summary['marketing'][$st])) {
+                    $summary['marketing'][$st] = (int)$r['cnt'];
+                }
+            }
+        } catch (Throwable $e) {}
+        try {
+            $db = Database::getInstance()->getConnection();
+            $tStmt = $db->query('SELECT status, COUNT(*) AS cnt FROM transactional_email_queue GROUP BY status');
+            foreach ($tStmt ? $tStmt->fetchAll(PDO::FETCH_ASSOC) : [] as $r) {
+                $st = (string)$r['status'];
+                if (isset($summary['transactional'][$st])) {
+                    $summary['transactional'][$st] = (int)$r['cnt'];
+                }
+            }
+        } catch (Throwable $e) {}
+        return $summary;
+    }
 }
 

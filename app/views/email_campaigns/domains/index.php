@@ -83,6 +83,45 @@
         </div>
     </div>
 
+    <!-- AWS SES Quota & Category Pacing Control Card -->
+    <?php if (!empty($ses_quota)): ?>
+        <?php
+            $qSent = (int)($ses_quota->sent_last_24_hours ?? 0);
+            $qMax  = max(1, (int)($ses_quota->max_24_hour_send ?? 50000));
+            $qPct  = min(100, round(($qSent / $qMax) * 100, 1));
+        ?>
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center">
+                <h6 class="fw-bold mb-0 text-primary"><i class="fa-brands fa-aws me-2"></i>AWS SES Account Quota &amp; Category Scheduling Controls (<?php echo htmlspecialchars($ses_quota->region ?? 'us-east-1'); ?>)</h6>
+                <span class="badge bg-info-subtle text-info border"><?php echo number_format($qSent); ?> / <?php echo number_format($qMax); ?> (<?php echo $qPct; ?>% 24h used) &bull; Max <?php echo htmlspecialchars((string)($ses_quota->max_send_rate ?? 14)); ?>/sec</span>
+            </div>
+            <div class="card-body py-3">
+                <form method="POST" action="index.php?route=email_campaigns/sesQuotaSave" class="row g-2 align-items-end">
+                    <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+                    <div class="col-md-3">
+                        <label class="form-label small fw-semibold mb-1">Daily SES Quota</label>
+                        <input type="number" name="max_24_hour_send" min="200" class="form-control form-control-sm font-monospace" value="<?php echo (int)$qMax; ?>">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-semibold mb-1">Max Rate (emails/sec)</label>
+                        <input type="number" step="0.5" min="1" name="max_send_rate" class="form-control form-control-sm font-monospace" value="<?php echo htmlspecialchars((string)($ses_quota->max_send_rate ?? 14)); ?>">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-semibold mb-1">Opt-In Min Gap / Domain (sec)</label>
+                        <input type="number" name="per_domain_min_interval_optin" min="5" class="form-control form-control-sm font-monospace" value="<?php echo (int)($ses_quota->per_domain_min_interval_optin ?? 15); ?>">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-semibold mb-1">Cold B2B Min Gap / Domain (sec)</label>
+                        <input type="number" name="per_domain_min_interval_outreach" min="60" class="form-control form-control-sm font-monospace" value="<?php echo (int)($ses_quota->per_domain_min_interval_outreach ?? 120); ?>">
+                    </div>
+                    <div class="col-md-1">
+                        <button type="submit" class="btn btn-primary btn-sm w-100" title="Save Quota & Pacing"><i class="fa-solid fa-save"></i></button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    <?php endif; ?>
+
     <!-- Sending Domains Table -->
     <div class="card border-0 shadow-sm rounded-3">
         <div class="card-header bg-transparent border-bottom py-3 d-flex justify-content-between align-items-center">
@@ -94,12 +133,12 @@
                 <thead class="table-light">
                     <tr>
                         <th style="min-width: 200px;">Domain Name</th>
+                        <th>Category / Config Set</th>
                         <th class="text-center">SPF</th>
                         <th class="text-center">DKIM (2048-bit)</th>
                         <th class="text-center">DMARC</th>
-                        <th class="text-center">MX</th>
-                        <th>Overall Status</th>
-                        <th>Last Verified</th>
+                        <th class="text-center">MX / MAIL FROM</th>
+                        <th>Reputation &amp; DNS</th>
                         <th class="text-end">Actions</th>
                     </tr>
                 </thead>
@@ -135,6 +174,13 @@
                                     </div>
                                     <small class="text-muted">Selector: <code><?php echo htmlspecialchars($d->dkim_selector ?: 'raptor'); ?></code></small>
                                 </td>
+                                <td>
+                                    <?php $catScope = $d->category_scope ?? 'marketing_optin'; ?>
+                                    <span class="badge bg-info-subtle text-info border"><?php echo htmlspecialchars($catScope); ?></span>
+                                    <?php if (!empty($d->ses_configuration_set)): ?>
+                                        <div class="small text-muted font-monospace mt-1" style="font-size:0.72rem;"><?php echo htmlspecialchars($d->ses_configuration_set); ?></div>
+                                    <?php endif; ?>
+                                </td>
                                 <td class="text-center">
                                     <?php if ($d->spf_status === 'valid'): ?>
                                         <span class="badge bg-success"><i class="fa-solid fa-check"></i> Valid</span>
@@ -162,17 +208,39 @@
                                     <?php else: ?>
                                         <span class="badge bg-secondary"><?php echo ucfirst($d->mx_status ?? 'unverified'); ?></span>
                                     <?php endif; ?>
+                                    <?php if (!empty($d->custom_mail_from_domain)): ?>
+                                        <div class="small text-muted font-monospace mt-1" style="font-size:0.7rem;" title="Custom MAIL FROM: <?php echo htmlspecialchars($d->custom_mail_from_status ?? 'unverified'); ?>">
+                                            <?php echo htmlspecialchars($d->custom_mail_from_domain); ?>
+                                        </div>
+                                    <?php endif; ?>
                                 </td>
-                                <td><?php echo $statusBadge; ?></td>
                                 <td>
-                                    <small class="text-secondary">
-                                        <?php echo !empty($d->last_checked_at) ? date('M j, Y H:i', strtotime($d->last_checked_at)) : 'Never'; ?>
-                                    </small>
+                                    <?php echo $statusBadge; ?>
+                                    <?php if (($d->reputation_status ?? 'healthy') === 'quarantined'): ?>
+                                        <div class="mt-1">
+                                            <span class="badge bg-danger"><i class="fa-solid fa-ban me-1"></i>QUARANTINED</span>
+                                            <?php if (!empty($d->quarantine_reason)): ?>
+                                                <div class="text-danger" style="font-size:0.7rem;"><?php echo htmlspecialchars($d->quarantine_reason); ?></div>
+                                            <?php endif; ?>
+                                        </div>
+                                    <?php else: ?>
+                                        <div class="mt-1"><span class="badge bg-success-subtle text-success border" style="font-size:0.7rem;">Reputation Healthy</span></div>
+                                    <?php endif; ?>
                                 </td>
                                 <td class="text-end">
                                     <div class="btn-group btn-group-sm">
+                                        <button type="button" class="btn btn-outline-secondary" title="Configure Governance" onclick="openDomainGovernanceModal(<?php echo (int)$d->domain_id; ?>, '<?php echo htmlspecialchars($d->domain_name, ENT_QUOTES); ?>', '<?php echo htmlspecialchars($d->category_scope ?? 'marketing_optin', ENT_QUOTES); ?>', '<?php echo htmlspecialchars($d->ses_configuration_set ?? '', ENT_QUOTES); ?>', '<?php echo htmlspecialchars($d->custom_mail_from_domain ?? '', ENT_QUOTES); ?>', '<?php echo htmlspecialchars((string)($d->daily_limit_override ?? ''), ENT_QUOTES); ?>')">
+                                            <i class="fa-solid fa-sliders"></i>
+                                        </button>
+                                        <?php if (($d->reputation_status ?? 'healthy') === 'quarantined'): ?>
+                                            <form method="POST" action="index.php?route=email_campaigns/domainUnquarantine" class="d-inline" onsubmit="return confirm('Restore quarantined domain <?php echo htmlspecialchars($d->domain_name); ?>?');">
+                                                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+                                                <input type="hidden" name="domain_id" value="<?php echo (int)$d->domain_id; ?>">
+                                                <button type="submit" class="btn btn-outline-warning" title="Restore from Quarantine"><i class="fa-solid fa-unlock"></i></button>
+                                            </form>
+                                        <?php endif; ?>
                                         <a href="index.php?route=email_campaigns/domainShow&id=<?php echo $d->domain_id; ?>" class="btn btn-outline-primary" title="DNS Records & Setup">
-                                            <i class="fa-solid fa-gear me-1"></i>Setup DNS
+                                            <i class="fa-solid fa-gear me-1"></i>DNS
                                         </a>
                                         <a href="index.php?route=email_campaigns/domainVerify&id=<?php echo $d->domain_id; ?>" class="btn btn-outline-success" title="Run Live DNS Lookup">
                                             <i class="fa-solid fa-rotate me-1"></i>Verify
@@ -320,6 +388,18 @@
                         <label class="form-label fw-medium">Reply-To Address</label>
                         <input type="email" name="reply_to" class="form-control font-monospace" placeholder="contacts@axioraglobalsolutions.com" value="contacts@axioraglobalsolutions.com">
                     </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-medium">Category Scope (Strict Isolation)</label>
+                        <select name="category_scope" class="form-select">
+                            <option value="marketing_optin">Permission-Based Marketing (Opt-In)</option>
+                            <option value="cold_outreach">Cold B2B Outreach (Isolated Identity)</option>
+                            <option value="transactional">Transactional Only</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-medium">AWS SES Configuration Set (Optional)</label>
+                        <input type="text" name="ses_configuration_set" class="form-control font-monospace" placeholder="e.g. marketing-optin / marketing-outreach">
+                    </div>
                     <div class="mb-0">
                         <label class="form-label fw-medium">Custom Daily Cap Override (Optional)</label>
                         <input type="number" name="daily_cap_override" min="10" max="10000" class="form-control" placeholder="Leave blank to follow automatic Warm-Up Stage cap">
@@ -374,4 +454,60 @@
         </form>
     </div>
 </div>
+
+<!-- Modal: Domain Governance & SES Config Set -->
+<div class="modal fade" id="domainGovernanceModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <form method="POST" action="index.php?route=email_campaigns/domainGovernanceSave">
+            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+            <input type="hidden" name="domain_id" id="gov_domain_id" value="">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold"><i class="fa-solid fa-sliders text-primary me-2"></i>Domain Governance: <span id="gov_domain_label"></span></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold small">Authorized Category Scope</label>
+                        <select name="category_scope" id="gov_category_scope" class="form-select form-select-sm">
+                            <option value="marketing_optin">Permission-Based Marketing (marketing_optin)</option>
+                            <option value="cold_outreach">Cold B2B Outreach (cold_outreach)</option>
+                            <option value="transactional">Transactional Only (transactional)</option>
+                            <option value="all">Shared / All Categories (Not Recommended)</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold small">AWS SES Configuration Set</label>
+                        <input type="text" name="ses_configuration_set" id="gov_ses_config_set" class="form-control form-control-sm font-monospace" placeholder="marketing-optin / marketing-outreach / transactional-emails">
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold small">Custom MAIL FROM Subdomain</label>
+                        <input type="text" name="custom_mail_from_domain" id="gov_mail_from" class="form-control form-control-sm font-monospace" placeholder="e.g. bounce.yourdomain.com">
+                        <div class="form-text small">Requires SES MX + SPF TXT records on that subdomain. Raptor does not modify production DNS automatically.</div>
+                    </div>
+                    <div class="mb-0">
+                        <label class="form-label fw-semibold small">Daily Cap Override (Optional)</label>
+                        <input type="number" name="daily_limit_override" id="gov_daily_override" min="10" max="50000" class="form-control form-control-sm" placeholder="Leave blank for progressive warm-up schedule">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Save Policy</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+<script>
+function openDomainGovernanceModal(id, domName, scope, configSet, mailFrom, dailyCap) {
+    document.getElementById('gov_domain_id').value = id;
+    document.getElementById('gov_domain_label').textContent = domName;
+    document.getElementById('gov_category_scope').value = scope || 'marketing_optin';
+    document.getElementById('gov_ses_config_set').value = configSet || '';
+    document.getElementById('gov_mail_from').value = mailFrom || '';
+    document.getElementById('gov_daily_override').value = dailyCap || '';
+    var m = bootstrap.Modal.getOrCreateInstance(document.getElementById('domainGovernanceModal'));
+    m.show();
+}
+</script>
 

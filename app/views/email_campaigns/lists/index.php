@@ -92,8 +92,10 @@
                                 <td>
                                     <?php if ($l->is_internal): ?>
                                         <span class="badge bg-info-subtle text-info border border-info-subtle"><i class="fa-solid fa-building me-1"></i>Internal Corporate</span>
+                                    <?php elseif (($l->list_category ?? 'marketing_optin') === 'cold_outreach'): ?>
+                                        <span class="badge bg-warning-subtle text-warning border border-warning-subtle"><i class="fa-solid fa-handshake me-1"></i>Cold B2B Outreach</span>
                                     <?php else: ?>
-                                        <span class="badge bg-secondary-subtle text-secondary border">External / Marketing</span>
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle"><i class="fa-solid fa-shield-check me-1"></i>Opt-In Marketing</span>
                                     <?php endif; ?>
                                 </td>
                                 <td>
@@ -160,6 +162,14 @@
                     <div class="mb-3">
                         <label class="form-label small fw-semibold">Description</label>
                         <textarea name="description" rows="2" class="form-control" placeholder="Purpose and target audience of this list"></textarea>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">Audience Category Separation</label>
+                        <select name="list_category" class="form-select">
+                            <option value="marketing_optin">Permission-Based Marketing (Subscribed Opt-In)</option>
+                            <option value="cold_outreach">Cold B2B Outreach (Isolated Pool)</option>
+                        </select>
+                        <div class="form-text small">Prevents mixing cold B2B prospects into opt-in subscriber lists.</div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label small fw-semibold">Opt-in Compliance Mode</label>
