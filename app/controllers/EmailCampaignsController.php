@@ -669,7 +669,8 @@ class EmailCampaignsController extends Controller {
         $effectiveName    = !empty(trim((string)($_POST['from_name'] ?? ''))) ? trim($_POST['from_name']) : ($campaign->from_name ?? 'Axiora Global Solutions');
         $effectiveReplyTo = !empty(trim((string)($_POST['reply_to'] ?? ''))) ? trim($_POST['reply_to']) : ($campaign->reply_to ?? 'contacts@axioraglobalsolutions.com');
         $effectiveIntent  = trim((string)($_POST['communication_intent'] ?? ($campaign->communication_intent ?? 'promotional')));
-        $isPersonalStyle  = ($effectiveIntent === 'personal_style');
+        $isPersonalStyle  = ($effectiveIntent === 'personal_style')
+            || (class_exists('CampaignTemplate') && CampaignTemplate::isProtectedPersonalOutreach($effectiveSubject . ' ' . ($campaign->name ?? ''), $effectiveHtml));
 
         // Render sample merge tags for test preview
         $sampleContact = [

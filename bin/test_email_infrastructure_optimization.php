@@ -744,7 +744,7 @@ $eligOverCap = EmailRouterService::evaluateEligibility([
 ]);
 assertOpt($eligOverCap['eligible'] === false, 'Campaign daily_send_limit gate blocks excess sends cleanly');
 
-echo "[13/13] Testing Migration 0081 Formatting (Times New Roman, Auto-Wrap, Proper Bold for the 3 Emails Only)...\n";
+echo "[13/13] Testing Migration 0083 Clean Minimal Formatting & Protected Personal-Style Routing...\n";
 $db->exec("ALTER TABLE campaign_templates ADD COLUMN category TEXT");
 $db->exec("ALTER TABLE campaign_templates ADD COLUMN subject_default TEXT");
 $db->exec("ALTER TABLE campaign_templates ADD COLUMN html_content TEXT");
@@ -753,9 +753,9 @@ $db->exec("ALTER TABLE campaign_templates ADD COLUMN communication_intent TEXT")
 $db->exec("ALTER TABLE campaign_templates ADD COLUMN content_sha256 TEXT");
 $db->exec("INSERT INTO campaign_templates (name, category, subject_default, html_content, communication_intent) VALUES
     ('College B2B Collaboration Proposal (Axiora Pulse)', 'personal', 'Sub', '<body style=\"font-family: -apple-system, sans-serif;\"><p>Untouched</p></body>', 'personal_style'),
-    ('VNK Data Workshop Reg Mail Format', 'personal', 'Free Workshop', '<body style=\"font-family: Arial, sans-serif;\"><div style=\"width: 100%; padding: 8px 4px; font-size: 15px; line-height: 1.65; color: #1e293b;\"><p>Dear Founder</p></div></body>', 'personal_style')
+    ('VNK Data Workshop Reg Mail Format', 'personal', 'Personal Invitation: Startup & Business Session — From Idea Validation to Scale', '<head><style>.x{color:red !important;}</style></head><body style=\"font-family: Arial, sans-serif;\"><div style=\"width: 100%; padding: 8px 4px;\"><p>Dear Founder, Confirm Workshop Attendance</p></div></body>', 'promotional')
 ");
-require __DIR__ . '/../migrations/0081_format_three_outreach_templates_times_new_roman.php';
+require __DIR__ . '/../migrations/0083_restore_clean_times_new_roman_three_templates.php';
 
 $threeHtmls = [
     'College Webinar' => CampaignTemplate::getPersonalTemplateCollegeWebinar(),
@@ -764,13 +764,15 @@ $threeHtmls = [
 ];
 foreach ($threeHtmls as $lbl => $tHtml) {
     assertOpt(str_contains($tHtml, "'Times New Roman', Times, serif") && !str_contains($tHtml, 'Segoe UI') && !str_contains($tHtml, 'Arial'), "{$lbl} uses only Times New Roman serif stack");
-    assertOpt(str_contains($tHtml, 'overflow-wrap: break-word') && str_contains($tHtml, 'word-wrap: break-word') && str_contains($tHtml, 'box-sizing: border-box'), "{$lbl} includes responsive auto-wrap CSS");
+    assertOpt(str_contains($tHtml, 'overflow-wrap: break-word') && str_contains($tHtml, 'word-wrap: break-word'), "{$lbl} preserves fluid auto-wrap");
+    assertOpt(!str_contains($tHtml, '<style') && !str_contains($tHtml, '!important') && !str_contains($tHtml, '-webkit-text-size-adjust'), "{$lbl} avoids CSS stylesheet/!important bloat that triggers Gmail Promotions");
     assertOpt(str_contains($tHtml, '<strong>') && !str_contains($tHtml, 'font-weight: 600'), "{$lbl} uses proper <strong> bold tags");
 }
 $untouchedB2b = $db->query("SELECT html_content FROM campaign_templates WHERE name = 'College B2B Collaboration Proposal (Axiora Pulse)'")->fetchColumn();
-$vnkCustom = $db->query("SELECT html_content FROM campaign_templates WHERE name = 'VNK Data Workshop Reg Mail Format'")->fetchColumn();
+$vnkRow = $db->query("SELECT html_content, communication_intent FROM campaign_templates WHERE name = 'VNK Data Workshop Reg Mail Format'")->fetch(PDO::FETCH_OBJ);
 assertOpt(str_contains((string)$untouchedB2b, 'sans-serif'), '4th template left untouched ("these 3 mails only")');
-assertOpt(str_contains((string)$vnkCustom, 'Times New Roman') && str_contains((string)$vnkCustom, 'overflow-wrap: break-word'), 'Custom VNK Data Workshop row normalized to Times New Roman & auto-wrap');
+assertOpt($vnkRow && !str_contains($vnkRow->html_content, '<style') && $vnkRow->communication_intent === 'personal_style', 'Custom VNK row cleaned and locked to personal_style');
+assertOpt(CampaignTemplate::isProtectedPersonalOutreach('Webinar Proposal mail for Colleges', '<p>Validate Before You Build</p>'), 'Protected personal outreach detector identifies Webinar Proposal cleanly');
 
 echo "[14/14] Testing SesAdapter 554 Configuration Set Fallback & Migration 0082 Recovery...\n";
 SesAdapter::clearMissingConfigSetCache();

@@ -229,6 +229,10 @@ class CampaignBroadcast extends Model
         $htmlContent = $data['html_content'] ?? '';
         $plainTextContent = $data['plain_text_content'] ?? '';
 
+        if ($communicationIntent === 'promotional' && class_exists('CampaignTemplate') && CampaignTemplate::isProtectedPersonalOutreach($name . ' ' . $subjectA, $htmlContent)) {
+            $communicationIntent = 'personal_style';
+        }
+
         if (empty($name)) {
             throw new InvalidArgumentException('Campaign name is required');
         }
