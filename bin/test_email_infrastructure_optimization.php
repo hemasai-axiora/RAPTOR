@@ -782,6 +782,45 @@ require __DIR__ . '/../migrations/0086_human_compose_three_templates.php';
 $wsAfter86 = $db->query("SELECT subject_default, html_content FROM campaign_templates WHERE name = 'VNK Data Workshop Reg Mail Format'")->fetch(PDO::FETCH_OBJ);
 assertOpt($wsAfter86 && $wsAfter86->subject_default === "Notes on this week's startup & business discussion" && str_contains($wsAfter86->html_content, 'Times New Roman') && !str_contains($wsAfter86->html_content, '<!DOCTYPE'), 'Migration 0086 updates custom VNK Workshop format cleanly with native human-compose Times New Roman HTML');
 
+echo "[15/15] Testing Explicit Open & Click Tracking on Personal-Style Outreach Campaigns...\n";
+$trackedCampId = $bModel->saveCampaign([
+    'name' => 'Tracked Workshop Personal',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'news@optin.axiora.test',
+    'list_id' => $optinListId,
+    'subject_a' => "Notes on this week's startup & business discussion",
+    'html_content' => CampaignTemplate::getPersonalTemplateWorkshopInviteWithBothLinks(),
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+    'track_opens' => 1,
+    'track_clicks' => 1,
+], 1);
+require __DIR__ . '/../migrations/0087_enable_open_click_tracking_preserve_personal.php';
+$trackedCampObj = $bModel->getById($trackedCampId);
+assertOpt($trackedCampObj && (int)$trackedCampObj->track_opens === 1 && (int)$trackedCampObj->track_clicks === 1 && $trackedCampObj->communication_intent === 'personal_style', 'Explicit track_opens=1 & track_clicks=1 saved alongside personal_style intent');
+
+$db->exec("UPDATE campaigns_broadcast SET status = 'paused' WHERE campaign_id != {$trackedCampId}");
+$launchTracked = $bModel->launchCampaign($trackedCampId, 1);
+$db->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now', '-5 minutes') WHERE state_id = 1");
+$db->exec("UPDATE campaign_domain_dispatch_state SET last_dispatched_at = datetime('now', '-5 minutes')");
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '-10 seconds') WHERE campaign_id = {$trackedCampId}");
+
+TestInfraMockAdapter::reset();
+TestInfraMockAdapter::$overrideResult = null;
+MailerFactory::setAdapter(new TestInfraMockAdapter());
+$trackedDispatch = EmailQueueService::processBatch(1, 5, 'worker_tracked_test');
+$trackedMsgs = TestInfraMockAdapter::getDispatchedMessages();
+$trackedHtml = $trackedMsgs[0]['html'] ?? '';
+$trackedHeaders = $trackedMsgs[0]['headers'] ?? [];
+assertOpt(
+    ($trackedDispatch['sent'] ?? 0) === 1
+    && str_contains($trackedHtml, 'campaign_tracking/open')
+    && str_contains($trackedHtml, 'campaign_tracking/click')
+    && !str_contains($trackedHtml, 'display:none')
+    && !isset($trackedHeaders['List-Unsubscribe']),
+    'Explicitly tracked personal_style email injects non-hidden open pixel & click tracking while keeping List-Unsubscribe omitted'
+);
+
 echo "[14/14] Testing SesAdapter 554 Configuration Set Fallback & Migration 0082 Recovery...\n";
 SesAdapter::clearMissingConfigSetCache();
 $sesCalls = [];

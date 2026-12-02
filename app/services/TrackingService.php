@@ -122,7 +122,7 @@ class TrackingService {
         // 2. Inject 1x1 transparent open tracking pixel right before </body> or at the end
         if ($trackOpens) {
             $pixelUrl = self::buildPixelUrl($token);
-            $pixelTag = '<img src="' . htmlspecialchars($pixelUrl) . '" width="1" height="1" border="0" style="display:none;width:1px;height:1px;border:0;" alt="" />';
+            $pixelTag = '<img src="' . htmlspecialchars($pixelUrl) . '" width="1" height="1" border="0" style="width:1px;height:1px;border:0;" alt="" />';
 
             if (stripos($trackedHtml, '</body>') !== false) {
                 $trackedHtml = str_ireplace('</body>', $pixelTag . '</body>', $trackedHtml);

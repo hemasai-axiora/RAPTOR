@@ -732,9 +732,9 @@ class EmailQueueService {
             $isPersonalStyle = ($intent === 'personal_style');
             $isOperational = ($intent === 'operational');
 
-            $trackOpens = isset($item->track_opens) ? (bool)$item->track_opens : true;
-            $trackClicks = isset($item->track_clicks) ? (bool)$item->track_clicks : true;
-            if (!$isPersonalStyle && ($trackOpens || $trackClicks)) {
+            $trackOpens = isset($item->track_opens) ? (bool)$item->track_opens : (!$isPersonalStyle);
+            $trackClicks = isset($item->track_clicks) ? (bool)$item->track_clicks : (!$isPersonalStyle);
+            if ($trackOpens || $trackClicks) {
                 $renderedHtml = TrackingService::injectTracking($renderedHtml, $unsubToken, $trackOpens, $trackClicks);
             }
 
