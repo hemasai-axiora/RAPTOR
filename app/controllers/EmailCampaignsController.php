@@ -191,6 +191,27 @@ class EmailCampaignsController extends Controller {
         $this->redirect('index.php?route=email_campaigns/domains');
     }
 
+    public function senderPoolCapSave() {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect('index.php?route=email_campaigns/domains');
+            return;
+        }
+        $this->validateCsrf();
+
+        $senderId = (int)($_POST['sender_id'] ?? 0);
+        $rawCap = trim((string)($_POST['daily_cap_override'] ?? ''));
+        $capOverride = ($rawCap !== '') ? (int)$rawCap : null;
+
+        if ($senderId > 0 && $this->domainModel->updatePoolSenderDailyCap($senderId, $capOverride)) {
+            $_SESSION['flash_success'] = $capOverride !== null
+                ? 'Sender daily quota override updated to ' . number_format(max(10, min(50000, $capOverride))) . '/day.'
+                : 'Sender daily quota reset to automatic progressive warm-up stage cap.';
+        } else {
+            $_SESSION['flash_error'] = 'Failed to update sender daily quota override.';
+        }
+        $this->redirect('index.php?route=email_campaigns/domains');
+    }
+
     public function domainGovernanceSave() {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             $this->redirect('index.php?route=email_campaigns/domains');
@@ -581,7 +602,12 @@ class EmailCampaignsController extends Controller {
         }
 
         try {
-            $campaignId = $this->campaignModel->saveCampaign($_POST, (int)($_SESSION['user_id'] ?? 0));
+            $userId = (int)($_SESSION['user_id'] ?? 0);
+            $campaignId = $this->campaignModel->saveCampaign($_POST, $userId);
+            if (!empty($_POST['launch_after_save'])) {
+                $this->executeAndRedirectLaunch($campaignId, $userId);
+                return;
+            }
             $_SESSION['flash_success'] = 'Campaign draft saved successfully.';
             $this->redirect('index.php?route=email_campaigns/campaignEdit&id=' . $campaignId);
         } catch (Throwable $e) {
@@ -789,32 +815,36 @@ class EmailCampaignsController extends Controller {
         }
 
         $campaignId = (int)($_POST['campaign_id'] ?? 0);
-        $res = $this->campaignModel->launchCampaign($campaignId, (int)($_SESSION['user_id'] ?? 0));
+        $userId = (int)($_SESSION['user_id'] ?? 0);
+        $this->executeAndRedirectLaunch($campaignId, $userId);
+    }
+
+    /**
+     * Launch a campaign and immediately attempt the first eligible queue batch dispatch.
+     */
+    private function executeAndRedirectLaunch(int $campaignId, int $userId): void {
+        $res = $this->campaignModel->launchCampaign($campaignId, $userId);
 
         if ($res['success']) {
-            // Process the first queued item immediately if the global 120s window is open
-            // Subsequent queued items are spaced 120 seconds apart according to scheduled_at
+            // Process the first queued item immediately if the dispatch window is open
             $batchResult = EmailQueueService::processBatch(1, 1);
             $dispatchedCount = (int)($batchResult['sent'] ?? 0);
             $failedCount = (int)($batchResult['failed'] ?? 0);
-            $throttledCount = (int)($batchResult['throttled'] ?? 0);
             $lastErr = $batchResult['last_error'] ?? ($batchResult['error'] ?? null);
 
             if ($dispatchedCount > 0 && $failedCount === 0) {
-                $_SESSION['flash_success'] = "Campaign verified & launched! 1st message dispatched safely via SMTP/SES. Remaining recipients are scheduled with strict 120s pacing.";
+                $_SESSION['flash_success'] = "Campaign verified & launched! 1st message dispatched safely via SMTP/SES. Remaining recipients are scheduled with category pacing.";
             } elseif ($dispatchedCount > 0 && $failedCount > 0) {
                 $errNote = $lastErr ? " (Provider message: {$lastErr})" : "";
                 $_SESSION['flash_warning'] = "Campaign launched with partial delivery: {$dispatchedCount} message(s) dispatched, but {$failedCount} deferred/rejected by provider{$errNote}. Review Deliverability Health.";
             } elseif ($failedCount === 0 && empty($batchResult['error'])) {
-                // Global 120s scheduler throttled immediate dispatch or scheduled behind an active queue slot
                 $waitSec = (int)($batchResult['wait_seconds'] ?? 0);
                 if ($waitSec <= 0 && class_exists('MarketingSchedulerService')) {
                     $waitSec = MarketingSchedulerService::getSecondsUntilNextDispatch();
                 }
                 $waitNote = $waitSec > 0 ? " ({$waitSec}s remaining until next dispatch)" : "";
-                $_SESSION['flash_success'] = "Campaign verified & queued! Global 120-second scheduler is active{$waitNote} — emails will dispatch automatically in 120s intervals.";
+                $_SESSION['flash_success'] = "Campaign verified & queued! Controlled scheduler is active{$waitNote} — emails will dispatch automatically.";
             } else {
-                // 0 dispatched and an actual SMTP/provider failure occurred
                 $errNote = $lastErr ? ": {$lastErr}" : " - recipient messages rejected or deferred by provider";
                 $_SESSION['flash_error'] = "Campaign was launched, but email dispatch failed{$errNote}. Please verify your SMTP credentials in Settings > Marketing SMTP.";
             }
@@ -1657,7 +1687,8 @@ PROMPT;
                 'consent_ip' => $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1',
                 'custom_fields' => $customFields,
                 'list_ids' => $listIds,
-                'tag_ids' => $tagIds
+                'tag_ids' => $tagIds,
+                'allow_resubscribe' => (($_POST['status'] ?? '') === 'subscribed')
             ]);
 
             CampaignAudit::log((int)($_SESSION['user_id'] ?? 0), 'contact.saved', 'contact', $contactId, [

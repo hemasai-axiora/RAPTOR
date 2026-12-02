@@ -864,6 +864,68 @@ $q554After = $db->query("SELECT status, attempts, last_error FROM campaign_email
 assertOpt($q554After && $q554After->status === 'pending' && (int)$q554After->attempts === 0 && $q554After->last_error === null, 'Migration 0082 re-queues items failed from 554 Configuration Set error');
 SesAdapter::clearMissingConfigSetCache();
 
+echo "[16/16] Testing Audience Reachability Diagnostics & Un-Suppress Restoration...\n";
+$noAudienceCampId = $bModel->saveCampaign([
+    'name' => 'No Audience Test',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'news@optin.axiora.test',
+    'subject_a' => 'Checking Missing Audience Diagnostic',
+    'html_content' => '<p>Hello team, sharing a quick note regarding this week session schedule.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$noAudienceRes = $bModel->launchCampaign($noAudienceCampId, 1);
+assertOpt($noAudienceRes['success'] === false && str_contains($noAudienceRes['error'] ?? '', 'no Subscriber List or Dynamic Segment'), 'Launch gives clear diagnostic when no list or segment is attached');
+
+$restoreListId = $listModel->createList('Restore Reachability Test', 'Test list', false, 'single', 1, EmailRouterService::CATEGORY_MARKETING_OPTIN);
+$restoreEmail = 'restore.check@example.com';
+$restoreContactModel = new CampaignContact();
+$restoreContactModel->upsertContact([
+    'email' => $restoreEmail,
+    'first_name' => 'Restore',
+    'last_name' => 'User',
+    'status' => 'subscribed',
+    'consent_type' => 'explicit_optin',
+    'consent_source' => 'webform',
+    'verification_status' => 'syntax_valid',
+    'list_ids' => [$restoreListId]
+]);
+$supModel->suppress($restoreEmail, 'unsubscribe', 'Accidental test unsub');
+$restoreCampId = $bModel->saveCampaign([
+    'name' => 'Suppressed Diagnostic Test',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'news@optin.axiora.test',
+    'list_id' => $restoreListId,
+    'subject_a' => 'Hello Restore Session Update',
+    'html_content' => '<p>Hello Restore, sharing quick details regarding your upcoming session.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$blockedBySupRes = $bModel->launchCampaign($restoreCampId, 1);
+assertOpt($blockedBySupRes['success'] === false && str_contains($blockedBySupRes['error'] ?? '', '1 unsubscribed'), 'Launch reports exact contact status count when all members in list are unsubscribed/suppressed');
+
+$supModel->remove($restoreEmail);
+$restoredLaunchRes = $bModel->launchCampaign($restoreCampId, 1);
+assertOpt(($restoredLaunchRes['success'] ?? false) === true && ($restoredLaunchRes['queued_count'] ?? 0) === 1, 'Removing address from Global Suppression restores subscribed/active state so campaign launches cleanly');
+
+echo "[17/17] Testing Mid-Day Daily Cap Override & Migration 0088 (100 -> 1100)...\n";
+$domModel->createDomain('axioraglobalsolutions.in', 'raptor', false);
+$axDom = $domModel->getByName('axioraglobalsolutions.in');
+$axDomId = (int)$axDom->domain_id;
+$axSenderId = $domModel->addPoolSender('contacts@axioraglobalsolutions.in', 'Axiora Global Solutions', 'contacts@axioraglobalsolutions.com', 100);
+$todayStr = date('Y-m-d');
+$db->exec("DELETE FROM campaign_warmup_schedules WHERE domain_id = {$axDomId}");
+$db->exec("INSERT INTO campaign_warmup_schedules (domain_id, current_stage, daily_cap, sent_today, date_stamp) VALUES ({$axDomId}, 2, 100, 100, '{$todayStr}')");
+assertOpt(WarmupScheduleService::canSend('axioraglobalsolutions.in') === false, 'Domain at 100/100 initially reports exhausted daily quota');
+
+require __DIR__ . '/../migrations/0088_set_axiora_daily_cap_1100.php';
+$status1100 = WarmupScheduleService::getDailyStatus('axioraglobalsolutions.in');
+assertOpt($status1100['daily_cap'] === 1100 && $status1100['remaining_today'] === 1000 && WarmupScheduleService::canSend('axioraglobalsolutions.in') === true, 'Migration 0088 & mid-day override raise axioraglobalsolutions.in daily cap from 100 to 1100');
+
+$domModel->updatePoolSenderDailyCap($axSenderId, 1500);
+$status1500 = WarmupScheduleService::getDailyStatus('axioraglobalsolutions.in');
+assertOpt($status1500['daily_cap'] === 1500 && $status1500['remaining_today'] === 1400, 'updatePoolSenderDailyCap dynamically updates active daily cap immediately');
+
 echo "\n====================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";

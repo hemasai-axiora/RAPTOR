@@ -100,14 +100,19 @@ class CampaignContact extends Model {
 
         // Check if email is already in the global suppression list
         $suppressionModel = new CampaignSuppression();
-        if ($suppressionModel->isSuppressed($email)) {
+        $isSuppressed = $suppressionModel->isSuppressed($email);
+        if ($isSuppressed) {
             $status = self::STATUS_SUPPRESSED;
         }
+        $allowResubscribe = !$isSuppressed && !empty($data['allow_resubscribe']) && ($status === self::STATUS_SUBSCRIBED);
 
         $db = Database::getInstance()->getConnection();
         $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
 
         if ($driver === 'sqlite') {
+            $statusExpr = $allowResubscribe
+                ? 'excluded.status'
+                : 'CASE WHEN status = "suppressed" OR status = "unsubscribed" THEN status ELSE excluded.status END';
             $sql = 'INSERT INTO campaign_contacts 
                     (email, first_name, last_name, company_name, custom_fields, status, source, consent_type, consent_timestamp, consent_ip, consent_notes, is_role_account, is_disposable)
                     VALUES 
@@ -117,11 +122,14 @@ class CampaignContact extends Model {
                         last_name = COALESCE(NULLIF(excluded.last_name, ""), last_name),
                         company_name = COALESCE(NULLIF(excluded.company_name, ""), company_name),
                         custom_fields = COALESCE(excluded.custom_fields, custom_fields),
-                        status = CASE WHEN status = "suppressed" OR status = "unsubscribed" THEN status ELSE excluded.status END,
+                        status = ' . $statusExpr . ',
                         is_role_account = excluded.is_role_account,
                         is_disposable = excluded.is_disposable,
                         updated_at = datetime("now")';
         } else {
+            $statusExpr = $allowResubscribe
+                ? 'VALUES(status)'
+                : 'IF(status = "suppressed" OR status = "unsubscribed", status, VALUES(status))';
             $sql = 'INSERT INTO campaign_contacts 
                     (email, first_name, last_name, company_name, custom_fields, status, source, consent_type, consent_timestamp, consent_ip, consent_notes, is_role_account, is_disposable)
                     VALUES 
@@ -131,7 +139,7 @@ class CampaignContact extends Model {
                         last_name = COALESCE(NULLIF(VALUES(last_name), ""), last_name),
                         company_name = COALESCE(NULLIF(VALUES(company_name), ""), company_name),
                         custom_fields = COALESCE(VALUES(custom_fields), custom_fields),
-                        status = IF(status = "suppressed" OR status = "unsubscribed", status, VALUES(status)),
+                        status = ' . $statusExpr . ',
                         is_role_account = VALUES(is_role_account),
                         is_disposable = VALUES(is_disposable),
                         updated_at = NOW()';
@@ -178,7 +186,7 @@ class CampaignContact extends Model {
 
         // Assign to lists if requested
         if (!empty($data['list_ids']) && is_array($data['list_ids'])) {
-            $this->syncLists($contactId, $data['list_ids']);
+            $this->syncLists($contactId, $data['list_ids'], $allowResubscribe);
         }
 
         // Assign tags if requested
@@ -321,13 +329,20 @@ class CampaignContact extends Model {
         return $this->resultSet() ?: [];
     }
 
-    public function syncLists(int $contactId, array $listIds): void {
+    public function syncLists(int $contactId, array $listIds, bool $reactivateUnsubscribed = false): void {
         $db = Database::getInstance()->getConnection();
         $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
         $insertIgnore = ($driver === 'sqlite') ? 'INSERT OR IGNORE' : 'INSERT IGNORE';
         $stmt = $db->prepare("{$insertIgnore} INTO campaign_list_contacts (list_id, contact_id, status) VALUES (:lid, :cid, 'active')");
+        $reactivateStmt = $reactivateUnsubscribed
+            ? $db->prepare("UPDATE campaign_list_contacts SET status = 'active', unsubscribed_at = NULL WHERE list_id = :lid AND contact_id = :cid")
+            : null;
         foreach ($listIds as $lid) {
-            $stmt->execute([':lid' => (int)$lid, ':cid' => $contactId]);
+            $intLid = (int)$lid;
+            $stmt->execute([':lid' => $intLid, ':cid' => $contactId]);
+            if ($reactivateStmt) {
+                $reactivateStmt->execute([':lid' => $intLid, ':cid' => $contactId]);
+            }
         }
     }
 

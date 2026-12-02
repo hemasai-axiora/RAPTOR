@@ -323,16 +323,70 @@ class CampaignDomain extends Model {
                                       custom_mail_from_domain = :mf,
                                       daily_limit_override = :dlim
                                   WHERE domain_id = :id");
-            return $stmt->execute([
+            $ok = $stmt->execute([
                 ':scope' => $scope,
                 ':cset'  => $configSet ?: null,
                 ':mf'    => $customMailFrom ?: null,
                 ':dlim'  => $dailyLimit,
                 ':id'    => $domainId
             ]);
+            if ($ok && $dailyLimit !== null) {
+                $this->syncDailyCapForDomain($db, $domainId, $dailyLimit);
+            }
+            return $ok;
         } catch (Throwable $e) {
             return false;
         }
+    }
+
+    /**
+     * Update a pool sender's custom daily cap override and immediately sync domain/warmup quota.
+     */
+    public function updatePoolSenderDailyCap(int $senderId, ?int $dailyCapOverride): bool {
+        $db = Database::getInstance()->getConnection();
+        $cleanCap = ($dailyCapOverride !== null && $dailyCapOverride > 0) ? max(10, min(50000, $dailyCapOverride)) : null;
+        try {
+            $rowStmt = $db->prepare('SELECT domain_id, domain_name FROM campaign_sender_pool WHERE sender_id = :id LIMIT 1');
+            $rowStmt->execute([':id' => $senderId]);
+            $sender = $rowStmt->fetch(PDO::FETCH_OBJ);
+            if (!$sender) {
+                return false;
+            }
+
+            $uStmt = $db->prepare('UPDATE campaign_sender_pool SET daily_cap_override = :cap WHERE sender_id = :id');
+            $uStmt->execute([':cap' => $cleanCap, ':id' => $senderId]);
+
+            $domainId = !empty($sender->domain_id) ? (int)$sender->domain_id : 0;
+            if ($domainId <= 0 && !empty($sender->domain_name)) {
+                $dStmt = $db->prepare('SELECT domain_id FROM campaign_domains WHERE LOWER(domain_name) = :dom LIMIT 1');
+                $dStmt->execute([':dom' => strtolower(trim((string)$sender->domain_name))]);
+                $domainId = (int)($dStmt->fetchColumn() ?: 0);
+            }
+            if ($domainId > 0) {
+                try {
+                    $db->prepare('UPDATE campaign_domains SET daily_limit_override = :cap WHERE domain_id = :did')
+                       ->execute([':cap' => $cleanCap, ':did' => $domainId]);
+                } catch (Throwable $e) {}
+                if ($cleanCap !== null) {
+                    $this->syncDailyCapForDomain($db, $domainId, $cleanCap);
+                }
+            }
+            return true;
+        } catch (Throwable $e) {
+            return false;
+        }
+    }
+
+    private function syncDailyCapForDomain(PDO $db, int $domainId, int $dailyCap): void {
+        try {
+            $today = date('Y-m-d');
+            $db->prepare('UPDATE campaign_warmup_schedules SET daily_cap = :cap WHERE domain_id = :did AND date_stamp = :today')
+               ->execute([':cap' => $dailyCap, ':did' => $domainId, ':today' => $today]);
+        } catch (Throwable $e) {}
+        try {
+            $db->prepare('UPDATE campaign_sender_pool SET daily_cap_override = :cap WHERE domain_id = :did')
+               ->execute([':cap' => $dailyCap, ':did' => $domainId]);
+        } catch (Throwable $e) {}
     }
 
     public function quarantineDomain(string $domainName, string $reason): void {

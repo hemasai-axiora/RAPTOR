@@ -27,6 +27,7 @@
     <form method="POST" action="index.php?route=email_campaigns/campaignSave" id="campaign-form">
         <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
         <input type="hidden" name="template_id" id="camp_template_id" value="<?php echo htmlspecialchars((string)($campaign->template_id ?? '')); ?>">
+        <input type="hidden" name="launch_after_save" id="launch_after_save" value="0">
         <?php if ($campaign): ?>
             <input type="hidden" name="campaign_id" value="<?php echo $campaign->campaign_id; ?>">
         <?php endif; ?>
@@ -299,9 +300,9 @@
                                 <label class="form-label small fw-semibold">Select Subscriber List</label>
                                 <select name="list_id" id="audience_list" class="form-select">
                                     <option value="">-- None / Use Dynamic Segment --</option>
-                                    <option value="-1" <?php echo (($campaign->list_id ?? 0) == -1) ? 'selected' : ''; ?>>★ All Active Subscribers (Broadcast to All Contacts)</option>
+                                    <option value="-1" data-count="-1" <?php echo (($campaign->list_id ?? 0) == -1) ? 'selected' : ''; ?>>★ All Active Subscribers (Broadcast to All Contacts)</option>
                                     <?php foreach ($lists as $l): ?>
-                                        <option value="<?php echo $l->list_id; ?>" <?php echo (($campaign->list_id ?? 0) == $l->list_id) ? 'selected' : ''; ?>>
+                                        <option value="<?php echo $l->list_id; ?>" data-count="<?php echo (int)$l->active_subscribers; ?>" <?php echo (($campaign->list_id ?? 0) == $l->list_id) ? 'selected' : ''; ?>>
                                             <?php echo htmlspecialchars($l->name); ?> (<?php echo number_format($l->active_subscribers); ?> subscribers)
                                         </option>
                                     <?php endforeach; ?>
@@ -318,6 +319,7 @@
                                     <?php endforeach; ?>
                                 </select>
                             </div>
+                            <div class="col-12" id="audience-reach-hint"></div>
                         </div>
                     </div>
                 </div>
@@ -549,7 +551,7 @@
                         </div>
 
                         <div class="d-grid gap-2">
-                            <button type="submit" class="btn btn-primary shadow-sm"><i class="fa-solid fa-floppy-disk me-2"></i>Save Draft</button>
+                            <button type="submit" class="btn btn-primary shadow-sm" onclick="var l=document.getElementById('launch_after_save'); if(l) l.value='0';"><i class="fa-solid fa-floppy-disk me-2"></i>Save Draft</button>
 
                             <?php if ($campaign && in_array($campaign->status, ['draft', 'needs_review'])): ?>
                                 <button type="button" class="btn btn-outline-success shadow-sm" id="btn-approve-snapshot" data-campaign-id="<?php echo $campaign->campaign_id; ?>">
@@ -557,9 +559,9 @@
                                 </button>
                             <?php endif; ?>
 
-                            <?php if ($campaign && in_array($campaign->status, ['draft', 'approved', 'scheduled'])): ?>
-                                <button type="button" class="btn btn-success shadow-sm" id="btn-launch-campaign" data-campaign-id="<?php echo $campaign->campaign_id; ?>">
-                                    <i class="fa-solid fa-rocket me-2"></i>Verify & Launch Campaign
+                            <?php if (!$campaign || in_array($campaign->status, ['draft', 'approved', 'scheduled', 'failed'])): ?>
+                                <button type="button" class="btn btn-success shadow-sm" id="btn-launch-campaign" data-campaign-id="<?php echo $campaign->campaign_id ?? 0; ?>">
+                                    <i class="fa-solid fa-rocket me-2"></i><?php echo $campaign ? 'Verify & Launch Campaign' : 'Save & Launch Campaign'; ?>
                                 </button>
                             <?php endif; ?>
 
@@ -1693,13 +1695,83 @@ ${bodyContent}
         });
     }
 
-    // Launch Campaign Trigger
+    // Mutual exclusivity + live subscriber feedback for Target Audience selection
+    const audienceListEl = document.getElementById('audience_list');
+    const audienceSegEl  = document.getElementById('audience_segment');
+    const audienceHintEl = document.getElementById('audience-reach-hint');
+
+    function updateAudienceHint() {
+        if (!audienceHintEl) return;
+        const listVal = audienceListEl ? audienceListEl.value : '';
+        const segVal  = audienceSegEl ? audienceSegEl.value : '';
+        if (!listVal && !segVal) {
+            audienceHintEl.innerHTML = '<div class="small text-warning-emphasis bg-warning-subtle border border-warning-subtle rounded px-3 py-2"><i class="fa-solid fa-triangle-exclamation me-1"></i>No target audience selected yet. Choose a Subscriber List or Dynamic Segment before launching.</div>';
+            return;
+        }
+        if (listVal && audienceListEl) {
+            const opt = audienceListEl.options[audienceListEl.selectedIndex];
+            const cnt = opt ? parseInt(opt.getAttribute('data-count') || '0', 10) : 0;
+            if (listVal === '-1') {
+                audienceHintEl.innerHTML = '<div class="small text-success bg-success-subtle border border-success-subtle rounded px-3 py-2"><i class="fa-solid fa-users me-1"></i>Targeting all subscribed non-suppressed contacts across your workspace.</div>';
+            } else if (cnt <= 0) {
+                audienceHintEl.innerHTML = '<div class="small text-danger bg-danger-subtle border border-danger-subtle rounded px-3 py-2"><i class="fa-solid fa-circle-exclamation me-1"></i>Selected list currently shows <strong>0 active subscribers</strong>. Add/import contacts or check Global Suppression before launching.</div>';
+            } else {
+                audienceHintEl.innerHTML = '<div class="small text-success bg-success-subtle border border-success-subtle rounded px-3 py-2"><i class="fa-solid fa-circle-check me-1"></i>Selected list has <strong>' + cnt.toLocaleString() + ' active subscriber(s)</strong> (globally suppressed addresses will be excluded automatically).</div>';
+            }
+            return;
+        }
+        if (segVal) {
+            audienceHintEl.innerHTML = '<div class="small text-info-emphasis bg-info-subtle border border-info-subtle rounded px-3 py-2"><i class="fa-solid fa-filter me-1"></i>Dynamic segment active — matching subscribed contacts will be evaluated at launch.</div>';
+        }
+    }
+
+    if (audienceListEl) {
+        audienceListEl.addEventListener('change', function() {
+            if (this.value && audienceSegEl) audienceSegEl.value = '';
+            updateAudienceHint();
+        });
+    }
+    if (audienceSegEl) {
+        audienceSegEl.addEventListener('change', function() {
+            if (this.value && audienceListEl) audienceListEl.value = '';
+            updateAudienceHint();
+        });
+    }
+    updateAudienceHint();
+
+    // Launch Campaign Trigger: always persist current form fields (audience, tracking, content) before launching
     const btnLaunch = document.getElementById('btn-launch-campaign');
     if (btnLaunch) {
         btnLaunch.addEventListener('click', function() {
+            const listVal = audienceListEl ? audienceListEl.value : '';
+            const segVal  = audienceSegEl ? audienceSegEl.value : '';
+            if (!listVal && !segVal) {
+                if (audienceListEl) audienceListEl.focus();
+                alert('Please select a Target Subscriber List or Dynamic Segment before launching.');
+                return;
+            }
+            if (htmlArea && !htmlArea.value.trim() && plainArea && plainArea.value.trim()) {
+                htmlArea.value = convertRawTextToEmailHtml(plainArea.value);
+                updateCampPreview();
+            }
+            if (htmlArea && !htmlArea.value.trim()) {
+                alert('Please enter email content or load a template before launching.');
+                return;
+            }
             ensureComplianceFooter();
-            if (confirm('Launch this campaign? The pre-send deliverability checklist will be verified and messages will be queued for worker dispatch.')) {
-                document.getElementById('launch-form').submit();
+            if (confirm('Save changes and launch this campaign? The pre-send deliverability checklist will be verified and messages will be queued for worker dispatch.')) {
+                const launchFlag = document.getElementById('launch_after_save');
+                if (launchFlag && campaignFormEl) {
+                    launchFlag.value = '1';
+                    if (typeof campaignFormEl.requestSubmit === 'function') {
+                        campaignFormEl.requestSubmit();
+                    } else {
+                        campaignFormEl.submit();
+                    }
+                } else {
+                    const launchForm = document.getElementById('launch-form');
+                    if (launchForm) launchForm.submit();
+                }
             }
         });
     }
