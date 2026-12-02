@@ -726,6 +726,9 @@ class EmailQueueService {
             $renderedSubject = CampaignTemplate::renderMergeTags($subject, $contactData, $context);
 
             $intent = $item->communication_intent ?? 'promotional';
+            if ($intent !== 'personal_style' && class_exists('CampaignTemplate') && CampaignTemplate::isProtectedPersonalOutreach(($item->campaign_name ?? '') . ' ' . $renderedSubject, $renderedHtml)) {
+                $intent = 'personal_style';
+            }
             $isPersonalStyle = ($intent === 'personal_style');
             $isOperational = ($intent === 'operational');
 
