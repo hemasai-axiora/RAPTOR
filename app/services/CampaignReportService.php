@@ -931,7 +931,10 @@ class CampaignReportService {
                 $now = time();
                 if (!$row || (strtotime((string)$row->expires_at . ' UTC') ?: strtotime((string)$row->expires_at)) <= $now) {
                     $exp = gmdate('Y-m-d H:i:s', $now + $windowSeconds);
-                    $up = $db->prepare("INSERT OR REPLACE INTO rate_limits (bucket_key, hit_count, window_start, expires_at) VALUES (:k, 1, :ws, :exp)");
+                    $upSql = ($driver === 'sqlite')
+                        ? "INSERT OR REPLACE INTO rate_limits (bucket_key, hit_count, window_start, expires_at) VALUES (:k, 1, :ws, :exp)"
+                        : "INSERT INTO rate_limits (bucket_key, hit_count, window_start, expires_at) VALUES (:k, 1, :ws, :exp) ON DUPLICATE KEY UPDATE hit_count = 1, window_start = VALUES(window_start), expires_at = VALUES(expires_at)";
+                    $up = $db->prepare($upSql);
                     $up->execute([':k' => $key, ':ws' => gmdate('Y-m-d H:i:s', $now), ':exp' => $exp]);
                     return true;
                 }
