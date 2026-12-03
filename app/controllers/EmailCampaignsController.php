@@ -73,16 +73,40 @@ class EmailCampaignsController extends Controller {
 
         $metrics = CampaignAnalyticsService::getSummaryMetrics($campaignId);
         $domainBreakdown = CampaignAnalyticsService::getDomainBreakdown($campaignId);
+        $corporateBreakdown = CampaignAnalyticsService::getCorporateDomainBreakdown($campaignId, 50);
         $topLinks = CampaignAnalyticsService::getTopClickedLinks($campaignId, 10);
         $sesEvents = CampaignAnalyticsService::getSesEventBreakdown($campaignId, 168);
         $domainStats = CampaignAnalyticsService::getDomainSendingStats(168);
         $postmasterMetrics = CampaignAnalyticsService::getPostmasterMetrics(14);
         $queueHealth = CampaignAnalyticsService::getQueueHealthSummary();
-        $sesQuota = class_exists('EmailRouterService') ? EmailRouterService::getSesQuotaStatus() : null;
+        $sesQuota = null;
+        if (class_exists('EmailRouterService')) {
+            try {
+                $sesQuota = EmailRouterService::getSesQuotaStatus();
+            } catch (Throwable $e) {
+                error_log('[EmailCampaignsController::analytics] SES quota check failed: ' . $e->getMessage());
+                $sesQuota = ['quota_available' => false, 'error' => $e->getMessage()];
+            }
+        }
 
         $selectedCampaign = null;
         if ($campaignId > 0) {
             $selectedCampaign = $this->campaignModel->getById($campaignId);
+        }
+
+        if (!class_exists('CampaignAnalyticsV2Service') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAnalyticsV2Service.php')) {
+            require_once APPROOT . '/services/CampaignAnalyticsV2Service.php';
+        }
+        $v2Enabled = class_exists('CampaignAnalyticsV2Service') && CampaignAnalyticsV2Service::isV2Enabled();
+        $v2Data = null;
+        $v2Filters = [
+            'from_date' => trim((string)($_GET['from_date'] ?? '')),
+            'to_date' => trim((string)($_GET['to_date'] ?? '')),
+            'recip_filter' => trim((string)($_GET['recip_filter'] ?? 'all')),
+            'recip_page' => max(1, (int)($_GET['recip_page'] ?? 1)),
+        ];
+        if ($v2Enabled) {
+            $v2Data = CampaignAnalyticsV2Service::getV2DashboardData($campaignId, $selectedCampaign, $metrics, $v2Filters);
         }
 
         $data = [
@@ -93,12 +117,16 @@ class EmailCampaignsController extends Controller {
             'selected_campaign' => $selectedCampaign,
             'metrics' => $metrics,
             'domain_breakdown' => $domainBreakdown,
+            'corporate_breakdown' => $corporateBreakdown,
             'top_links' => $topLinks,
             'ses_events' => $sesEvents,
             'domain_stats' => $domainStats,
             'postmaster_metrics' => $postmasterMetrics,
             'queue_health' => $queueHealth,
-            'ses_quota' => $sesQuota
+            'ses_quota' => $sesQuota,
+            'analytics_v2_enabled' => $v2Enabled,
+            'v2_data' => $v2Data,
+            'v2_filters' => $v2Filters
         ];
 
         $this->viewWithLayout('email_campaigns/analytics/index', 'main', $data);
@@ -112,6 +140,30 @@ class EmailCampaignsController extends Controller {
         header('Content-Type: text/csv');
         header('Content-Disposition: attachment; filename="' . $filename . '"');
         echo $csv;
+        exit();
+    }
+
+    public function analyticsSectionExport() {
+        if (!class_exists('CampaignAnalyticsV2Service') || !CampaignAnalyticsV2Service::isV2Enabled()) {
+            http_response_code(404);
+            echo 'Analytics V2 feature flag is disabled.';
+            exit();
+        }
+        $campaignId = !empty($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : null;
+        $section = trim((string)($_GET['section'] ?? 'recipients'));
+        $allowed = ['recipients', 'links', 'domains', 'corporate', 'timeseries'];
+        if (!in_array($section, $allowed, true)) {
+            $section = 'recipients';
+        }
+        $filters = [
+            'from_date' => trim((string)($_GET['from_date'] ?? '')),
+            'to_date' => trim((string)($_GET['to_date'] ?? '')),
+            'recip_filter' => trim((string)($_GET['recip_filter'] ?? 'all')),
+        ];
+        $res = CampaignAnalyticsV2Service::exportSectionCsv($section, $campaignId, $filters);
+        header('Content-Type: text/csv');
+        header('Content-Disposition: attachment; filename="' . $res['filename'] . '"');
+        echo $res['csv'];
         exit();
     }
 

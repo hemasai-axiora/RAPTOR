@@ -58,17 +58,38 @@ class CampaignAnalyticsService {
         $complaintRate = $sent > 0 ? round(($complained / $sent) * 100, 3) : 0.0;
 
         // Apple Mail Privacy Protection (MPP) proxy opens count
-        $mppSql = "SELECT COUNT(*) as mpp_count FROM campaign_email_events WHERE event_type = 'open' AND payload_json LIKE '%\"is_mpp\":true%'";
-        if ($campaignId > 0) {
-            $mppSql .= ' AND campaign_id = ' . (int)$campaignId;
-        }
-        $mppStmt = $db->query($mppSql);
-        $mppRow = $mppStmt ? $mppStmt->fetch(PDO::FETCH_ASSOC) : [];
-        $mppOpens = (int)($mppRow['mpp_count'] ?? 0);
+        $mppOpens = 0;
+        try {
+            $mppSql = "SELECT COUNT(*) as mpp_count FROM campaign_email_events WHERE event_type = 'open' AND payload_json LIKE '%\"is_mpp\":true%'";
+            if ($campaignId > 0) {
+                $mppSql .= ' AND campaign_id = ' . (int)$campaignId;
+            }
+            $mppStmt = $db->query($mppSql);
+            $mppRow = $mppStmt ? $mppStmt->fetch(PDO::FETCH_ASSOC) : [];
+            $mppOpens = (int)($mppRow['mpp_count'] ?? 0);
+        } catch (Throwable $e) {}
+
+        // Queued & failed counts read strictly from indexed campaign_recipients without touching active send queue
+        $queuedCount = 0;
+        $failedCount = 0;
+        try {
+            $rfWhere = ($campaignId > 0) ? ('WHERE campaign_id = ' . (int)$campaignId . ' ') : '';
+            $rfStmt = $db->query("SELECT status, COUNT(*) as cnt FROM campaign_recipients {$rfWhere}GROUP BY status");
+            foreach ($rfStmt ? $rfStmt->fetchAll(PDO::FETCH_ASSOC) : [] as $rfRow) {
+                $st = strtolower((string)($rfRow['status'] ?? ''));
+                if ($st === 'queued' || $st === 'pending') {
+                    $queuedCount += (int)$rfRow['cnt'];
+                } elseif ($st === 'failed') {
+                    $failedCount += (int)$rfRow['cnt'];
+                }
+            }
+        } catch (Throwable $e) {}
 
         return [
             'sent' => $sent,
             'delivered' => $delivered,
+            'queued' => $queuedCount,
+            'failed' => $failedCount,
             'opened' => $opened,
             'clicked' => $clicked,
             'bounced' => $bounced,
@@ -88,12 +109,13 @@ class CampaignAnalyticsService {
 
     /**
      * Domain Family Breakdown (Gmail, Outlook, Yahoo, Corporate)
+     * Note: Dispatched ('sent') counts actually sent recipients only, excluding pending/queued/unsent failed rows.
      */
     public static function getDomainBreakdown(?int $campaignId = null): array {
         $db = Database::getInstance()->getConnection();
         $where = ($campaignId > 0) ? 'WHERE r.campaign_id = ' . (int)$campaignId : '';
 
-        $sql = "SELECT r.email, r.status, r.open_count, r.click_count 
+        $sql = "SELECT r.email, r.status, r.sent_at, r.open_count, r.click_count 
                 FROM campaign_recipients r {$where}";
         $stmt = $db->query($sql);
         $rows = $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
@@ -106,34 +128,96 @@ class CampaignAnalyticsService {
         ];
 
         foreach ($rows as $r) {
-            $email = strtolower($r['email']);
-            $domain = substr(strrchr($email, "@"), 1);
+            $email = strtolower((string)($r['email'] ?? ''));
+            $domain = substr(strrchr($email, "@") ?: '', 1);
 
-            $family = 'Corporate / Other';
-            if (in_array($domain, ['gmail.com', 'googlemail.com'], true)) {
-                $family = 'Gmail / Google';
-            } elseif (in_array($domain, ['outlook.com', 'hotmail.com', 'live.com', 'msn.com'], true)) {
-                $family = 'Microsoft / Outlook';
-            } elseif (in_array($domain, ['yahoo.com', 'ymail.com', 'myyahoo.com', 'aol.com'], true)) {
-                $family = 'Yahoo / AOL';
+            $family = self::classifyDomainFamily($domain);
+            $status = strtolower((string)($r['status'] ?? ''));
+            $wasSent = in_array($status, ['sent', 'delivered', 'bounced', 'complained'], true) || !empty($r['sent_at']);
+
+            if ($wasSent) {
+                $families[$family]['sent']++;
             }
-
-            $families[$family]['sent']++;
-            if ($r['status'] === 'delivered' || $r['status'] === 'sent') {
+            if ($status === 'delivered' || $status === 'sent') {
                 $families[$family]['delivered']++;
             }
-            if ((int)$r['open_count'] > 0) {
+            if ((int)($r['open_count'] ?? 0) > 0) {
                 $families[$family]['opened']++;
             }
-            if ((int)$r['click_count'] > 0) {
+            if ((int)($r['click_count'] ?? 0) > 0) {
                 $families[$family]['clicked']++;
             }
-            if ($r['status'] === 'bounced') {
+            if ($status === 'bounced') {
                 $families[$family]['bounced']++;
             }
         }
 
         return $families;
+    }
+
+    /**
+     * Classify recipient email domain into ESP provider family.
+     */
+    public static function classifyDomainFamily(string $domain): string {
+        $d = strtolower(trim($domain));
+        if (in_array($d, ['gmail.com', 'googlemail.com'], true)) {
+            return 'Gmail / Google';
+        }
+        if (in_array($d, ['outlook.com', 'hotmail.com', 'live.com', 'msn.com'], true)) {
+            return 'Microsoft / Outlook';
+        }
+        if (in_array($d, ['yahoo.com', 'ymail.com', 'myyahoo.com', 'aol.com'], true)) {
+            return 'Yahoo / AOL';
+        }
+        return 'Corporate / Other';
+    }
+
+    /**
+     * Breakdown of "Corporate / Other" recipients grouped by exact domain (SELECT-only, capped by LIMIT).
+     */
+    public static function getCorporateDomainBreakdown(?int $campaignId = null, int $limit = 50): array {
+        $db = Database::getInstance()->getConnection();
+        $where = ($campaignId > 0) ? 'WHERE r.campaign_id = ' . (int)$campaignId : '';
+
+        $sql = "SELECT r.email, r.status, r.sent_at, r.open_count, r.click_count
+                FROM campaign_recipients r {$where}";
+        $stmt = $db->query($sql);
+        $rows = $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
+
+        $byDomain = [];
+        foreach ($rows as $r) {
+            $email = strtolower(trim((string)($r['email'] ?? '')));
+            $domain = substr(strrchr($email, "@") ?: '', 1);
+            if ($domain === '' || self::classifyDomainFamily($domain) !== 'Corporate / Other') {
+                continue;
+            }
+            if (!isset($byDomain[$domain])) {
+                $byDomain[$domain] = ['domain' => $domain, 'sent' => 0, 'delivered' => 0, 'opened' => 0, 'clicked' => 0, 'bounced' => 0];
+            }
+            $status = strtolower((string)($r['status'] ?? ''));
+            $wasSent = in_array($status, ['sent', 'delivered', 'bounced', 'complained'], true) || !empty($r['sent_at']);
+            if ($wasSent) {
+                $byDomain[$domain]['sent']++;
+            }
+            if ($status === 'delivered' || $status === 'sent') {
+                $byDomain[$domain]['delivered']++;
+            }
+            if ((int)($r['open_count'] ?? 0) > 0) {
+                $byDomain[$domain]['opened']++;
+            }
+            if ((int)($r['click_count'] ?? 0) > 0) {
+                $byDomain[$domain]['clicked']++;
+            }
+            if ($status === 'bounced') {
+                $byDomain[$domain]['bounced']++;
+            }
+        }
+
+        uasort($byDomain, static function (array $a, array $b): int {
+            return ($b['sent'] <=> $a['sent']) ?: ($b['opened'] <=> $a['opened']) ?: strcmp($a['domain'], $b['domain']);
+        });
+
+        return array_slice(array_values($byDomain), 0, max(1, $limit));
     }
 
     /**

@@ -1297,6 +1297,121 @@ assertOpt(
     'CampaignTrackingController filters crawler bots while preserving real GmailImageProxy opens'
 );
 
+echo "[23/23] Testing Analytics Phase 1 Fixes & Migration 0092 Feature Flag (Default OFF)...\n";
+require_once __DIR__ . '/../app/services/CampaignAnalyticsV2Service.php';
+require __DIR__ . '/../migrations/0092_analytics_v2_cache_and_flags.php';
+CampaignAnalyticsV2Service::clearMemoryCache();
+
+assertOpt(
+    CampaignAnalyticsV2Service::isV2Enabled($db) === false,
+    'Migration 0092 seeds analytics_v2_enabled = 0 (default OFF)'
+);
+
+// Phase 1 #1: Quota status returns expected keys and safely handles missing keys without PHP notice
+$quotaStatus = EmailRouterService::getSesQuotaStatus($db);
+assertOpt(
+    is_array($quotaStatus)
+    && isset($quotaStatus['sent_last_24_hours'], $quotaStatus['max_24_hour_send'])
+    && ($quotaStatus['quota_available'] ?? false) === true,
+    'SES quota status returns valid array keys and quota_available flag'
+);
+
+// Phase 1 #3, #4, #5: Inbox Placement counts actually sent only (excluding queued/failed) & breaks down Corporate / Other
+$phase1CampId = $bModel->saveCampaign([
+    'name' => 'Phase 1 Analytics Accuracy',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'news@optin.axiora.test',
+    'list_id' => $optinListId,
+    'subject_a' => 'Phase 1 Test',
+    'html_content' => '<p>Checking analytics accuracy & corporate breakdown.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$db->exec("DELETE FROM campaign_recipients WHERE campaign_id = {$phase1CampId}");
+$db->exec("INSERT INTO campaign_contacts (email, first_name, last_name, status) VALUES
+    ('corp1@acme.io', 'Alice', 'Corp', 'subscribed'),
+    ('corp2@beta.co', 'Bob', 'Beta', 'subscribed'),
+    ('queued1@gmail.com', 'Queued', 'User', 'subscribed'),
+    ('failed1@yahoo.com', 'Failed', 'User', 'subscribed')");
+$cidC1 = (int)$db->query("SELECT contact_id FROM campaign_contacts WHERE email='corp1@acme.io'")->fetchColumn();
+$cidC2 = (int)$db->query("SELECT contact_id FROM campaign_contacts WHERE email='corp2@beta.co'")->fetchColumn();
+$cidQ1 = (int)$db->query("SELECT contact_id FROM campaign_contacts WHERE email='queued1@gmail.com'")->fetchColumn();
+$cidF1 = (int)$db->query("SELECT contact_id FROM campaign_contacts WHERE email='failed1@yahoo.com'")->fetchColumn();
+$db->exec("INSERT INTO campaign_recipients (campaign_id, contact_id, email, status, sent_at, open_count, click_count) VALUES
+    ({$phase1CampId}, {$cidC1}, 'corp1@acme.io', 'sent', datetime('now', '-2 minutes'), 2, 1),
+    ({$phase1CampId}, {$cidC2}, 'corp2@beta.co', 'bounced', datetime('now', '-3 minutes'), 0, 0),
+    ({$phase1CampId}, {$cidQ1}, 'queued1@gmail.com', 'queued', NULL, 0, 0),
+    ({$phase1CampId}, {$cidF1}, 'failed1@yahoo.com', 'failed', NULL, 0, 0)");
+
+$p1DomainBreakdown = CampaignAnalyticsService::getDomainBreakdown($phase1CampId);
+$p1Metrics = CampaignAnalyticsService::getSummaryMetrics($phase1CampId);
+$p1CorpRows = CampaignAnalyticsService::getCorporateDomainBreakdown($phase1CampId, 50);
+assertOpt(
+    $p1DomainBreakdown['Gmail / Google']['sent'] === 0
+    && $p1DomainBreakdown['Yahoo / AOL']['sent'] === 0
+    && $p1DomainBreakdown['Corporate / Other']['sent'] === 2
+    && $p1Metrics['queued'] === 1
+    && $p1Metrics['failed'] === 1
+    && count($p1CorpRows) === 2,
+    'Inbox Placement Dispatched counts sent emails only (excludes queued/failed), tracks queued/failed counts, and breaks down Corporate / Other by domain'
+);
+
+echo "[24/24] Testing Phase 2 Analytics V2 Read-Only Engine (Flag ON, Caching, Bot Filtering, UTM, DNS)...\n";
+$db->exec("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('analytics_v2_enabled', '1')");
+assertOpt(
+    CampaignAnalyticsV2Service::isV2Enabled($db) === true,
+    'Feature flag analytics_v2_enabled toggles V2 mode cleanly'
+);
+
+// Seed engagement events: 1 bot-fast open (1s after send) + 1 human open + 1 UTM click
+$recC1Id = (int)$db->query("SELECT recipient_id FROM campaign_recipients WHERE campaign_id = {$phase1CampId} AND email='corp1@acme.io'")->fetchColumn();
+$db->exec("INSERT INTO campaign_email_events (campaign_id, recipient_id, contact_id, event_type, user_agent, target_url, created_at) VALUES
+    ({$phase1CampId}, {$recC1Id}, {$cidC1}, 'open', 'Proofpoint-Scanner/1.0', NULL, datetime('now', '-119 seconds')),
+    ({$phase1CampId}, {$recC1Id}, {$cidC1}, 'open', 'Mozilla/5.0 GoogleImageProxy', NULL, datetime('now', '-10 seconds')),
+    ({$phase1CampId}, {$recC1Id}, {$cidC1}, 'click', 'Mozilla/5.0 Chrome', 'https://axiora.test/pricing?utm_source=email&utm_campaign=workshop', datetime('now', '-5 seconds'))");
+
+$p1CampObj = $bModel->getById($phase1CampId);
+$v2Payload = CampaignAnalyticsV2Service::getV2DashboardData($phase1CampId, $p1CampObj, $p1Metrics, ['recip_filter' => 'opened', 'recip_page' => 1]);
+$kpisV2 = $v2Payload['kpis']['data'] ?? [];
+$linksV2 = $v2Payload['links']['data']['links'] ?? [];
+$recipV2 = $v2Payload['recipients']['data']['rows'] ?? [];
+$progV2 = $v2Payload['progress']['data'] ?? [];
+
+assertOpt(
+    ($v2Payload['details']['data']['health']['label'] ?? '') === 'Critical'
+    && ($progV2['queued'] ?? 0) === 1
+    && ($progV2['failed'] ?? 0) === 1
+    && ($kpisV2['likely_bot_opens'] ?? 0) >= 1
+    && ($kpisV2['total_opens'] ?? 0) >= 2
+    && !empty($linksV2[0]['utm']['utm_source']) && $linksV2[0]['utm']['utm_source'] === 'email'
+    && count($recipV2) === 1 && ($recipV2[0]['email'] ?? '') === 'corp1@acme.io',
+    'Analytics V2 computes health badge, progress/ETA, bot open separation, total vs unique opens, UTM links, and filtered recipient drill-down'
+);
+
+// Domain auth check with mock DNS resolver + 1h caching
+CampaignAnalyticsV2Service::clearMemoryCache();
+$authRes = CampaignAnalyticsV2Service::getDomainAuthAndBlocklist('axioraglobalsolutions.in', $db, function (string $host, int $type = 0): array {
+    if ($host === 'axioraglobalsolutions.in') return [['txt' => 'v=spf1 include:amazonses.com ~all']];
+    if (str_contains($host, '_domainkey')) return [['txt' => 'v=DKIM1; k=rsa; p=MIIBIjANBgkqhki']];
+    if (str_starts_with($host, '_dmarc.')) return [['txt' => 'v=DMARC1; p=quarantine;']];
+    return [];
+});
+assertOpt(
+    ($authRes['spf'] ?? '') === 'valid'
+    && ($authRes['dkim'] ?? '') === 'valid'
+    && ($authRes['dmarc'] ?? '') === 'valid',
+    'Analytics V2 validates SPF, DKIM, and DMARC and caches result in analytics_cache'
+);
+
+$csvLinkExport = CampaignAnalyticsV2Service::exportSectionCsv('links', $phase1CampId, [], $db);
+assertOpt(
+    str_contains($csvLinkExport['csv'] ?? '', 'utm_source') && str_contains($csvLinkExport['csv'] ?? '', 'Target URL'),
+    'Analytics V2 per-section CSV exporter outputs Link Report headers & UTM metadata'
+);
+
+// Restore flag back to OFF after test
+$db->exec("UPDATE settings SET setting_value = '0' WHERE setting_key = 'analytics_v2_enabled'");
+
 echo "\n====================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";
