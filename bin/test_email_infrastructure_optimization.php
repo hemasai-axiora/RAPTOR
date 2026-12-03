@@ -2130,6 +2130,142 @@ assertOpt(
     'Existing-list save blocks cross-category and internal lists, adds only non-duplicate contacts, and prevents duplicate inserts on repeat saves'
 );
 
+echo "[30/30] Testing Phase 3 Item 6: Duplicate Campaign (Draft Reset, Zero Stats/Recipients, Settings Preserved, Category Isolation, Audit)...\n";
+$dupSrcId = $bModel->saveCampaign([
+    'name'                      => 'Dup Source Broadcast',
+    'subject_a'                 => 'Dup Subject A',
+    'subject_b'                 => 'Dup Subject B',
+    'ab_split_percent'          => 20,
+    'ab_winner_metric'          => 'clicks',
+    'preheader'                 => 'Dup Preview Snippet',
+    'from_name'                 => 'Axiora Outreach',
+    'from_email'                => 'grow@axioraglobalsolutions.in',
+    'reply_to'                  => 'reply@axioraglobalsolutions.in',
+    'list_id'                   => $slSrcListId,
+    'template_id'               => 1,
+    'html_content'              => '<p>Hello <a href="https://example.test">link</a> | <a href="{{unsubscribe_url}}">Unsubscribe</a> Axiora Global Solutions, Hyderabad, India</p>',
+    'communication_intent'      => 'promotional',
+    'campaign_category'         => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'is_warmup_enabled'         => 1,
+    'send_interval_seconds'     => 60,
+    'use_domain_rotation'       => 1,
+    'sender_pool_emails'        => ['grow@axioraglobalsolutions.in', 'growth@axioraglobalsolutions.in'],
+    'daily_send_limit'          => 450,
+    'bounce_pause_threshold'    => 3.5,
+    'complaint_pause_threshold' => 0.25,
+    'track_opens'               => 1,
+    'track_clicks'              => 0,
+], 1);
+$db->exec("UPDATE campaigns_broadcast
+           SET status = 'completed',
+               scheduled_at = '2026-12-01 09:00:00',
+               started_at = '2026-12-01 09:01:00',
+               completed_at = '2026-12-01 10:00:00',
+               total_recipients = 25,
+               sent_count = 24,
+               delivered_count = 23,
+               bounced_count = 1,
+               complained_count = 1,
+               unsubscribed_count = 2,
+               pre_send_checklist_passed = 1
+           WHERE campaign_id = {$dupSrcId}");
+$dupSrcRow = $bModel->getById($dupSrcId);
+
+// Seed recipient & queue rows on source campaign to prove NONE get copied
+$db->prepare("INSERT INTO campaign_recipients (campaign_id, contact_id, email, status, unsubscribe_token) VALUES (:cid, :ctid, 'src_r@example.test', 'delivered', 'tok_dup_src_1')")
+   ->execute([':cid' => $dupSrcId, ':ctid' => $eOpenHuman['contact_id']]);
+$srcRecipId = (int)$db->lastInsertId();
+$db->prepare("INSERT INTO campaign_email_queue (campaign_id, recipient_id, status) VALUES (:cid, :rid, 'sent')")
+   ->execute([':cid' => $dupSrcId, ':rid' => $srcRecipId]);
+
+$dupPrev = CampaignAnalyticsV3Service::getDuplicateCampaignPreview($dupSrcId, $db);
+TestInfraMockAdapter::reset();
+$dupRes = CampaignAnalyticsV3Service::duplicateSelectedCampaign($dupSrcId, null, 1, $db);
+$dupNewId = (int)($dupRes['new_campaign_id'] ?? 0);
+$dupNewRow = $dupNewId > 0 ? $bModel->getById($dupNewId) : null;
+$dupSrcAfter = $bModel->getById($dupSrcId);
+$dupNewRecips = $dupNewId > 0 ? (int)$db->query("SELECT COUNT(*) FROM campaign_recipients WHERE campaign_id = {$dupNewId}")->fetchColumn() : -1;
+$dupNewQueue = $dupNewId > 0 ? (int)$db->query("SELECT COUNT(*) FROM campaign_email_queue WHERE campaign_id = {$dupNewId}")->fetchColumn() : -1;
+$auditDup = CampaignAnalyticsV3Service::getAuditLogPage(['campaign_id' => $dupSrcId, 'action' => 'duplicated'], 1, 10, $db);
+
+assertOpt(
+    $dupPrev['success'] === true
+    && $dupPrev['suggested_name'] === 'Dup Source Broadcast Copy'
+    && $dupRes['success'] === true
+    && $dupNewId > 0 && $dupNewId !== $dupSrcId
+    && count(TestInfraMockAdapter::getDispatchedMessages()) === 0
+    && $dupNewRow !== null
+    && $dupNewRow->campaign_code !== $dupSrcRow->campaign_code
+    && $dupNewRow->name === 'Dup Source Broadcast Copy'
+    && $dupNewRow->status === 'draft'
+    && $dupNewRow->scheduled_at === null && $dupNewRow->started_at === null && $dupNewRow->completed_at === null
+    && (int)$dupNewRow->total_recipients === 0 && (int)$dupNewRow->sent_count === 0
+    && (int)$dupNewRow->delivered_count === 0 && (int)$dupNewRow->bounced_count === 0
+    && (int)$dupNewRow->complained_count === 0 && (int)$dupNewRow->unsubscribed_count === 0
+    && $dupNewRow->subject_a === 'Dup Subject A' && $dupNewRow->subject_b === 'Dup Subject B'
+    && $dupNewRow->from_name === 'Axiora Outreach' && $dupNewRow->from_email === 'grow@axioraglobalsolutions.in'
+    && (int)$dupNewRow->list_id === $slSrcListId && (int)$dupNewRow->template_id === 1
+    && (int)$dupNewRow->send_interval_seconds === 60
+    && (int)$dupNewRow->use_domain_rotation === 1
+    && (int)$dupNewRow->track_opens === 1 && (int)$dupNewRow->track_clicks === 0
+    && $dupNewRow->campaign_category === EmailRouterService::CATEGORY_MARKETING_OPTIN
+    && $dupNewRecips === 0 && $dupNewQueue === 0
+    && $dupSrcAfter->status === 'completed' && (int)$dupSrcAfter->sent_count === 24
+    && count($auditDup['rows']) === 1
+    && (int)$auditDup['rows'][0]['entity_id'] === $dupNewId,
+    'Duplicate creates Draft copy with Copy suffix, preserves config & isolation, zeroes stats/schedules/recipients, leaves original intact, and logs audit entry'
+);
+
+// Duplicate Cold Outreach (active sending) and Cancelled campaigns + confirm admin can edit the duplicated draft
+$coldActiveId = $bModel->saveCampaign([
+    'name' => 'Cold Active Broadcast',
+    'from_name' => 'Axiora Cold',
+    'from_email' => 'outreach@cold.axiora.test',
+    'list_id' => $slColdListId,
+    'subject_a' => 'Cold Subject',
+    'html_content' => '<p>Quick question {{first_name}}.</p>',
+    'communication_intent' => 'personal_style',
+    'campaign_category' => EmailRouterService::CATEGORY_COLD_OUTREACH,
+    'send_interval_seconds' => 150,
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'sending', sent_count = 5 WHERE campaign_id = {$coldActiveId}");
+
+$coldDupRes = CampaignAnalyticsV3Service::duplicateSelectedCampaign($coldActiveId, null, 1, $db);
+$coldDupRow = !empty($coldDupRes['new_campaign_id']) ? $bModel->getById((int)$coldDupRes['new_campaign_id']) : null;
+$coldSrcAfter = $bModel->getById($coldActiveId);
+$cancelDupRes = CampaignAnalyticsV3Service::duplicateSelectedCampaign($cancelTargetId, 'Cancelled Twin Copy', 1, $db);
+$cancelDupRow = !empty($cancelDupRes['new_campaign_id']) ? $bModel->getById((int)$cancelDupRes['new_campaign_id']) : null;
+$badDupRes = CampaignAnalyticsV3Service::duplicateSelectedCampaign(999999, null, 1, $db);
+
+// Verify admin can edit the duplicated draft before launching
+$bModel->saveCampaign([
+    'campaign_id' => $dupNewId,
+    'name'        => 'Dup Source Broadcast Edited',
+    'subject_a'   => 'Edited Subject Line Ready',
+    'from_name'   => 'Axiora Outreach',
+    'from_email'  => 'grow@axioraglobalsolutions.in',
+    'list_id'     => $slSrcListId,
+    'html_content'=> '<p>Updated draft content <a href="{{unsubscribe_url}}">Unsubscribe</a> Axiora Global Solutions, Hyderabad, India</p>',
+], 1);
+$editedDupRow = $bModel->getById($dupNewId);
+
+assertOpt(
+    $coldDupRes['success'] === true
+    && $coldDupRow !== null && $coldDupRow->status === 'draft'
+    && $coldDupRow->campaign_category === EmailRouterService::CATEGORY_COLD_OUTREACH
+    && $coldSrcAfter->status === 'sending' && (int)$coldSrcAfter->sent_count === 5,
+    'Duplicate supports Active Cold Outreach campaign, preserves cold_outreach isolation, and leaves source Sending intact'
+);
+assertOpt(
+    $cancelDupRes['success'] === true && $cancelDupRow !== null && $cancelDupRow->status === 'draft' && $cancelDupRow->name === 'Cancelled Twin Copy'
+    && $badDupRes['success'] === false,
+    'Duplicate supports Cancelled campaign with custom Copy name and rejects non-existent campaign cleanly'
+);
+assertOpt(
+    $editedDupRow->name === 'Dup Source Broadcast Edited' && $editedDupRow->subject_a === 'Edited Subject Line Ready' && $editedDupRow->status === 'draft',
+    'Admins can edit the duplicated Draft campaign before launching'
+);
+
 // Restore V3 flag OFF at end of tests
 $db->exec("UPDATE settings SET setting_value = '0' WHERE setting_key = 'analytics_v3_actions_enabled'");
 

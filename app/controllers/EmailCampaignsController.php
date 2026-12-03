@@ -417,6 +417,54 @@ class EmailCampaignsController extends Controller {
         $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
     }
 
+    /**
+     * AJAX preview returning campaign settings that will be cloned into a fresh Draft.
+     */
+    public function analyticsDuplicatePreview() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        header('Content-Type: application/json');
+        $campaignId = (int)($_GET['campaign_id'] ?? 0);
+        echo json_encode(CampaignAnalyticsV3Service::getDuplicateCampaignPreview($campaignId));
+        exit();
+    }
+
+    /**
+     * V3 Action: Duplicate campaign (`draft`, `queued`, `sending`, `paused`, `scheduled`, `completed`, `failed`, `cancelled`)
+     * into a brand-new Draft with zero stats/recipients copied, then redirect to campaignEdit for review.
+     */
+    public function analyticsDuplicateCampaign() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+
+        $campaignId = (int)($_POST['campaign_id'] ?? 0);
+        $newName = isset($_POST['new_name']) ? (string)$_POST['new_name'] : null;
+        $returnTo = trim((string)($_POST['return_to'] ?? 'analytics'));
+
+        $res = CampaignAnalyticsV3Service::duplicateSelectedCampaign(
+            $campaignId,
+            $newName,
+            (int)($_SESSION['user_id'] ?? 0)
+        );
+        if (!empty($res['success']) && !empty($res['new_campaign_id'])) {
+            $_SESSION['flash_success'] = (string)$res['message'];
+            $this->redirect('index.php?route=email_campaigns/campaignEdit&id=' . (int)$res['new_campaign_id']);
+            return;
+        }
+
+        $_SESSION['flash_error'] = (string)($res['error'] ?? 'Unable to duplicate campaign.');
+        if ($returnTo === 'campaigns') {
+            $this->redirect('index.php?route=email_campaigns/campaigns');
+        } else {
+            $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
+        }
+    }
+
     public function analyticsExport() {
         $campaignId = !empty($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : null;
         $csv = CampaignAnalyticsService::exportAnalyticsCsv($campaignId);
@@ -866,6 +914,14 @@ class EmailCampaignsController extends Controller {
             ? MarketingSchedulerService::getGlobalMonitoringData()
             : [];
 
+        $v3Enabled = false;
+        if (!class_exists('CampaignAnalyticsV3Service') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAnalyticsV3Service.php')) {
+            require_once APPROOT . '/services/CampaignAnalyticsV3Service.php';
+        }
+        if (class_exists('CampaignAnalyticsV3Service')) {
+            $v3Enabled = CampaignAnalyticsV3Service::isV3Enabled();
+        }
+
         $data = [
             'title' => 'Email Campaigns & Broadcasts | Raptor CRM',
             'active_tab' => 'email_campaigns_broadcasts',
@@ -875,7 +931,8 @@ class EmailCampaignsController extends Controller {
             'total_count' => $totalCount,
             'current_page' => $page,
             'total_pages' => $totalPages,
-            'filters' => $filters
+            'filters' => $filters,
+            'analytics_v3_enabled' => $v3Enabled
         ];
 
         $this->viewWithLayout('email_campaigns/campaigns/index', 'main', $data);

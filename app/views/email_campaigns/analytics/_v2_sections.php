@@ -124,6 +124,11 @@ $sesRep       = $sesRepPanel['data'] ?? [];
                         <i class="fa-solid fa-address-book me-1"></i>Save Openers / Clickers
                     </button>
                 <?php endif; ?>
+                <button type="button" class="btn btn-sm btn-outline-secondary fw-semibold v3-open-dup-btn"
+                        data-campaign-id="<?php echo (int)$details['campaign_id']; ?>"
+                        data-campaign-name="<?php echo htmlspecialchars((string)$details['name']); ?>">
+                    <i class="fa-solid fa-copy me-1"></i>Duplicate Campaign
+                </button>
                 <?php if (in_array($cStat, ['draft', 'scheduled', 'queued', 'sending', 'paused'], true)): ?>
                     <button type="button" class="btn btn-sm btn-outline-danger fw-semibold v3-open-action-btn"
                             data-action-type="cancel"
@@ -899,6 +904,46 @@ $sesRep       = $sesRepPanel['data'] ?? [];
         </form>
     </div>
 </div>
+
+<!-- Item 6: Duplicate Campaign Modal -->
+<div class="modal fade" id="v3DuplicateModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <form method="POST" action="index.php?route=email_campaigns/analyticsDuplicateCampaign">
+            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+            <input type="hidden" name="campaign_id" id="v3-dup-cid" value="">
+            <input type="hidden" name="return_to" value="analytics">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold text-primary"><i class="fa-solid fa-copy me-2"></i>Duplicate Campaign: <span id="v3-dup-cname"></span></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body small">
+                    <div id="v3-dup-loading" class="text-muted py-3 text-center">Loading campaign configuration...</div>
+                    <div id="v3-dup-error" class="alert alert-danger py-2 d-none"></div>
+                    <div id="v3-dup-content" class="d-none">
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold" for="v3-dup-new-name">New Draft Campaign Name <span class="text-danger">*</span></label>
+                            <input type="text" name="new_name" id="v3-dup-new-name" class="form-control form-control-sm" required maxlength="150">
+                        </div>
+                        <ul class="list-group list-group-flush border rounded mb-3">
+                            <li class="list-group-item py-1.5 d-flex justify-content-between"><span class="text-muted">Subject</span><strong id="v3-dup-subj" class="text-truncate ms-2" style="max-width:260px;"></strong></li>
+                            <li class="list-group-item py-1.5 d-flex justify-content-between"><span class="text-muted">Sender</span><strong id="v3-dup-sender"></strong></li>
+                            <li class="list-group-item py-1.5 d-flex justify-content-between"><span class="text-muted">Audience</span><strong id="v3-dup-aud"></strong></li>
+                            <li class="list-group-item py-1.5 d-flex justify-content-between"><span class="text-muted">Category &amp; Pacing</span><strong id="v3-dup-cat"></strong></li>
+                        </ul>
+                        <div class="alert alert-info py-2 mb-0">
+                            <i class="fa-solid fa-shield-check me-1"></i>Creates a clean <strong>Draft</strong> copy with a new Campaign ID. Historical recipient rows, stats, queued items, and schedules are NOT copied. Redirects to the editor so you can review before launching.
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" id="v3-dup-submit-btn" class="btn btn-sm btn-primary fw-semibold" disabled>Create Draft Copy &amp; Edit</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
 <?php endif; ?>
 
 <script>
@@ -1517,6 +1562,59 @@ document.addEventListener('DOMContentLoaded', function() {
             updateSlSubmitState();
         });
     }
+
+    // Item 6: Duplicate Campaign Modal Logic
+    const dupModalEl = document.getElementById('v3DuplicateModal');
+    const dupSubmitBtn = document.getElementById('v3-dup-submit-btn');
+    const dupNewNameInput = document.getElementById('v3-dup-new-name');
+    document.querySelectorAll('.v3-open-dup-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            const cid = this.getAttribute('data-campaign-id');
+            const cname = this.getAttribute('data-campaign-name') || '';
+            if (!dupModalEl || !window.bootstrap) return;
+
+            document.getElementById('v3-dup-cid').value = cid;
+            document.getElementById('v3-dup-cname').textContent = cname;
+            const loadEl = document.getElementById('v3-dup-loading');
+            const errEl = document.getElementById('v3-dup-error');
+            const contentEl = document.getElementById('v3-dup-content');
+            if (loadEl) loadEl.classList.remove('d-none');
+            if (errEl) errEl.classList.add('d-none');
+            if (contentEl) contentEl.classList.add('d-none');
+            if (dupSubmitBtn) dupSubmitBtn.disabled = true;
+
+            new bootstrap.Modal(dupModalEl).show();
+
+            fetch('index.php?route=email_campaigns/analyticsDuplicatePreview&campaign_id=' + encodeURIComponent(cid))
+                .then(r => r.json())
+                .then(res => {
+                    if (loadEl) loadEl.classList.add('d-none');
+                    if (!res || !res.success) {
+                        if (errEl) {
+                            errEl.textContent = (res && res.error) ? res.error : 'Unable to load duplicate preview.';
+                            errEl.classList.remove('d-none');
+                        }
+                        return;
+                    }
+                    if (contentEl) contentEl.classList.remove('d-none');
+                    if (dupNewNameInput) dupNewNameInput.value = String(res.suggested_name || (cname + ' Copy'));
+                    document.getElementById('v3-dup-subj').textContent = String(res.subject_a || '(none)');
+                    document.getElementById('v3-dup-sender').textContent = String((res.from_name || '') + ' <' + (res.from_email || '') + '>');
+                    document.getElementById('v3-dup-aud').textContent = String(res.audience_label || 'None');
+                    document.getElementById('v3-dup-cat').textContent = String(res.campaign_category || 'marketing_optin')
+                        + ' • ' + String(res.send_interval_seconds || 120) + 's pacing'
+                        + (res.use_domain_rotation ? ' • Pool Rotation' : '');
+                    if (dupSubmitBtn) dupSubmitBtn.disabled = false;
+                })
+                .catch(function() {
+                    if (loadEl) loadEl.classList.add('d-none');
+                    if (errEl) {
+                        errEl.textContent = 'Network error while loading campaign details.';
+                        errEl.classList.remove('d-none');
+                    }
+                });
+        });
+    });
 
     // 4. Unique vs Total toggle
     document.querySelectorAll('.v2-metric-mode-btn').forEach(function(btn) {

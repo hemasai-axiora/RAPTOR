@@ -2068,6 +2068,189 @@ class CampaignAnalyticsV3Service {
     }
 
     /**
+     * Item 6a: Preview campaign settings that will be copied into a fresh Draft before confirmation.
+     */
+    public static function getDuplicateCampaignPreview(int $campaignId, ?PDO $pdo = null): array {
+        if ($campaignId <= 0) {
+            return ['success' => false, 'error' => 'Invalid campaign ID.'];
+        }
+        try {
+            $db = $pdo ?: Database::getInstance()->getConnection();
+            $stmt = $db->prepare("SELECT * FROM campaigns_broadcast WHERE campaign_id = :cid LIMIT 1");
+            $stmt->execute([':cid' => $campaignId]);
+            $camp = $stmt->fetch(PDO::FETCH_OBJ);
+            if (!$camp) {
+                return ['success' => false, 'error' => 'Campaign not found.'];
+            }
+
+            $listName = null;
+            if (!empty($camp->list_id)) {
+                $lStmt = $db->prepare("SELECT name FROM campaign_lists WHERE list_id = :lid LIMIT 1");
+                $lStmt->execute([':lid' => (int)$camp->list_id]);
+                $listName = $lStmt->fetchColumn() ?: null;
+            }
+            $segmentName = null;
+            if (!empty($camp->segment_id)) {
+                $sStmt = $db->prepare("SELECT name FROM campaign_segments WHERE segment_id = :sid LIMIT 1");
+                $sStmt->execute([':sid' => (int)$camp->segment_id]);
+                $segmentName = $sStmt->fetchColumn() ?: null;
+            }
+
+            $suggestedName = substr(trim((string)$camp->name), 0, 145) . ' Copy';
+            $category = !empty($camp->campaign_category)
+                ? (string)$camp->campaign_category
+                : ((($camp->communication_intent ?? '') === 'personal_style') ? 'cold_outreach' : 'marketing_optin');
+
+            return [
+                'success'               => true,
+                'campaign_id'           => (int)$camp->campaign_id,
+                'name'                  => (string)$camp->name,
+                'status'                => (string)$camp->status,
+                'suggested_name'        => $suggestedName,
+                'subject_a'             => (string)($camp->subject_a ?? ''),
+                'from_name'             => (string)($camp->from_name ?? ''),
+                'from_email'            => (string)($camp->from_email ?? ''),
+                'campaign_category'     => $category,
+                'communication_intent'  => (string)($camp->communication_intent ?? 'promotional'),
+                'audience_label'        => $segmentName ? ('Segment: ' . $segmentName) : ($listName ? ('List: ' . $listName) : 'None assigned'),
+                'send_interval_seconds' => (int)($camp->send_interval_seconds ?? 120),
+                'use_domain_rotation'   => !empty($camp->use_domain_rotation),
+                'is_warmup_enabled'     => !isset($camp->is_warmup_enabled) || (bool)$camp->is_warmup_enabled,
+                'track_opens'           => !isset($camp->track_opens) || (bool)$camp->track_opens,
+                'track_clicks'          => !isset($camp->track_clicks) || (bool)$camp->track_clicks,
+            ];
+        } catch (Throwable $e) {
+            return ['success' => false, 'error' => 'Unable to load duplicate campaign preview: ' . $e->getMessage()];
+        }
+    }
+
+    /**
+     * Item 6b: Duplicate a campaign (`draft`, `queued`, `sending`, `paused`, `scheduled`, `completed`, `failed`, `cancelled`)
+     * into a brand-new Draft campaign (`status = 'draft'`) with a unique ID and zero recipient/delivery history.
+     * Preserves original campaign completely and never triggers automatic scheduling or sending.
+     */
+    public static function duplicateSelectedCampaign(
+        int $campaignId,
+        ?string $newName = null,
+        ?int $userId = null,
+        ?PDO $pdo = null
+    ): array {
+        if ($campaignId <= 0) {
+            return ['success' => false, 'error' => 'Invalid campaign ID.', 'affected_count' => 0];
+        }
+
+        $db = $pdo ?: Database::getInstance()->getConnection();
+
+        try {
+            $stmt = $db->prepare("SELECT * FROM campaigns_broadcast WHERE campaign_id = :cid LIMIT 1");
+            $stmt->execute([':cid' => $campaignId]);
+            $orig = $stmt->fetch(PDO::FETCH_OBJ);
+            if (!$orig) {
+                return ['success' => false, 'error' => 'Source campaign not found.', 'affected_count' => 0];
+            }
+
+            if (!class_exists('CampaignBroadcast')) {
+                return ['success' => false, 'error' => 'CampaignBroadcast model unavailable.', 'affected_count' => 0];
+            }
+
+            $cleanNewName = trim((string)$newName);
+            if ($cleanNewName === '') {
+                $cleanNewName = substr(trim((string)$orig->name), 0, 145) . ' Copy';
+            } else {
+                $cleanNewName = substr($cleanNewName, 0, 150);
+            }
+
+            $sourceCategory = !empty($orig->campaign_category)
+                ? (string)$orig->campaign_category
+                : ((($orig->communication_intent ?? '') === 'personal_style') ? 'cold_outreach' : 'marketing_optin');
+
+            $bModel = new CampaignBroadcast();
+            $copyPayload = [
+                'name'                      => $cleanNewName,
+                'subject_a'                 => (string)($orig->subject_a ?? ''),
+                'subject_b'                 => (string)($orig->subject_b ?? ''),
+                'ab_split_percent'          => (int)($orig->ab_split_percent ?? 0),
+                'ab_winner_metric'          => (string)($orig->ab_winner_metric ?? 'opens'),
+                'preheader'                 => (string)($orig->preheader ?? ''),
+                'from_name'                 => (string)($orig->from_name ?? 'Axiora Global'),
+                'from_email'                => (string)($orig->from_email ?? 'noreply@axiora.in'),
+                'reply_to'                  => (string)($orig->reply_to ?? ''),
+                'list_id'                   => !empty($orig->list_id) ? (int)$orig->list_id : null,
+                'segment_id'                => !empty($orig->segment_id) ? (int)$orig->segment_id : null,
+                'template_id'               => !empty($orig->template_id) ? (int)$orig->template_id : null,
+                'communication_intent'      => (string)($orig->communication_intent ?? 'promotional'),
+                'campaign_category'         => $sourceCategory,
+                'html_content'              => (string)($orig->html_content ?? ''),
+                'plain_text_content'        => (string)($orig->plain_text_content ?? ''),
+                'is_warmup_enabled'         => isset($orig->is_warmup_enabled) ? (int)$orig->is_warmup_enabled : 1,
+                'send_interval_seconds'     => isset($orig->send_interval_seconds) ? (int)$orig->send_interval_seconds : 120,
+                'use_domain_rotation'       => !empty($orig->use_domain_rotation) ? 1 : 0,
+                'sender_pool_json'          => $orig->sender_pool_json ?? null,
+                'daily_send_limit'          => !empty($orig->daily_send_limit) ? (int)$orig->daily_send_limit : null,
+                'bounce_pause_threshold'    => isset($orig->bounce_pause_threshold) ? (float)$orig->bounce_pause_threshold : 2.0,
+                'complaint_pause_threshold' => isset($orig->complaint_pause_threshold) ? (float)$orig->complaint_pause_threshold : 0.1,
+                'track_opens'               => isset($orig->track_opens) ? (int)$orig->track_opens : 1,
+                'track_clicks'              => isset($orig->track_clicks) ? (int)$orig->track_clicks : 1,
+                'pdf_attachment_path'       => $orig->pdf_attachment_path ?? null,
+                'pdf_attachment_name'       => $orig->pdf_attachment_name ?? null,
+                'video_url'                 => $orig->video_url ?? null,
+                'video_title'               => $orig->video_title ?? null,
+            ];
+
+            $db->beginTransaction();
+
+            $newCampaignId = $bModel->saveCampaign($copyPayload, $userId);
+
+            // Guarantee clean Draft state, cleared schedule/stats, zero copied recipients/queue rows
+            $db->prepare("UPDATE campaigns_broadcast
+                          SET status = 'draft',
+                              scheduled_at = NULL,
+                              started_at = NULL,
+                              completed_at = NULL,
+                              paused_reason = NULL,
+                              pre_send_checklist_passed = 0,
+                              pre_send_checklist_json = NULL,
+                              total_recipients = 0,
+                              sent_count = 0,
+                              delivered_count = 0,
+                              bounced_count = 0,
+                              complained_count = 0,
+                              unsubscribed_count = 0
+                          WHERE campaign_id = :cid")
+               ->execute([':cid' => $newCampaignId]);
+
+            $db->commit();
+
+            if (class_exists('CampaignAudit')) {
+                CampaignAudit::recordAction($userId, 'duplicated', $campaignId, 'campaign', $newCampaignId, 1, [
+                    'source_campaign_id' => $campaignId,
+                    'new_campaign_id'    => $newCampaignId,
+                    'source_name'        => (string)$orig->name,
+                    'new_name'           => $cleanNewName,
+                    'source_status'      => (string)$orig->status,
+                    'campaign_category'  => $sourceCategory,
+                    'list_id'            => !empty($orig->list_id) ? (int)$orig->list_id : null,
+                    'segment_id'         => !empty($orig->segment_id) ? (int)$orig->segment_id : null,
+                ]);
+            }
+
+            return [
+                'success'            => true,
+                'source_campaign_id' => $campaignId,
+                'new_campaign_id'    => $newCampaignId,
+                'new_name'           => $cleanNewName,
+                'affected_count'     => 1,
+                'message'            => "Duplicated campaign '{$orig->name}' into new Draft #{$newCampaignId} ('{$cleanNewName}'). Edit or review before launching.",
+            ];
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            return ['success' => false, 'error' => 'Failed to duplicate campaign: ' . $e->getMessage(), 'affected_count' => 0];
+        }
+    }
+
+    /**
      * Check whether an additive table exists on the active PDO driver without side effects.
      */
     private static function tableExists(PDO $db, string $table): bool {
