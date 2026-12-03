@@ -110,11 +110,20 @@ class EmailCampaignsController extends Controller {
         }
 
         $v3Enabled = false;
+        $v3AlertCounts = ['critical' => 0, 'warning' => 0, 'informational' => 0, 'unread' => 0, 'active_total' => 0, 'total' => 0];
         if (!class_exists('CampaignAnalyticsV3Service') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAnalyticsV3Service.php')) {
             require_once APPROOT . '/services/CampaignAnalyticsV3Service.php';
         }
         if (class_exists('CampaignAnalyticsV3Service')) {
             $v3Enabled = CampaignAnalyticsV3Service::isV3Enabled();
+        }
+        if ($v3Enabled) {
+            if (!class_exists('CampaignAlertService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAlertService.php')) {
+                require_once APPROOT . '/services/CampaignAlertService.php';
+            }
+            if (class_exists('CampaignAlertService')) {
+                $v3AlertCounts = CampaignAlertService::getAlertSummaryCounts($campaignId);
+            }
         }
 
         $data = [
@@ -134,6 +143,7 @@ class EmailCampaignsController extends Controller {
             'ses_quota' => $sesQuota,
             'analytics_v2_enabled' => $v2Enabled,
             'analytics_v3_enabled' => $v3Enabled,
+            'v3_alert_counts' => $v3AlertCounts,
             'v2_data' => $v2Data,
             'v2_filters' => $v2Filters
         ];
@@ -463,6 +473,130 @@ class EmailCampaignsController extends Controller {
         } else {
             $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
         }
+    }
+
+    /**
+     * Item 7: Flag-gated Campaign Alerts Center, history filter, and threshold settings page.
+     */
+    public function analyticsAlerts() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'view');
+        if (!class_exists('CampaignAlertService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAlertService.php')) {
+            require_once APPROOT . '/services/CampaignAlertService.php';
+        }
+
+        $filters = [
+            'campaign_id' => !empty($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : null,
+            'severity'    => trim((string)($_GET['severity'] ?? '')),
+            'status'      => trim((string)($_GET['status'] ?? '')),
+            'alert_type'  => trim((string)($_GET['alert_type'] ?? '')),
+        ];
+        $page = max(1, (int)($_GET['page'] ?? 1));
+
+        $alertsData = CampaignAlertService::getAlerts($filters, $page, 30);
+        $counts = CampaignAlertService::getAlertSummaryCounts($filters['campaign_id']);
+        $settings = CampaignAlertService::getSettings();
+        $campaigns = $this->campaignModel->getAllCampaigns([], 100, 0);
+
+        $this->viewWithLayout('email_campaigns/analytics/alerts_v3', 'main', [
+            'title'          => 'Campaign Alerts Center | Raptor CRM',
+            'active_tab'     => 'email_campaigns_analytics',
+            'alerts_data'    => $alertsData,
+            'counts'         => $counts,
+            'alert_settings' => $settings,
+            'filters'        => $filters,
+            'campaigns'      => $campaigns,
+        ]);
+    }
+
+    /**
+     * Item 7: Trigger a lightweight, deduplicated alert evaluation across recent/selected campaigns.
+     */
+    public function analyticsRunAlertCheck() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignAlertService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAlertService.php')) {
+            require_once APPROOT . '/services/CampaignAlertService.php';
+        }
+
+        $campaignId = !empty($_POST['campaign_id']) ? (int)$_POST['campaign_id'] : null;
+        $stats = CampaignAlertService::evaluateAllAlerts($campaignId ?: null);
+        if (!empty($stats['success'])) {
+            $_SESSION['flash_success'] = sprintf(
+                'Alert scan complete: %d campaign(s) evaluated, %d new alert(s) created, %d existing incident(s) deduplicated.',
+                (int)$stats['evaluated_campaigns'],
+                (int)$stats['created'],
+                (int)$stats['deduped']
+            );
+        } else {
+            $_SESSION['flash_error'] = (string)($stats['error'] ?? 'Unable to run campaign alert scan.');
+        }
+        $this->redirect('index.php?route=email_campaigns/analyticsAlerts' . ($campaignId ? ('&campaign_id=' . $campaignId) : ''));
+    }
+
+    /**
+     * Item 7: Mark campaign alerts as read or resolved (CSRF + RBAC protected).
+     */
+    public function analyticsCampaignAlertAction() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignAlertService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAlertService.php')) {
+            require_once APPROOT . '/services/CampaignAlertService.php';
+        }
+
+        $op = trim((string)($_POST['op'] ?? ''));
+        $alertId = (int)($_POST['alert_id'] ?? 0);
+        $campaignId = !empty($_POST['campaign_id']) ? (int)$_POST['campaign_id'] : null;
+        $userId = (int)($_SESSION['user_id'] ?? 0);
+
+        if ($op === 'mark_all_read') {
+            $res = CampaignAlertService::markAllAlertsRead($campaignId, $userId);
+        } elseif ($op === 'resolve') {
+            $note = trim((string)($_POST['resolution_note'] ?? 'Resolved by administrator'));
+            $res = CampaignAlertService::resolveAlert($alertId, $userId, $note);
+        } elseif ($op === 'mark_read') {
+            $res = CampaignAlertService::markAlertRead($alertId, $userId);
+        } else {
+            $res = ['success' => false, 'error' => 'Invalid alert action.'];
+        }
+
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Unable to update alert status.');
+        $this->redirect('index.php?route=email_campaigns/analyticsAlerts' . ($campaignId ? ('&campaign_id=' . $campaignId) : ''));
+    }
+
+    /**
+     * Item 7: Save configurable campaign alert thresholds & notification preferences.
+     */
+    public function analyticsSaveAlertSettings() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignAlertService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAlertService.php')) {
+            require_once APPROOT . '/services/CampaignAlertService.php';
+        }
+
+        $campaignId = !empty($_POST['campaign_id']) ? (int)$_POST['campaign_id'] : null;
+        $res = CampaignAlertService::saveSettings($_POST, (int)($_SESSION['user_id'] ?? 0));
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Failed to save alert settings.');
+        $this->redirect('index.php?route=email_campaigns/analyticsAlerts' . ($campaignId ? ('&campaign_id=' . $campaignId) : ''));
     }
 
     public function analyticsExport() {

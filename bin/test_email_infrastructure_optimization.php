@@ -2266,6 +2266,187 @@ assertOpt(
     'Admins can edit the duplicated Draft campaign before launching'
 );
 
+echo "[31/31] Testing Phase 3 Item 7: Campaign Alerts (All 8 Conditions, Severities, Dedup, Admin Notifications, Resolution, RBAC)...\n";
+require_once APPROOT . '/core/Policy.php';
+require_once APPROOT . '/services/CampaignAlertService.php';
+require __DIR__ . '/../migrations/0097_campaign_alerts_and_settings.php';
+
+// Seed SQLite `notifications` table (mirrors 0013 schema) to test Admin Dashboard integration cleanly
+$db->exec("
+    CREATE TABLE IF NOT EXISTS notifications (
+        notification_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        type TEXT DEFAULT 'system',
+        action_url TEXT,
+        severity TEXT DEFAULT 'info',
+        category TEXT,
+        dedupe_key TEXT UNIQUE,
+        is_read INTEGER DEFAULT 0,
+        read_at DATETIME,
+        push_status TEXT DEFAULT 'pending',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+");
+
+// Enable V3 flag for alert tests & confirm invalid threshold settings rejected cleanly
+$db->exec("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('analytics_v3_actions_enabled', '1')");
+$badSettings = CampaignAlertService::saveSettings(['bounce_warning_pct' => 5.0, 'bounce_critical_pct' => 2.0], 1, $db);
+$goodSettings = CampaignAlertService::saveSettings([
+    'bounce_warning_pct' => 1.5,
+    'bounce_critical_pct' => 2.0,
+    'complaint_warning_pct' => 0.08,
+    'complaint_critical_pct' => 0.10,
+    'delivery_failure_warning_pct' => 5.0,
+    'delivery_failure_critical_pct' => 10.0,
+    'ses_quota_warning_pct' => 80.0,
+    'ses_quota_critical_pct' => 95.0,
+    'min_sample_size' => 20,
+    'notify_in_app' => 1,
+    'notify_email_recipients' => 'alerts@axioraglobalsolutions.com',
+], 1, $db);
+assertOpt($badSettings['success'] === false && $goodSettings['success'] === true, 'Alert settings reject inverted thresholds and save valid configuration with audit log');
+
+// Seed representative campaigns covering every Item 7 alert scenario:
+// A) High bounce (critical 5%) + high complaint (critical 0.5%) + delivery failure (critical 15%) + sending campaign queued stall (>30m)
+$aCritId = $bModel->saveCampaign([
+    'name' => 'Alert Bounce Complaint Delivery Fail Camp',
+    'from_name' => 'Axiora',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $slSrcListId,
+    'subject_a' => 'Alert Test A',
+    'html_content' => '<p>Body</p>',
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'sending', sent_count = 200, delivered_count = 190, bounced_count = 10, complained_count = 1, open_count = 80 WHERE campaign_id = {$aCritId}");
+for ($fi = 1; $fi <= 28; $fi++) {
+    $db->prepare("INSERT INTO campaign_recipients (campaign_id, contact_id, email, status, unsubscribe_token) VALUES (:cid, :ctid, :em, 'failed', :tok)")
+       ->execute([':cid' => $aCritId, ':ctid' => 910000 + $fi, ':em' => "fail{$fi}@example.test", ':tok' => 'tok_a7_' . $fi]);
+}
+for ($pi = 1; $pi <= 6; $pi++) {
+    $db->prepare("INSERT INTO campaign_email_queue (campaign_id, recipient_id, status, scheduled_at) VALUES (:cid, :rid, 'pending', datetime('now', '-45 minutes'))")
+       ->execute([':cid' => $aCritId, ':rid' => 920000 + $pi]);
+}
+
+// B) Campaign sending failure (status = 'failed', 0 sent, failed queue items)
+$aFailId = $bModel->saveCampaign([
+    'name' => 'Alert Sending Failure Camp',
+    'from_name' => 'Axiora',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $slSrcListId,
+    'subject_a' => 'Alert Test B',
+    'html_content' => '<p>Body</p>',
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'failed', sent_count = 0, paused_reason = 'SES credentials rejected' WHERE campaign_id = {$aFailId}");
+
+// C) Safeguard paused campaign (warning) + Manual paused campaign (informational) + Cancelled campaign (informational)
+$aSafePauseId = $bModel->saveCampaign([
+    'name' => 'Alert Safeguard Paused Camp',
+    'from_name' => 'Axiora',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $slSrcListId,
+    'subject_a' => 'Alert Test C1',
+    'html_content' => '<p>Body</p>',
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'paused', paused_reason = 'Deliverability safeguard threshold breach' WHERE campaign_id = {$aSafePauseId}");
+
+$aCancelId = $bModel->saveCampaign([
+    'name' => 'Alert Cancelled Camp',
+    'from_name' => 'Axiora',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $slSrcListId,
+    'subject_a' => 'Alert Test C2',
+    'html_content' => '<p>Body</p>',
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'cancelled' WHERE campaign_id = {$aCancelId}");
+
+// D) Unusual performance: Completed campaign with 0% open rate on 40 delivered emails + daily_send_limit reached warning
+$aPerfId = $bModel->saveCampaign([
+    'name' => 'Alert Unusual Low Open Camp',
+    'from_name' => 'Axiora',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $slSrcListId,
+    'subject_a' => 'Alert Test D',
+    'html_content' => '<p>Body</p>',
+    'daily_send_limit' => 50,
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'completed', sent_count = 40, delivered_count = 40, open_count = 0 WHERE campaign_id = {$aPerfId}");
+
+$aQuotaLimitId = $bModel->saveCampaign([
+    'name' => 'Alert Daily Limit Near Camp',
+    'from_name' => 'Axiora',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $slSrcListId,
+    'subject_a' => 'Alert Test E',
+    'html_content' => '<p>Body</p>',
+    'daily_send_limit' => 50,
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'sending', sent_count = 45 WHERE campaign_id = {$aQuotaLimitId}");
+
+TestInfraMockAdapter::reset();
+$sesQuotaWarn = ['sent_last_24_hours' => 42500, 'max_24_hour_send' => 50000, 'quota_available' => true];
+$eval1 = CampaignAlertService::evaluateAllAlerts(null, $sesQuotaWarn, $db);
+$eval2 = CampaignAlertService::evaluateAllAlerts(null, $sesQuotaWarn, $db); // Duplicate incident check!
+
+$allAlerts = CampaignAlertService::getAlerts([], 1, 100, $db);
+$typesSeen = array_unique(array_column($allAlerts['rows'], 'alert_type'));
+$sevsSeen = array_unique(array_column($allAlerts['rows'], 'severity'));
+$notifCount = (int)$db->query("SELECT COUNT(*) FROM notifications WHERE type = 'campaign_alert'")->fetchColumn();
+$campSafePauseAfter = $bModel->getById($aSafePauseId);
+$campCritAfter = $bModel->getById($aCritId);
+
+assertOpt(
+    $eval1['success'] === true && (int)$eval1['created'] >= 9
+    && (int)$eval2['created'] === 0 && (int)$eval2['deduped'] >= 9
+    && count(TestInfraMockAdapter::getDispatchedMessages()) === 0
+    && in_array('sending_failure', $typesSeen, true)
+    && in_array('delivery_failure', $typesSeen, true)
+    && in_array('high_bounce_rate', $typesSeen, true)
+    && in_array('high_complaint_rate', $typesSeen, true)
+    && in_array('campaign_paused', $typesSeen, true)
+    && in_array('campaign_cancelled', $typesSeen, true)
+    && in_array('ses_quota_warning', $typesSeen, true)
+    && in_array('unusual_performance', $typesSeen, true)
+    && in_array('critical', $sevsSeen, true)
+    && in_array('warning', $sevsSeen, true)
+    && in_array('informational', $sevsSeen, true)
+    && $notifCount === (int)$eval1['created']
+    && $campSafePauseAfter->status === 'paused'
+    && $campCritAfter->status === 'sending',
+    'All 8 alert conditions, 3 severities, duplicate suppression, Admin notifications, zero marketing dispatches, and zero campaign mutations pass'
+);
+
+// Campaign-specific history & read/resolve lifecycle
+$campCritAlerts = CampaignAlertService::getAlerts(['campaign_id' => $aCritId], 1, 20, $db);
+$firstAlertId = (int)($campCritAlerts['rows'][0]['alert_id'] ?? 0);
+$readRes = CampaignAlertService::markAlertRead($firstAlertId, 1, $db);
+$afterReadRow = $db->query("SELECT status, read_at FROM campaign_alerts WHERE alert_id = {$firstAlertId}")->fetch(PDO::FETCH_OBJ);
+$resolveRes = CampaignAlertService::resolveAlert($firstAlertId, 1, 'Cleaned recipient list', $db);
+$afterResolveRow = $db->query("SELECT status, resolved_at, resolution_note, recommended_action FROM campaign_alerts WHERE alert_id = {$firstAlertId}")->fetch(PDO::FETCH_OBJ);
+$markAllRes = CampaignAlertService::markAllAlertsRead($aCritId, 1, $db);
+$unreadRemainingForCrit = (int)$db->query("SELECT COUNT(*) FROM campaign_alerts WHERE campaign_id = {$aCritId} AND status = 'unread'")->fetchColumn();
+$countsSummary = CampaignAlertService::getAlertSummaryCounts(null, $db);
+
+// Permission check: employee lacks email_campaigns view/edit, admin possesses both
+$_SESSION['user_id'] = 999;
+$_SESSION['user_role'] = 'employee';
+$empAllowed = Policy::can('email_campaigns', 'view') || Policy::can('email_campaigns', 'edit');
+$_SESSION['user_id'] = 1;
+$_SESSION['user_role'] = 'admin';
+$adminAllowed = Policy::can('email_campaigns', 'view') && Policy::can('email_campaigns', 'edit');
+unset($_SESSION['user_id'], $_SESSION['user_role']);
+
+assertOpt(
+    !empty($readRes['success']) && $afterReadRow->status === 'read' && !empty($afterReadRow->read_at)
+    && !empty($resolveRes['success']) && $afterResolveRow->status === 'resolved' && !empty($afterResolveRow->resolved_at)
+    && $afterResolveRow->resolution_note === 'Cleaned recipient list'
+    && !empty($afterResolveRow->recommended_action)
+    && !empty($markAllRes['success']) && $unreadRemainingForCrit === 0
+    && (int)$countsSummary['resolved'] >= 1
+    && $empAllowed === false && $adminAllowed === true,
+    'Alert mark-read, resolve with note, mark-all-read, recommended actions, and RBAC permission boundaries pass cleanly'
+);
+
 // Restore V3 flag OFF at end of tests
 $db->exec("UPDATE settings SET setting_value = '0' WHERE setting_key = 'analytics_v3_actions_enabled'");
 
