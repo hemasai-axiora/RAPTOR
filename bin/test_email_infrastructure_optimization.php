@@ -926,6 +926,83 @@ $domModel->updatePoolSenderDailyCap($axSenderId, 1500);
 $status1500 = WarmupScheduleService::getDailyStatus('axioraglobalsolutions.in');
 assertOpt($status1500['daily_cap'] === 1500 && $status1500['remaining_today'] === 1400, 'updatePoolSenderDailyCap dynamically updates active daily cap immediately');
 
+echo "[18/18] Testing Per-Sender Quota Isolation & Parallel Same-Domain Campaigns (Migration 0089)...\n";
+$domModel->updatePoolSenderDailyCap($axSenderId, 1100);
+$growId = $domModel->addPoolSender('grow@axioraglobalsolutions.in', 'Axiora Global Solutions', 'growth@axioraglobalsolutions.com', 1100);
+$growingId = $domModel->addPoolSender('growing@axioraglobalsolutions.in', 'Axiora Global Solutions', 'growth@axioraglobalsolutions.com', 1100);
+$domModel->addPoolSender('grows@axioraglobalsolutions.in', 'Axiora Global Solutions', 'growth@axioraglobalsolutions.com', 1100);
+$domModel->addPoolSender('growth@axioraglobalsolutions.in', 'Axiora Global Solutions', 'growth@axioraglobalsolutions.com', 1100);
+$domModel->configureDomainGovernance($axDomId, [
+    'category_scope' => 'marketing_optin',
+    'ses_configuration_set' => 'marketing-optin',
+    'daily_limit_override' => 1100
+]);
+require __DIR__ . '/../migrations/0089_per_sender_dispatch_and_daily_usage.php';
+
+$db->exec("UPDATE campaign_sender_dispatch_state SET sent_today = 355, date_stamp = '{$todayStr}', last_dispatched_at = datetime('now', '-10 seconds') WHERE sender_email = 'contacts@axioraglobalsolutions.in'");
+$senderTel = MarketingSchedulerService::getSenderPoolTelemetry($db);
+assertOpt(
+    ($senderTel['contacts@axioraglobalsolutions.in']['sent_today'] ?? -1) === 355
+    && ($senderTel['grow@axioraglobalsolutions.in']['sent_today'] ?? -1) === 0
+    && ($senderTel['growing@axioraglobalsolutions.in']['sent_today'] ?? -1) === 0
+    && ($senderTel['contacts@axioraglobalsolutions.in']['seconds_until_next'] ?? 0) > 0
+    && ($senderTel['grow@axioraglobalsolutions.in']['seconds_until_next'] ?? -1) === 0,
+    'Multi-sender telemetry isolates sent_today and cooldown per mailbox instead of duplicating contacts@ across all 5 rows'
+);
+
+$domModel->updatePoolSenderDailyCap($axSenderId, 355);
+assertOpt(
+    WarmupScheduleService::canSendForSender('contacts@axioraglobalsolutions.in') === false
+    && WarmupScheduleService::canSendForSender('grow@axioraglobalsolutions.in') === true,
+    'Exhausting contacts@ daily cap does NOT block sibling sender grow@axioraglobalsolutions.in'
+);
+
+// Launch 2 separate parallel campaigns using grow@ and growing@ while contacts@ is still in cooldown
+$db->exec("UPDATE campaigns_broadcast SET status = 'paused'");
+$pCamp1 = $bModel->saveCampaign([
+    'name' => 'Parallel Growth 1',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $optinListId,
+    'subject_a' => 'Parallel Outreach From Grow',
+    'html_content' => CampaignTemplate::getPersonalTemplateWorkshopInviteWithBothLinks(),
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$pCamp2 = $bModel->saveCampaign([
+    'name' => 'Parallel Growing 2',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'growing@axioraglobalsolutions.in',
+    'list_id' => $optinListId,
+    'subject_a' => 'Parallel Outreach From Growing',
+    'html_content' => CampaignTemplate::getPersonalTemplateWorkshopInviteWithBothLinks(),
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$lP1 = $bModel->launchCampaign($pCamp1, 1);
+$lP2 = $bModel->launchCampaign($pCamp2, 1);
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '-5 seconds') WHERE campaign_id IN ({$pCamp1}, {$pCamp2})");
+
+TestInfraMockAdapter::reset();
+TestInfraMockAdapter::$overrideResult = null;
+MailerFactory::setAdapter(new TestInfraMockAdapter());
+$parallelRes = EmailQueueService::processBatch(10, 5, 'worker_parallel_senders');
+$parallelFroms = array_map(fn($m) => $m['from_email'], TestInfraMockAdapter::getDispatchedMessages());
+assertOpt(
+    ($parallelRes['sent'] ?? 0) === 2
+    && in_array('grow@axioraglobalsolutions.in', $parallelFroms, true)
+    && in_array('growing@axioraglobalsolutions.in', $parallelFroms, true),
+    'Single worker tick dispatches multiple campaigns in parallel across different @axioraglobalsolutions.in senders'
+);
+
+$afterTel = MarketingSchedulerService::getSenderPoolTelemetry($db);
+assertOpt(
+    ($afterTel['grow@axioraglobalsolutions.in']['sent_today'] ?? 0) === 1
+    && ($afterTel['growing@axioraglobalsolutions.in']['sent_today'] ?? 0) === 1
+    && ($afterTel['grows@axioraglobalsolutions.in']['sent_today'] ?? -1) === 0,
+    'Parallel dispatches increment only the active senders counters cleanly'
+);
+
 echo "\n====================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";

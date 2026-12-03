@@ -145,6 +145,9 @@ class EmailCampaignsController extends Controller {
         $domainTelemetry = class_exists('MarketingSchedulerService')
             ? MarketingSchedulerService::getDomainPacingTelemetry()
             : [];
+        $senderTelemetry = class_exists('MarketingSchedulerService')
+            ? MarketingSchedulerService::getSenderPoolTelemetry()
+            : [];
         $sesQuota = class_exists('EmailRouterService')
             ? EmailRouterService::getSesQuotaStatus()
             : null;
@@ -155,6 +158,7 @@ class EmailCampaignsController extends Controller {
             'domains' => $domains,
             'sender_pool' => $senderPool,
             'domain_telemetry' => $domainTelemetry,
+            'sender_telemetry' => $senderTelemetry,
             'ses_quota' => $sesQuota
         ];
 

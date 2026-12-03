@@ -147,16 +147,17 @@ do {
         if ($stats['sent'] > 0) {
             $sleepInterval = 120;
             if (class_exists('MarketingSchedulerService')) {
-                $telemetry = MarketingSchedulerService::getDomainPacingTelemetry();
+                $senderTel = MarketingSchedulerService::getSenderPoolTelemetry();
+                $telemetry = (count($senderTel) > 1) ? array_values($senderTel) : MarketingSchedulerService::getDomainPacingTelemetry();
                 if (count($telemetry) > 1) {
-                    $minDomainWait = 120;
+                    $minWait = 120;
                     foreach ($telemetry as $dt) {
-                        $minDomainWait = min($minDomainWait, (int)($dt['seconds_until_next'] ?? 120));
+                        $minWait = min($minWait, (int)($dt['seconds_until_next'] ?? 120));
                     }
-                    $sleepInterval = max($sleepSec, min(120, $minDomainWait));
+                    $sleepInterval = max($sleepSec, min(120, $minWait));
                 }
             }
-            echo "[" . date('Y-m-d H:i:s') . "] Pacing: Waiting {$sleepInterval}s before next domain slot...\n";
+            echo "[" . date('Y-m-d H:i:s') . "] Pacing: Waiting {$sleepInterval}s before next sender slot...\n";
             sleep($sleepInterval);
         } elseif (!empty($stats['wait_seconds']) && $stats['wait_seconds'] > 0) {
             // Wait remaining seconds of global interval

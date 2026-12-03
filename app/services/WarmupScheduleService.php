@@ -33,6 +33,130 @@ class WarmupScheduleService {
     }
 
     /**
+     * Check if a specific sender email (or its domain fallback) has available daily quota.
+     */
+    public static function canSendForSender(string $senderEmail, string $domain = ''): bool {
+        $cleanSender = strtolower(trim($senderEmail));
+        $cleanDomain = strtolower(trim($domain)) ?: strtolower(trim((string)substr(strrchr($cleanSender, '@') ?: '', 1)));
+        if ($cleanSender !== '' && self::hasActivePoolSender($cleanSender)) {
+            $status = self::getSenderDailyStatus($cleanSender, $cleanDomain);
+            return $status['remaining_today'] > 0;
+        }
+        return self::canSend($cleanDomain);
+    }
+
+    /**
+     * Record a successful dispatch against domain's (and optionally sender's) daily warm-up counter.
+     */
+    public static function recordSenderSend(string $senderEmail, string $domain = ''): void {
+        $cleanSender = strtolower(trim($senderEmail));
+        $cleanDomain = strtolower(trim($domain)) ?: strtolower(trim((string)substr(strrchr($cleanSender, '@') ?: '', 1)));
+        if ($cleanDomain !== '') {
+            self::recordSend($cleanDomain);
+        }
+        if ($cleanSender === '') {
+            return;
+        }
+
+        $db = Database::getInstance()->getConnection();
+        $today = date('Y-m-d');
+        $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+        try {
+            if ($driver === 'sqlite') {
+                $sql = "INSERT INTO campaign_sender_dispatch_state (sender_email, domain_name, sent_today, date_stamp)
+                        VALUES (:email, :dom, 1, :today)
+                        ON CONFLICT(sender_email) DO UPDATE SET
+                            domain_name = COALESCE(NULLIF(:dom2, ''), domain_name),
+                            sent_today = CASE WHEN date_stamp = :today2 THEN sent_today + 1 ELSE 1 END,
+                            date_stamp = :today3";
+                $stmt = $db->prepare($sql);
+                $stmt->execute([
+                    ':email' => $cleanSender, ':dom' => $cleanDomain, ':today' => $today,
+                    ':dom2' => $cleanDomain, ':today2' => $today, ':today3' => $today
+                ]);
+            } else {
+                $sql = "INSERT INTO campaign_sender_dispatch_state (sender_email, domain_name, sent_today, date_stamp)
+                        VALUES (:email, :dom, 1, :today)
+                        ON DUPLICATE KEY UPDATE
+                            domain_name = COALESCE(NULLIF(VALUES(domain_name), ''), domain_name),
+                            sent_today = IF(date_stamp = VALUES(date_stamp), sent_today + 1, 1),
+                            date_stamp = VALUES(date_stamp)";
+                $stmt = $db->prepare($sql);
+                $stmt->execute([':email' => $cleanSender, ':dom' => $cleanDomain, ':today' => $today]);
+            }
+        } catch (Throwable $e) {}
+    }
+
+    /**
+     * Get daily stage, cap, sent_today, and remaining quota for a specific sender email.
+     */
+    public static function getSenderDailyStatus(string $senderEmail, string $domain = ''): array {
+        $cleanSender = strtolower(trim($senderEmail));
+        $cleanDomain = strtolower(trim($domain)) ?: strtolower(trim((string)substr(strrchr($cleanSender, '@') ?: '', 1)));
+        $domainStatus = $cleanDomain !== '' ? self::getDailyStatus($cleanDomain) : ['stage' => 1, 'daily_cap' => 50, 'sent_today' => 0, 'remaining_today' => 50, 'date' => date('Y-m-d')];
+
+        if ($cleanSender === '') {
+            return $domainStatus;
+        }
+
+        $db = Database::getInstance()->getConnection();
+        $today = date('Y-m-d');
+        $domainId = $cleanDomain !== '' ? self::resolveDomainId($cleanDomain) : 0;
+
+        $stage = (int)($domainStatus['stage'] ?? 1);
+        $cap   = self::STAGES[$stage]['cap'] ?? 50;
+        $override = self::resolveCapOverride($db, $domainId, $cleanDomain, $cleanSender);
+        if ($override !== null) {
+            $cap = $override;
+        }
+
+        try {
+            $stmt = $db->prepare('SELECT sent_today, date_stamp FROM campaign_sender_dispatch_state WHERE LOWER(sender_email) = :email LIMIT 1');
+            $stmt->execute([':email' => $cleanSender]);
+            $sRow = $stmt->fetch(PDO::FETCH_OBJ);
+            if ($sRow) {
+                $sent = ((string)($sRow->date_stamp ?? '') === $today) ? (int)$sRow->sent_today : 0;
+                return [
+                    'stage'           => $stage,
+                    'daily_cap'       => $cap,
+                    'sent_today'      => $sent,
+                    'remaining_today' => max(0, $cap - $sent),
+                    'date'            => $today
+                ];
+            }
+            // Table exists but this newly added sender has sent 0 today
+            return [
+                'stage'           => $stage,
+                'daily_cap'       => $cap,
+                'sent_today'      => 0,
+                'remaining_today' => $cap,
+                'date'            => $today
+            ];
+        } catch (Throwable $e) {
+            // Table absent in legacy fixtures: fall back to domain status with sender cap override
+            $sent = (int)($domainStatus['sent_today'] ?? 0);
+            return [
+                'stage'           => $stage,
+                'daily_cap'       => $cap,
+                'sent_today'      => $sent,
+                'remaining_today' => max(0, $cap - $sent),
+                'date'            => $today
+            ];
+        }
+    }
+
+    private static function hasActivePoolSender(string $senderEmail): bool {
+        try {
+            $db = Database::getInstance()->getConnection();
+            $stmt = $db->prepare('SELECT 1 FROM campaign_sender_pool WHERE LOWER(from_email) = :email AND is_active = 1 LIMIT 1');
+            $stmt->execute([':email' => $senderEmail]);
+            return (bool)$stmt->fetchColumn();
+        } catch (Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
      * Record a successful dispatch against domain's daily warm-up counter.
      */
     public static function recordSend(string $domain): void {
@@ -114,9 +238,20 @@ class WarmupScheduleService {
     }
 
     /**
-     * Resolve explicit daily cap override configured on domain governance or sender pool.
+     * Resolve explicit daily cap override configured on a specific sender pool entry, domain governance, or domain pool.
      */
-    private static function resolveCapOverride(PDO $db, int $domainId, string $cleanDomain): ?int {
+    private static function resolveCapOverride(PDO $db, int $domainId, string $cleanDomain, string $senderEmail = ''): ?int {
+        if ($senderEmail !== '') {
+            try {
+                $sOvr = $db->prepare('SELECT daily_cap_override FROM campaign_sender_pool WHERE LOWER(from_email) = :email AND daily_cap_override IS NOT NULL AND daily_cap_override > 0 LIMIT 1');
+                $sOvr->execute([':email' => strtolower(trim($senderEmail))]);
+                $senderOverride = $sOvr->fetchColumn();
+                if (!empty($senderOverride) && (int)$senderOverride > 0) {
+                    return (int)$senderOverride;
+                }
+            } catch (Throwable $e) {}
+        }
+
         try {
             $ovr = $db->prepare('SELECT daily_limit_override FROM campaign_domains WHERE domain_id = :did LIMIT 1');
             $ovr->execute([':did' => $domainId]);

@@ -380,14 +380,19 @@ class EmailQueueService {
         try {
             $hasRotCol = self::hasCampaignColumn('use_domain_rotation');
             $rotSelect = $hasRotCol ? 'MAX(COALESCE(c.use_domain_rotation, 0)) AS has_rot' : '0 AS has_rot';
+            $hasFromCol = self::hasQueueColumn('assigned_from_email');
+            $senderExpr = $hasFromCol
+                ? "LOWER(COALESCE(NULLIF(q.assigned_from_email, ''), c.from_email))"
+                : "LOWER(c.from_email)";
             $sql = "SELECT COUNT(DISTINCT LOWER(COALESCE(NULLIF(q.assigned_domain, ''), SUBSTR(c.from_email, INSTR(c.from_email, '@') + 1)))) AS dom_cnt,
+                           COUNT(DISTINCT {$senderExpr}) AS sender_cnt,
                            {$rotSelect}
                     FROM campaign_email_queue q
                     JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
                     WHERE q.status = 'pending' AND q.scheduled_at <= {$nowSql}
                       AND c.status NOT IN ('paused', 'cancelled')";
             $row = $db->query($sql)->fetch(PDO::FETCH_ASSOC);
-            if ($row && ((int)($row['dom_cnt'] ?? 0) > 1 || (int)($row['has_rot'] ?? 0) > 0)) {
+            if ($row && ((int)($row['dom_cnt'] ?? 0) > 1 || (int)($row['sender_cnt'] ?? 0) > 1 || (int)($row['has_rot'] ?? 0) > 0)) {
                 return true;
             }
         } catch (Throwable $e) {}
@@ -418,20 +423,31 @@ class EmailQueueService {
         $pacingExpr = $hasPacingCol ? 'MIN(COALESCE(c.send_interval_seconds, 120))' : '120';
         $hasCatCol = self::hasCampaignColumn('campaign_category');
         $catExpr = $hasCatCol ? "MAX(COALESCE(c.campaign_category, 'cold_outreach'))" : "'cold_outreach'";
+        $hasFromCol = self::hasQueueColumn('assigned_from_email');
+        $hasSenderState = MarketingSchedulerService::hasSenderDispatchStateTable($db);
 
-        $dueDomains = $db->query("
-            SELECT LOWER(COALESCE(NULLIF(q.assigned_domain, ''), SUBSTR(c.from_email, INSTR(c.from_email, '@') + 1))) AS eff_domain,
+        $domExpr = "LOWER(COALESCE(NULLIF(q.assigned_domain, ''), SUBSTR(c.from_email, INSTR(c.from_email, '@') + 1)))";
+        $senderExpr = $hasFromCol
+            ? "LOWER(COALESCE(NULLIF(q.assigned_from_email, ''), c.from_email))"
+            : "LOWER(c.from_email)";
+        $useSenderLane = ($hasSenderState || $hasFromCol);
+        $groupExpr = $useSenderLane ? $senderExpr : $domExpr;
+
+        $dueLanes = $db->query("
+            SELECT {$groupExpr} AS lane_key,
+                   MAX({$domExpr}) AS eff_domain,
+                   MAX({$senderExpr}) AS eff_sender,
                    {$pacingExpr} AS interval_sec,
                    {$catExpr} AS camp_category
             FROM campaign_email_queue q
             JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
             WHERE q.status = 'pending' AND q.scheduled_at <= {$nowSql}
               AND c.status NOT IN ('paused', 'cancelled')
-            GROUP BY eff_domain
+            GROUP BY {$groupExpr}
             ORDER BY MIN(q.priority) ASC, MIN(q.scheduled_at) ASC
         ")->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
-        if (empty($dueDomains)) {
+        if (empty($dueLanes)) {
             return $stats;
         }
 
@@ -440,30 +456,38 @@ class EmailQueueService {
         $maxDispatch = max(1, $batchSize);
         $minWait = 0;
 
-        foreach ($dueDomains as $domRow) {
+        foreach ($dueLanes as $laneRow) {
             if ($stats['sent'] >= $maxDispatch) {
                 break;
             }
-            $dom = trim((string)($domRow['eff_domain'] ?? ''));
-            if ($dom === '') {
+            $dom = trim((string)($laneRow['eff_domain'] ?? ''));
+            $sender = trim((string)($laneRow['eff_sender'] ?? ''));
+            if ($dom === '' && $sender === '') {
                 continue;
             }
 
-            $domCategory = trim((string)($domRow['camp_category'] ?? 'cold_outreach'));
-            $intervalSec = (int)($domRow['interval_sec'] ?? 120);
-            if (!MarketingSchedulerService::acquireDomainLock($dom, $worker, $db)) {
+            $domCategory = trim((string)($laneRow['camp_category'] ?? 'cold_outreach'));
+            $intervalSec = (int)($laneRow['interval_sec'] ?? 120);
+            $acquired = $useSenderLane
+                ? MarketingSchedulerService::acquireSenderLock($sender, $dom, $worker, $db)
+                : MarketingSchedulerService::acquireDomainLock($dom, $worker, $db);
+            if (!$acquired) {
                 $minWait = ($minWait === 0) ? 5 : min($minWait, 5);
                 continue;
             }
 
             try {
-                $domWait = MarketingSchedulerService::getSecondsUntilNextDomainDispatch($dom, $intervalSec, $db, $domCategory);
-                if ($domWait > 0) {
-                    $minWait = ($minWait === 0) ? $domWait : min($minWait, $domWait);
+                $laneWait = $useSenderLane
+                    ? MarketingSchedulerService::getSecondsUntilNextSenderDispatch($sender, $dom, $intervalSec, $db, $domCategory)
+                    : MarketingSchedulerService::getSecondsUntilNextDomainDispatch($dom, $intervalSec, $db, $domCategory);
+                if ($laneWait > 0) {
+                    $minWait = ($minWait === 0) ? $laneWait : min($minWait, $laneWait);
                     continue;
                 }
 
-                $lockedId = self::lockNextQueueItemForDomain($dom, $worker, $db, $nowSql);
+                $filterExpr = $useSenderLane ? $senderExpr : $domExpr;
+                $filterVal  = $useSenderLane ? $sender : $dom;
+                $lockedId = self::lockNextQueueItemByFilter($filterExpr, $filterVal, $worker, $db, $nowSql);
                 if ($lockedId === null) {
                     continue;
                 }
@@ -473,7 +497,11 @@ class EmailQueueService {
                     self::dispatchLockedQueueItem($item, $mailer, $suppressionModel, $db, $driver, $nowSql, $stats, $delayMicroseconds);
                 }
             } finally {
-                MarketingSchedulerService::releaseDomainLock($dom, $worker, $db);
+                if ($useSenderLane) {
+                    MarketingSchedulerService::releaseSenderLock($sender, $dom, $worker, $db);
+                } else {
+                    MarketingSchedulerService::releaseDomainLock($dom, $worker, $db);
+                }
             }
         }
 
@@ -482,20 +510,19 @@ class EmailQueueService {
         if ($stats['sent'] === 0 && $stats['processed'] === 0 && $minWait > 0) {
             $stats['throttled'] = 1;
             $stats['wait_seconds'] = $minWait;
-            $stats['reason'] = "Per-domain 120-second intervals active (next domain ready in {$minWait}s)";
+            $stats['reason'] = "Per-sender/domain pacing active (next slot ready in {$minWait}s)";
         }
 
         return $stats;
     }
 
-    private static function lockNextQueueItemForDomain(string $domain, string $worker, PDO $db, string $nowSql): ?int {
+    private static function lockNextQueueItemByFilter(string $filterExpr, string $filterVal, string $worker, PDO $db, string $nowSql): ?int {
         $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
         try {
             $staleThreshold = ($driver === 'sqlite') ? "datetime('now', '-5 minutes')" : "DATE_SUB(UTC_TIMESTAMP(), INTERVAL 5 MINUTE)";
             $db->exec("UPDATE campaign_email_queue SET status = 'pending', locked_at = NULL, locked_by = NULL WHERE status = 'processing' AND locked_at < {$staleThreshold}");
         } catch (Throwable $e) {}
 
-        $domExpr = "LOWER(COALESCE(NULLIF(q.assigned_domain, ''), SUBSTR(c.from_email, INSTR(c.from_email, '@') + 1)))";
         if ($driver === 'mysql') {
             try {
                 $db->beginTransaction();
@@ -503,10 +530,10 @@ class EmailQueueService {
                                       JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
                                       WHERE q.status = 'pending' AND q.scheduled_at <= UTC_TIMESTAMP()
                                         AND c.status NOT IN ('paused', 'cancelled')
-                                        AND {$domExpr} = :dom
+                                        AND {$filterExpr} = :val
                                       ORDER BY q.priority ASC, q.scheduled_at ASC
                                       LIMIT 1 FOR UPDATE SKIP LOCKED");
-                $stmt->execute([':dom' => $domain]);
+                $stmt->execute([':val' => $filterVal]);
                 $qid = $stmt->fetchColumn();
                 if ($qid) {
                     $db->prepare("UPDATE campaign_email_queue SET status = 'processing', locked_at = UTC_TIMESTAMP(), locked_by = :worker WHERE queue_id = :qid")
@@ -527,10 +554,10 @@ class EmailQueueService {
                              JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
                              WHERE q.status = 'pending' AND q.scheduled_at <= {$nowSql}
                                AND c.status NOT IN ('paused', 'cancelled')
-                               AND {$domExpr} = :dom
+                               AND {$filterExpr} = :val
                              ORDER BY q.priority ASC, q.scheduled_at ASC
                              LIMIT 1");
-        $sel->execute([':dom' => $domain]);
+        $sel->execute([':val' => $filterVal]);
         $qid = $sel->fetchColumn();
         if (!$qid) {
             return null;
@@ -694,8 +721,8 @@ class EmailQueueService {
             }
 
             $isWarmup = !isset($item->is_warmup_enabled) || (bool)$item->is_warmup_enabled;
-            if ($isWarmup && $fromDomain !== '') {
-                if (!WarmupScheduleService::canSend($fromDomain)) {
+            if ($isWarmup && ($effectiveFromEmail !== '' || $fromDomain !== '')) {
+                if (!WarmupScheduleService::canSendForSender($effectiveFromEmail, $fromDomain)) {
                     $stats['throttled']++;
                     $tomorrow = gmdate('Y-m-d 09:00:00', strtotime('+1 day'));
                     $db->prepare("UPDATE campaign_email_queue SET status = 'pending', scheduled_at = :next, locked_at = NULL WHERE queue_id = :qid")
@@ -795,13 +822,14 @@ class EmailQueueService {
 
             if ($result->isSuccess()) {
                 $stats['sent']++;
-                if ($fromDomain !== '') {
-                    WarmupScheduleService::recordSend($fromDomain);
+                if ($effectiveFromEmail !== '' || $fromDomain !== '') {
+                    WarmupScheduleService::recordSenderSend($effectiveFromEmail, $fromDomain);
                 }
 
                 if (class_exists('MarketingSchedulerService')) {
-                    if ($fromDomain !== '') {
-                        MarketingSchedulerService::recordDomainDispatch(
+                    if ($effectiveFromEmail !== '' || $fromDomain !== '') {
+                        MarketingSchedulerService::recordSenderDispatch(
+                            $effectiveFromEmail,
                             $fromDomain,
                             (int)$item->campaign_id,
                             (int)$item->recipient_id,
