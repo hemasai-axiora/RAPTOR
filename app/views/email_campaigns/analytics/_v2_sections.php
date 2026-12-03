@@ -56,6 +56,9 @@ $sesRep       = $sesRepPanel['data'] ?? [];
                class="btn btn-sm <?php echo $v3CritAlerts > 0 ? 'btn-danger' : ($v3UnreadAlerts > 0 ? 'btn-warning' : 'btn-outline-secondary'); ?>">
                 <i class="fa-solid fa-bell me-1"></i>Campaign Alerts<?php echo $v3UnreadAlerts > 0 ? (' (' . $v3UnreadAlerts . ')') : ''; ?>
             </a>
+            <a href="index.php?route=email_campaigns/analyticsReports<?php echo $campaign_id ? ('&campaign_id=' . (int)$campaign_id) : ''; ?>" class="btn btn-sm btn-outline-secondary">
+                <i class="fa-solid fa-calendar-check me-1"></i>Reports &amp; Share
+            </a>
             <a href="index.php?route=email_campaigns/auditLog<?php echo $campaign_id ? ('&campaign_id=' . (int)$campaign_id) : ''; ?>" class="btn btn-sm btn-outline-secondary">
                 <i class="fa-solid fa-clipboard-list me-1"></i>Audit Log
             </a>

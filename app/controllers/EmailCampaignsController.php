@@ -599,6 +599,192 @@ class EmailCampaignsController extends Controller {
         $this->redirect('index.php?route=email_campaigns/analyticsAlerts' . ($campaignId ? ('&campaign_id=' . $campaignId) : ''));
     }
 
+    /**
+     * Item 8: Scheduled Reports & Shareable Links console (flag + RBAC gated).
+     */
+    public function analyticsReports() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'view');
+        if (!class_exists('CampaignReportService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignReportService.php')) {
+            require_once APPROOT . '/services/CampaignReportService.php';
+        }
+        $campaignId = !empty($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : null;
+        $reportsData = CampaignReportService::getReportsDashboardData();
+        $campaigns = $this->campaignModel->getAllCampaigns([], 100, 0);
+
+        $this->viewWithLayout('email_campaigns/analytics/reports_v3', 'main', [
+            'title'        => 'Scheduled Reports & Share Links | Raptor CRM',
+            'active_tab'   => 'email_campaigns_analytics',
+            'campaign_id'  => $campaignId,
+            'reports_data' => $reportsData,
+            'campaigns'    => $campaigns,
+        ]);
+    }
+
+    public function analyticsCreateReportSchedule() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignReportService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignReportService.php')) {
+            require_once APPROOT . '/services/CampaignReportService.php';
+        }
+        $retCid = !empty($_POST['return_campaign_id']) ? (int)$_POST['return_campaign_id'] : 0;
+        $res = CampaignReportService::createSchedule($_POST, (int)($_SESSION['user_id'] ?? 0));
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Failed to create report schedule.');
+        $this->redirect('index.php?route=email_campaigns/analyticsReports' . ($retCid > 0 ? '&campaign_id=' . $retCid : ''));
+    }
+
+    public function analyticsToggleReportSchedule() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignReportService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignReportService.php')) {
+            require_once APPROOT . '/services/CampaignReportService.php';
+        }
+        $retCid = !empty($_POST['return_campaign_id']) ? (int)$_POST['return_campaign_id'] : 0;
+        $sid = (int)($_POST['schedule_id'] ?? 0);
+        $active = !empty($_POST['active']);
+        $res = CampaignReportService::toggleSchedule($sid, $active, (int)($_SESSION['user_id'] ?? 0));
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Failed to update schedule.');
+        $this->redirect('index.php?route=email_campaigns/analyticsReports' . ($retCid > 0 ? '&campaign_id=' . $retCid : ''));
+    }
+
+    public function analyticsGenerateManualReport() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignReportService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignReportService.php')) {
+            require_once APPROOT . '/services/CampaignReportService.php';
+        }
+        $retCid = !empty($_POST['return_campaign_id']) ? (int)$_POST['return_campaign_id'] : 0;
+        $res = CampaignReportService::generateManualReport($_POST, (int)($_SESSION['user_id'] ?? 0));
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Failed to generate campaign report.');
+        $this->redirect('index.php?route=email_campaigns/analyticsReports' . ($retCid > 0 ? '&campaign_id=' . $retCid : ''));
+    }
+
+    public function analyticsRunDueReports() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignReportService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignReportService.php')) {
+            require_once APPROOT . '/services/CampaignReportService.php';
+        }
+        $retCid = !empty($_POST['campaign_id']) ? (int)$_POST['campaign_id'] : 0;
+        $stats = CampaignReportService::runDueScheduledReports();
+        if (!empty($stats['success'])) {
+            $_SESSION['flash_success'] = sprintf(
+                'Scheduled report check finished: %d checked, %d executed, %d skipped (duplicate), %d failed.',
+                (int)$stats['checked'],
+                (int)$stats['executed'],
+                (int)$stats['skipped_duplicate'],
+                (int)$stats['failed']
+            );
+        } else {
+            $_SESSION['flash_error'] = (string)($stats['error'] ?? 'Failed running scheduled reports.');
+        }
+        $this->redirect('index.php?route=email_campaigns/analyticsReports' . ($retCid > 0 ? '&campaign_id=' . $retCid : ''));
+    }
+
+    public function analyticsDownloadReportRun() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'view');
+        if (!class_exists('CampaignReportService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignReportService.php')) {
+            require_once APPROOT . '/services/CampaignReportService.php';
+        }
+        $runId = (int)($_GET['run_id'] ?? 0);
+        $fmt = strtolower(trim((string)($_GET['format'] ?? 'csv')));
+        $run = CampaignReportService::getReportRunById($runId);
+        if (!$run || $run['status'] !== 'completed') {
+            http_response_code(404);
+            echo 'Report run not found.';
+            exit();
+        }
+        $base = 'campaign_report_' . $runId . '_' . date('Ymd_His');
+        if ($fmt === 'pdf') {
+            $pdf = CampaignReportService::buildPdfBinary($run['summary']);
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: attachment; filename="' . $base . '.pdf"');
+            header('Content-Length: ' . strlen($pdf));
+            echo $pdf;
+            exit();
+        }
+        $csv = (string)($run['artifact_csv'] ?? '');
+        if ($csv === '') {
+            $csv = CampaignReportService::buildCsvContent($run['summary']);
+        }
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="' . $base . '.csv"');
+        echo $csv;
+        exit();
+    }
+
+    public function analyticsCreateShareLink() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignReportService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignReportService.php')) {
+            require_once APPROOT . '/services/CampaignReportService.php';
+        }
+        $retCid = !empty($_POST['return_campaign_id']) ? (int)$_POST['return_campaign_id'] : 0;
+        $runId = (int)($_POST['run_id'] ?? 0);
+        $hours = (int)($_POST['expires_in_hours'] ?? 72);
+        $label = (string)($_POST['label'] ?? '');
+        $res = CampaignReportService::createShareLink($runId, $hours, $label, (int)($_SESSION['user_id'] ?? 0));
+        if (!empty($res['success']) && !empty($res['raw_token'])) {
+            $_SESSION['flash_success'] = (string)$res['message'];
+            $_SESSION['flash_share_url'] = 'index.php?route=shared_report/view&token=' . $res['raw_token'];
+        } else {
+            $_SESSION['flash_error'] = (string)($res['error'] ?? 'Failed to create shareable link.');
+        }
+        $this->redirect('index.php?route=email_campaigns/analyticsReports' . ($retCid > 0 ? '&campaign_id=' . $retCid : ''));
+    }
+
+    public function analyticsRevokeShareLink() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignReportService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignReportService.php')) {
+            require_once APPROOT . '/services/CampaignReportService.php';
+        }
+        $retCid = !empty($_POST['return_campaign_id']) ? (int)$_POST['return_campaign_id'] : 0;
+        $shareId = (int)($_POST['share_id'] ?? 0);
+        $res = CampaignReportService::revokeShareLink($shareId, (int)($_SESSION['user_id'] ?? 0));
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Failed to revoke shareable link.');
+        $this->redirect('index.php?route=email_campaigns/analyticsReports' . ($retCid > 0 ? '&campaign_id=' . $retCid : ''));
+    }
+
     public function analyticsExport() {
         $campaignId = !empty($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : null;
         $csv = CampaignAnalyticsService::exportAnalyticsCsv($campaignId);

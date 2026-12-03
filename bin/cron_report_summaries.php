@@ -44,3 +44,23 @@ foreach ($jobs as [$period, $from, $to, $key]) {
         echo "[OK] monthly digest attempted for " . count($recipients) . " recipient(s)\n";
     }
 }
+
+// Phase 3 Item 8: Flag-gated scheduled campaign reports (never triggers marketing emails or touches workers)
+try {
+    $db = Database::getInstance()->getConnection();
+    $v3Flag = strtolower(trim((string)$db->query("SELECT setting_value FROM settings WHERE setting_key = 'analytics_v3_actions_enabled' LIMIT 1")->fetchColumn()));
+    if (in_array($v3Flag, ['1', 'true', 'yes', 'on'], true)) {
+        require_once APPROOT . '/services/CampaignAnalyticsV3Service.php';
+        require_once APPROOT . '/services/CampaignReportService.php';
+        $cRepStats = CampaignReportService::runDueScheduledReports(null, $db);
+        echo sprintf(
+            "[OK] campaign_scheduled_reports: checked=%d, executed=%d, skipped_dup=%d, failed=%d\n",
+            (int)($cRepStats['checked'] ?? 0),
+            (int)($cRepStats['executed'] ?? 0),
+            (int)($cRepStats['skipped_duplicate'] ?? 0),
+            (int)($cRepStats['failed'] ?? 0)
+        );
+    }
+} catch (Throwable $e) {
+    error_log('[cron_report_summaries::campaign_scheduled_reports] ' . $e->getMessage());
+}

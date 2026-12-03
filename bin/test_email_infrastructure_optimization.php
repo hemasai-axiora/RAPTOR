@@ -2447,7 +2447,135 @@ assertOpt(
     'Alert mark-read, resolve with note, mark-all-read, recommended actions, and RBAC permission boundaries pass cleanly'
 );
 
-// Restore V3 flag OFF at end of tests
+echo "[32/32] Testing Phase 3 Item 8: Scheduled Reports & Secure Shareable Links (Schedules, PDF/CSV, PII Scrub, Hashing, Expiration, Revocation, Rate Limit)...\n";
+require_once APPROOT . '/services/CampaignReportService.php';
+require __DIR__ . '/../migrations/0098_scheduled_reports_and_shares.php';
+
+// Ensure rate_limits exists on SQLite fixture to verify live IP rate-limiting
+$db->exec("
+    CREATE TABLE IF NOT EXISTS rate_limits (
+        bucket_key TEXT PRIMARY KEY,
+        hit_count INTEGER NOT NULL DEFAULT 0,
+        window_start DATETIME,
+        expires_at DATETIME
+    )
+");
+
+$db->exec("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('analytics_v3_actions_enabled', '1')");
+
+// 1. Create schedules (daily + weekly custom dates + monthly deferred + invalid guards)
+$badFreq = CampaignReportService::createSchedule(['name' => 'Bad', 'frequency' => 'hourly'], 1, $db);
+$badDate = CampaignReportService::createSchedule(['name' => 'BadD', 'frequency' => 'daily', 'date_range_mode' => 'custom', 'custom_from_date' => '2026-12-10', 'custom_to_date' => '2026-12-01'], 1, $db);
+$schedDaily = CampaignReportService::createSchedule([
+    'name' => 'Daily Executive Pulse',
+    'frequency' => 'daily',
+    'date_range_mode' => 'last_30_days',
+    'campaign_ids' => [$aCritId, $aPerfId],
+    'format' => 'both',
+    'start_immediately' => 1,
+], 1, $db);
+$schedMonthly = CampaignReportService::createSchedule([
+    'name' => 'Monthly Comparison Custom',
+    'frequency' => 'monthly',
+    'date_range_mode' => 'custom',
+    'custom_from_date' => gmdate('Y-m-d', time() - 604800),
+    'custom_to_date' => gmdate('Y-m-d', time() + 86400),
+    'campaign_ids' => [$aCritId, $aPerfId],
+    'format' => 'pdf',
+    'start_immediately' => 1,
+], 1, $db);
+$schedDeferred = CampaignReportService::createSchedule([
+    'name' => 'Future Weekly Report',
+    'frequency' => 'weekly',
+    'date_range_mode' => 'last_7_days',
+    'format' => 'csv',
+    'start_immediately' => 0,
+], 1, $db);
+
+assertOpt(
+    $badFreq['success'] === false && $badDate['success'] === false
+    && $schedDaily['success'] === true && $schedMonthly['success'] === true && $schedDeferred['success'] === true,
+    'Report schedule validation blocks invalid frequencies/date ranges and persists daily/weekly/monthly schedules'
+);
+
+// 2. Execute due schedules, test duplicate-period prevention, CSV/PDF output, comparison metrics & strict zero-PII
+TestInfraMockAdapter::reset();
+$runUtc1 = gmdate('Y-m-d H:i:s', time() + 5);
+$cronRun1 = CampaignReportService::runDueScheduledReports($runUtc1, $db);
+
+// Force next_run_at back into the past on daily schedule to verify unique period_key blocks duplicate execution in same day
+$db->exec("UPDATE campaign_report_schedules SET next_run_at = " . $db->quote(gmdate('Y-m-d H:i:s', time() - 10)) . " WHERE schedule_id = " . (int)$schedDaily['schedule_id']);
+$cronRunDup = CampaignReportService::runDueScheduledReports(gmdate('Y-m-d H:i:s', time() + 15), $db);
+
+$firstRunId = (int)($cronRun1['run_ids'][0] ?? 0);
+$runDetail = CampaignReportService::getReportRunById($firstRunId, $db);
+$pdfBytes = $runDetail ? CampaignReportService::buildPdfBinary($runDetail['summary']) : '';
+$csvBytes = (string)($runDetail['artifact_csv'] ?? '');
+$sumJsonStr = (string)($runDetail['summary_json'] ?? '');
+$firstCampSummary = $runDetail['summary']['campaigns'][0] ?? [];
+
+assertOpt(
+    $cronRun1['success'] === true && (int)$cronRun1['executed'] === 2
+    && $cronRunDup['success'] === true && (int)$cronRunDup['executed'] === 0 && (int)$cronRunDup['skipped_duplicate'] === 1
+    && count(TestInfraMockAdapter::getDispatchedMessages()) === 0
+    && $runDetail !== null && $runDetail['status'] === 'completed'
+    && isset($firstCampSummary['total_recipients'], $firstCampSummary['sent'], $firstCampSummary['delivered'], $firstCampSummary['bounced'], $firstCampSummary['complaints'], $firstCampSummary['unsubscribed'], $firstCampSummary['open_rate'], $firstCampSummary['click_rate'], $firstCampSummary['failed'], $firstCampSummary['delta_open_rate'], $firstCampSummary['performance_band'])
+    && str_starts_with($pdfBytes, '%PDF-1.4') && str_contains($pdfBytes, '%%EOF')
+    && str_contains($csvBytes, 'Open Rate %') && str_contains($csvBytes, 'Performance Band')
+    && stripos($sumJsonStr, '@example.test') === false
+    && stripos($csvBytes, '@example.test') === false
+    && stripos($pdfBytes, '@example.test') === false,
+    'Scheduled execution runs due reports once per cycle, builds valid PDF/CSV & comparisons with all 9 metrics, zero marketing emails, and zero recipient PII'
+);
+
+// 3. Shareable link: CSPRNG token, SHA-256 hash-only storage, access logging, expiration, revocation, non-enumerable errors, rate limit
+$shareRes = CampaignReportService::createShareLink($firstRunId, 24, 'Board Share Link', 1, $db);
+$rawShareToken = (string)($shareRes['raw_token'] ?? '');
+$shareId = (int)($shareRes['share_id'] ?? 0);
+$storedShareRow = $shareId > 0
+    ? $db->query("SELECT share_id, token_hash, token_prefix, expires_at, revoked_at, access_count FROM campaign_report_shares WHERE share_id = {$shareId}")->fetch(PDO::FETCH_OBJ)
+    : null;
+
+$validResolve = CampaignReportService::resolveShareToken($rawShareToken, 'viewed', '198.51.100.10', 'PHPUnitClient', null, $db, 30, 60);
+$expiredResolve = CampaignReportService::resolveShareToken($rawShareToken, 'viewed', '198.51.100.11', 'PHPUnitClient', gmdate('Y-m-d H:i:s', time() + (25 * 3600)), $db, 30, 60);
+$badTokenResolve = CampaignReportService::resolveShareToken('not-a-valid-token-at-all', 'viewed', '198.51.100.12', 'Scanner', null, $db, 30, 60);
+$unknownHexResolve = CampaignReportService::resolveShareToken(str_repeat('a', 64), 'viewed', '198.51.100.13', 'Scanner', null, $db, 30, 60);
+
+$revokeRes = CampaignReportService::revokeShareLink($shareId, 1, $db);
+$revokedResolve = CampaignReportService::resolveShareToken($rawShareToken, 'viewed', '198.51.100.14', 'PHPUnitClient', null, $db, 30, 60);
+
+// Rate-limit test: 3 allowed, 4th from same IP blocked with HTTP 429
+$rlIp = '203.0.113.77';
+CampaignReportService::resolveShareToken($rawShareToken, 'viewed', $rlIp, 'RL', null, $db, 3, 60);
+CampaignReportService::resolveShareToken($rawShareToken, 'viewed', $rlIp, 'RL', null, $db, 3, 60);
+CampaignReportService::resolveShareToken($rawShareToken, 'viewed', $rlIp, 'RL', null, $db, 3, 60);
+$rateLimitedRes = CampaignReportService::resolveShareToken($rawShareToken, 'viewed', $rlIp, 'RL', null, $db, 3, 60);
+
+$shareAfterRow = $db->query("SELECT access_count, last_accessed_at, revoked_at FROM campaign_report_shares WHERE share_id = {$shareId}")->fetch(PDO::FETCH_OBJ);
+$shareLogSuccess = (int)$db->query("SELECT COUNT(*) FROM campaign_report_share_logs WHERE share_id = {$shareId} AND outcome = 'viewed'")->fetchColumn();
+$shareAuditCnt = (int)$db->query("SELECT COUNT(*) FROM campaign_audit_log WHERE action IN ('report_share_created', 'report_share_accessed', 'report_share_revoked')")->fetchColumn();
+
+assertOpt(
+    $shareRes['success'] === true
+    && preg_match('/^[a-f0-9]{64}$/', $rawShareToken) === 1
+    && $storedShareRow !== null
+    && $storedShareRow->token_hash === hash('sha256', $rawShareToken)
+    && $storedShareRow->token_hash !== $rawShareToken
+    && $validResolve['success'] === true && (int)$validResolve['http_status'] === 200
+    && stripos(json_encode($validResolve['summary']), '@example.test') === false
+    && $expiredResolve['success'] === false && (int)$expiredResolve['http_status'] === 404
+    && $badTokenResolve['success'] === false && $badTokenResolve['error'] === $expiredResolve['error']
+    && $unknownHexResolve['success'] === false && $unknownHexResolve['error'] === $expiredResolve['error']
+    && $revokeRes['success'] === true
+    && $revokedResolve['success'] === false && $revokedResolve['error'] === $expiredResolve['error']
+    && (int)$rateLimitedRes['http_status'] === 429
+    && (int)$shareAfterRow->access_count === 1 && !empty($shareAfterRow->last_accessed_at) && !empty($shareAfterRow->revoked_at)
+    && $shareLogSuccess === 1
+    && $shareAuditCnt >= 3,
+    'Share links hash tokens (SHA-256), enforce expiration & revocation with non-enumerable 404s, rate-limit 429s, exclude PII, and log access/revocation audits'
+);
+
+// Restore V3 flag OFF at end of tests (must remain default OFF)
 $db->exec("UPDATE settings SET setting_value = '0' WHERE setting_key = 'analytics_v3_actions_enabled'");
 
 echo "\n====================================================================\n";
