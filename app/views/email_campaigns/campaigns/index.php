@@ -113,14 +113,21 @@ $stats = $stats ?? [
                     <?php endif; ?>
                 </div>
             </div>
-            <div class="d-flex align-items-center gap-2">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <?php
+                    $activeCamps = $monitoring['active_campaigns'] ?? [];
+                    $activeLabelNames = array_map(fn($ac) => (string)($ac['name'] ?? ''), array_slice($activeCamps, 0, 2));
+                    $activeLabelText = !empty($activeLabelNames)
+                        ? implode(', ', $activeLabelNames) . (count($activeCamps) > 2 ? ' +' . (count($activeCamps) - 2) . ' more' : '')
+                        : '';
+                ?>
                 <?php if (($monitoring['sending_status'] ?? 'idle') === 'pacing'): ?>
-                    <span id="pacing-status-pill" data-remaining="<?php echo (int)($monitoring['seconds_until_next'] ?? 0); ?>" data-pending="<?php echo (int)($monitoring['emails_pending'] ?? 0); ?>" class="badge bg-warning-subtle text-warning border border-warning-subtle rounded-pill px-3 py-1.5 fw-semibold">
-                        <i class="fa-solid fa-hourglass-half fa-spin me-1"></i>Pacing: <span id="pacing-seconds-val"><?php echo (int)($monitoring['seconds_until_next'] ?? 0); ?></span>s remaining
+                    <span id="pacing-status-pill" data-remaining="<?php echo (int)($monitoring['seconds_until_next'] ?? 0); ?>" data-pending="<?php echo (int)($monitoring['emails_pending'] ?? 0); ?>" data-active-names="<?php echo htmlspecialchars($activeLabelText); ?>" class="badge bg-warning-subtle text-warning border border-warning-subtle rounded-pill px-3 py-1.5 fw-semibold">
+                        <i class="fa-solid fa-hourglass-half fa-spin me-1"></i>Pacing: <span id="pacing-seconds-val"><?php echo (int)($monitoring['seconds_until_next'] ?? 0); ?></span>s remaining<?php if ($activeLabelText !== ''): ?> &bull; <span class="text-dark"><?php echo htmlspecialchars($activeLabelText); ?></span><?php endif; ?>
                     </span>
                 <?php elseif (($monitoring['sending_status'] ?? 'idle') === 'dispatching'): ?>
-                    <span id="pacing-status-pill" data-remaining="0" data-pending="<?php echo (int)($monitoring['emails_pending'] ?? 0); ?>" class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-1.5 fw-semibold">
-                        <i class="fa-solid fa-bolt me-1"></i>Slot Ready / Dispatching
+                    <span id="pacing-status-pill" data-remaining="0" data-pending="<?php echo (int)($monitoring['emails_pending'] ?? 0); ?>" data-active-names="<?php echo htmlspecialchars($activeLabelText); ?>" class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-1.5 fw-semibold">
+                        <i class="fa-solid fa-bolt me-1"></i>Slot Ready / Dispatching<?php if ($activeLabelText !== ''): ?> &bull; <span class="text-dark"><?php echo htmlspecialchars($activeLabelText); ?></span><?php endif; ?>
                     </span>
                 <?php else: ?>
                     <span id="pacing-status-pill" data-remaining="0" data-pending="0" class="badge bg-secondary-subtle text-secondary border border-secondary-subtle rounded-pill px-3 py-1.5 fw-semibold">
@@ -457,7 +464,38 @@ $stats = $stats ?? [
                         </div>
 
                         <!-- Right Badges & Actions -->
-                        <div class="d-flex align-items-center gap-2">
+                        <div class="d-flex align-items-center gap-2 flex-wrap justify-content-end">
+                            <?php if (in_array($c->status ?? '', ['sending', 'queued'], true)): ?>
+                                <?php
+                                    $campRemaining = (int)($c->pacing_remaining_seconds ?? 0);
+                                    $campPending   = (int)($c->pending_count ?? 0);
+                                    $campSender    = (string)($c->active_sender_email ?? $c->from_email ?? '');
+                                ?>
+                                <?php if ($campRemaining > 0): ?>
+                                    <span class="badge bg-warning-subtle text-warning border border-warning-subtle rounded-pill px-3 py-2 fw-semibold campaign-pacing-pill"
+                                          data-remaining="<?php echo $campRemaining; ?>"
+                                          data-pending="<?php echo $campPending; ?>"
+                                          data-sender="<?php echo htmlspecialchars($campSender); ?>"
+                                          title="Active Sender: <?php echo htmlspecialchars($campSender); ?> | <?php echo $campPending; ?> pending in queue">
+                                        <i class="fa-solid fa-clock fa-spin me-1"></i>Pacing: <span class="campaign-pacing-sec"><?php echo $campRemaining; ?></span>s remaining
+                                        <?php if ($campSender !== ''): ?>
+                                            <span class="text-dark fw-normal ms-1">&bull; <?php echo htmlspecialchars($campSender); ?></span>
+                                        <?php endif; ?>
+                                        <?php if ($campPending > 0): ?>
+                                            <span class="text-muted fw-normal ms-1">(<?php echo number_format($campPending); ?> left)</span>
+                                        <?php endif; ?>
+                                    </span>
+                                <?php elseif ($campPending > 0): ?>
+                                    <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-2 fw-semibold campaign-pacing-pill"
+                                          data-remaining="0"
+                                          data-pending="<?php echo $campPending; ?>"
+                                          data-sender="<?php echo htmlspecialchars($campSender); ?>"
+                                          title="Active Sender: <?php echo htmlspecialchars($campSender); ?> | <?php echo $campPending; ?> pending in queue">
+                                        <i class="fa-solid fa-bolt me-1"></i>Slot Ready &bull; <?php echo htmlspecialchars($campSender); ?> (<?php echo number_format($campPending); ?> left)
+                                    </span>
+                                <?php endif; ?>
+                            <?php endif; ?>
+
                             <span class="badge bg-<?php echo $statusConfig['badge']; ?>-subtle text-<?php echo $statusConfig['badge']; ?> border border-<?php echo $statusConfig['badge']; ?>-subtle rounded-pill px-3 py-2 fw-semibold">
                                 <i class="fa-solid <?php echo $statusConfig['icon']; ?> me-1"></i><?php echo $statusConfig['label']; ?>
                             </span>
@@ -667,22 +705,53 @@ $stats = $stats ?? [
 document.addEventListener('DOMContentLoaded', function() {
     const pill = document.getElementById('pacing-status-pill');
     const secVal = document.getElementById('pacing-seconds-val');
-    if (!pill) return;
+    const campPills = Array.from(document.querySelectorAll('.campaign-pacing-pill'));
 
-    let remaining = parseInt(pill.getAttribute('data-remaining') || '0', 10);
-    const pending = parseInt(pill.getAttribute('data-pending') || '0', 10);
-    if (pending <= 0) return;
+    let globalRemaining = pill ? parseInt(pill.getAttribute('data-remaining') || '0', 10) : 0;
+    const globalPending = pill ? parseInt(pill.getAttribute('data-pending') || '0', 10) : 0;
+    const activeNames = pill ? (pill.getAttribute('data-active-names') || '') : '';
 
-    const timer = setInterval(function() {
-        if (remaining > 0) {
-            remaining--;
-            if (secVal) secVal.textContent = remaining;
-            if (remaining === 0) {
+    const hasActiveCountdowns = (pill && globalPending > 0 && globalRemaining > 0) ||
+        campPills.some(el => parseInt(el.getAttribute('data-remaining') || '0', 10) > 0);
+    if (!hasActiveCountdowns) return;
+
+    let reloadScheduled = false;
+    setInterval(function() {
+        if (pill && globalPending > 0 && globalRemaining > 0) {
+            globalRemaining--;
+            if (secVal) secVal.textContent = globalRemaining;
+            if (globalRemaining === 0) {
                 pill.className = 'badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-1.5 fw-semibold';
-                pill.innerHTML = '<i class="fa-solid fa-bolt me-1"></i>Slot Ready — Dispatching...';
-                setTimeout(function() { window.location.reload(); }, 4000);
+                pill.innerHTML = '<i class="fa-solid fa-bolt me-1"></i>Slot Ready — Dispatching...' +
+                    (activeNames ? ' &bull; <span class="text-dark">' + activeNames.replace(/[<>&"]/g, '') + '</span>' : '');
+                if (!reloadScheduled) {
+                    reloadScheduled = true;
+                    setTimeout(function() { window.location.reload(); }, 4000);
+                }
             }
         }
+
+        campPills.forEach(function(cp) {
+            let rem = parseInt(cp.getAttribute('data-remaining') || '0', 10);
+            if (rem > 0) {
+                rem--;
+                cp.setAttribute('data-remaining', String(rem));
+                const secSpan = cp.querySelector('.campaign-pacing-sec');
+                if (secSpan) secSpan.textContent = rem;
+                if (rem === 0) {
+                    const sender = (cp.getAttribute('data-sender') || '').replace(/[<>&"]/g, '');
+                    const pend = parseInt(cp.getAttribute('data-pending') || '0', 10);
+                    cp.className = 'badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-2 fw-semibold campaign-pacing-pill';
+                    cp.innerHTML = '<i class="fa-solid fa-bolt me-1"></i>Slot Ready — Dispatching' +
+                        (sender ? ' &bull; ' + sender : '') +
+                        (pend > 0 ? ' (' + pend.toLocaleString() + ' left)' : '');
+                    if (!reloadScheduled) {
+                        reloadScheduled = true;
+                        setTimeout(function() { window.location.reload(); }, 4000);
+                    }
+                }
+            }
+        });
     }, 1000);
 });
 </script>

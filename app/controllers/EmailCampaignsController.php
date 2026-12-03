@@ -607,7 +607,22 @@ class EmailCampaignsController extends Controller {
 
         try {
             $userId = (int)($_SESSION['user_id'] ?? 0);
-            $campaignId = $this->campaignModel->saveCampaign($_POST, $userId);
+            $editCampId = (int)($_POST['campaign_id'] ?? 0);
+            $existingCamp = $editCampId > 0 ? $this->campaignModel->getById($editCampId) : null;
+            $media = class_exists('CampaignTemplate')
+                ? CampaignTemplate::handleMediaUpload($_FILES ?? [], $_POST, $existingCamp ?: null)
+                : [];
+            $payload = array_merge($_POST, $media);
+            if (!empty($_FILES['video_file']['tmp_name']) && !empty($media['video_url'])
+                && stripos((string)($payload['html_content'] ?? ''), (string)$media['video_url']) === false) {
+                $cardHtml = CampaignTemplate::renderVideoCardHtml((string)$media['video_url'], (string)($media['video_title'] ?? ''));
+                $html = (string)($payload['html_content'] ?? '');
+                $payload['html_content'] = (stripos($html, '</body>') !== false)
+                    ? str_ireplace('</body>', $cardHtml . '</body>', $html)
+                    : ($html . "\n" . $cardHtml);
+            }
+
+            $campaignId = $this->campaignModel->saveCampaign($payload, $userId);
             if (!empty($_POST['launch_after_save'])) {
                 $this->executeAndRedirectLaunch($campaignId, $userId);
                 return;
@@ -1518,13 +1533,29 @@ PROMPT;
             return;
         }
 
+        $editId = (int)($_POST['template_id'] ?? 0);
         try {
-            $templateId = $this->templateModel->saveTemplate($_POST, (int)($_SESSION['user_id'] ?? 0));
+            $existing = $editId > 0 ? $this->templateModel->getById($editId) : null;
+            $media = CampaignTemplate::handleMediaUpload($_FILES ?? [], $_POST, $existing ?: null);
+            $payload = array_merge($_POST, $media);
+            if (!empty($_FILES['video_file']['tmp_name']) && !empty($media['video_url'])
+                && stripos((string)($payload['html_content'] ?? ''), (string)$media['video_url']) === false) {
+                $cardHtml = CampaignTemplate::renderVideoCardHtml((string)$media['video_url'], (string)($media['video_title'] ?? ''));
+                $html = (string)($payload['html_content'] ?? '');
+                $payload['html_content'] = (stripos($html, '</body>') !== false)
+                    ? str_ireplace('</body>', $cardHtml . '</body>', $html)
+                    : ($html . "\n" . $cardHtml);
+            }
+
+            $this->templateModel->saveTemplate($payload, (int)($_SESSION['user_id'] ?? 0));
             $_SESSION['flash_success'] = 'Email template saved successfully.';
             $this->redirect('index.php?route=email_campaigns/templates');
         } catch (Throwable $e) {
             $_SESSION['flash_error'] = 'Error saving template: ' . $e->getMessage();
-            $this->redirect('index.php?route=email_campaigns/templateCreate');
+            $target = $editId > 0
+                ? 'index.php?route=email_campaigns/templateEdit&id=' . $editId
+                : 'index.php?route=email_campaigns/templateCreate';
+            $this->redirect($target);
         }
     }
 
@@ -1565,7 +1596,11 @@ PROMPT;
                 'communication_intent' => $template->communication_intent ?? 'promotional',
                 'subject_default' => $template->subject_default,
                 'html_content' => $template->html_content,
-                'plain_text_content' => $template->plain_text_content
+                'plain_text_content' => $template->plain_text_content,
+                'pdf_attachment_path' => $template->pdf_attachment_path ?? null,
+                'pdf_attachment_name' => $template->pdf_attachment_name ?? null,
+                'video_url' => $template->video_url ?? null,
+                'video_title' => $template->video_title ?? null
             ], (int)($_SESSION['user_id'] ?? 0));
 
             $_SESSION['flash_success'] = 'Template duplicated successfully.';

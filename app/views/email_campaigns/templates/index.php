@@ -74,11 +74,19 @@
             <?php foreach ($templates as $t): ?>
                 <div class="col-md-6 col-lg-4">
                     <div class="card h-100 border-0 shadow-sm">
-                        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-1">
                             <span class="badge bg-primary-subtle text-primary border small text-uppercase"><?php echo htmlspecialchars($t->category); ?></span>
-                            <?php if ($t->is_prebuilt): ?>
-                                <span class="badge bg-success-subtle text-success small"><i class="fa-solid fa-circle-check me-1"></i>Pre-built System</span>
-                            <?php endif; ?>
+                            <div class="d-flex align-items-center gap-1 flex-wrap">
+                                <?php if (!empty($t->pdf_attachment_path)): ?>
+                                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle small"><i class="fa-solid fa-file-pdf me-1"></i>PDF</span>
+                                <?php endif; ?>
+                                <?php if (!empty($t->video_url)): ?>
+                                    <span class="badge bg-info-subtle text-info border border-info-subtle small"><i class="fa-solid fa-video me-1"></i>Video</span>
+                                <?php endif; ?>
+                                <?php if ($t->is_prebuilt): ?>
+                                    <span class="badge bg-success-subtle text-success small"><i class="fa-solid fa-circle-check me-1"></i>Pre-built System</span>
+                                <?php endif; ?>
+                            </div>
                         </div>
                         <div class="card-body">
                             <h5 class="fw-bold mb-1"><?php echo htmlspecialchars($t->name); ?></h5>

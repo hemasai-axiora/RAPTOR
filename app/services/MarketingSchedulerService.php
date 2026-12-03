@@ -369,22 +369,64 @@ class MarketingSchedulerService {
 
         $domainTelemetry = self::getDomainPacingTelemetry($db);
 
+        $activeCampaignsSummary = [];
+        try {
+            $actRows = $db->query("
+                SELECT c.campaign_id, c.name, c.from_email, c.campaign_category, c.send_interval_seconds,
+                       COUNT(q.queue_id) as pending_count,
+                       MIN(q.scheduled_at) as next_scheduled_utc,
+                       COALESCE(NULLIF(MIN(q.assigned_from_email), ''), c.from_email) as active_sender_email
+                FROM campaigns_broadcast c
+                LEFT JOIN campaign_email_queue q ON q.campaign_id = c.campaign_id AND q.status = 'pending'
+                WHERE c.status IN ('sending', 'queued')
+                GROUP BY c.campaign_id, c.name, c.from_email, c.campaign_category, c.send_interval_seconds
+                ORDER BY c.campaign_id DESC
+            ")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+            $now = time();
+            foreach ($actRows as $ar) {
+                $pending = (int)($ar['pending_count'] ?? 0);
+                $senderEmail = strtolower(trim((string)($ar['active_sender_email'] ?? $ar['from_email'] ?? '')));
+                $dom = self::normalizeDomain($senderEmail);
+                $cat = trim((string)($ar['campaign_category'] ?? 'cold_outreach')) ?: 'cold_outreach';
+                $spacing = (int)($ar['send_interval_seconds'] ?? self::GLOBAL_INTERVAL_SECONDS);
+                $senderRem = ($senderEmail !== '' || $dom !== '')
+                    ? self::getSecondsUntilNextSenderDispatch($senderEmail, $dom, $spacing, $db, $cat)
+                    : $secondsUntilNext;
+                $schedWait = 0;
+                if (!empty($ar['next_scheduled_utc'])) {
+                    $ts = strtotime((string)$ar['next_scheduled_utc'] . ' UTC') ?: strtotime((string)$ar['next_scheduled_utc']);
+                    if ($ts && $ts > $now) {
+                        $schedWait = $ts - $now;
+                    }
+                }
+                $activeCampaignsSummary[] = [
+                    'campaign_id' => (int)$ar['campaign_id'],
+                    'name' => (string)$ar['name'],
+                    'sender_email' => $senderEmail,
+                    'pending_count' => $pending,
+                    'remaining_seconds' => ($pending > 0) ? max($senderRem, $schedWait) : $senderRem,
+                ];
+            }
+        } catch (Throwable $e) {}
+
         return [
-            'total_recipients'       => $totalRecipients,
-            'emails_sent'            => $totalSent,
-            'emails_pending'         => $totalPending,
-            'emails_delivered'       => $totalDelivered,
-            'emails_bounced'         => $totalBounced,
-            'emails_failed'          => $totalFailed,
-            'completion_percentage'  => $completionPct,
-            'last_sent_utc'          => $lastSentUtc,
-            'next_scheduled_utc'     => $nextScheduledUtc,
-            'seconds_until_next'     => $secondsUntilNext,
-            'sending_status'         => $sendingStatus,
-            'interval_seconds'       => self::GLOBAL_INTERVAL_SECONDS,
-            'recent_logs'            => $recentLogs,
-            'domain_telemetry'       => $domainTelemetry,
-            'active_domain_count'    => count($domainTelemetry)
+            'total_recipients'        => $totalRecipients,
+            'emails_sent'             => $totalSent,
+            'emails_pending'          => $totalPending,
+            'emails_delivered'        => $totalDelivered,
+            'emails_bounced'          => $totalBounced,
+            'emails_failed'           => $totalFailed,
+            'completion_percentage'   => $completionPct,
+            'last_sent_utc'           => $lastSentUtc,
+            'next_scheduled_utc'      => $nextScheduledUtc,
+            'seconds_until_next'      => $secondsUntilNext,
+            'sending_status'          => $sendingStatus,
+            'interval_seconds'        => self::GLOBAL_INTERVAL_SECONDS,
+            'recent_logs'             => $recentLogs,
+            'domain_telemetry'        => $domainTelemetry,
+            'active_domain_count'     => count($domainTelemetry),
+            'active_campaigns'        => $activeCampaignsSummary
         ];
     }
 

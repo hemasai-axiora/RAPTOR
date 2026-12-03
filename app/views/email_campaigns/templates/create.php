@@ -18,7 +18,7 @@
         </div>
     <?php endif; ?>
 
-    <form method="POST" action="index.php?route=email_campaigns/templateSave">
+    <form method="POST" action="index.php?route=email_campaigns/templateSave" enctype="multipart/form-data">
         <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
         <?php if ($template): ?>
             <input type="hidden" name="template_id" value="<?php echo $template->template_id; ?>">
@@ -127,6 +127,64 @@
                     </div>
                     <div class="card-body p-2 bg-light d-flex justify-content-center align-items-stretch" style="min-height: 480px;">
                         <iframe id="preview-frame" style="width: 100%; height: 520px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff;" sandbox="allow-same-origin"></iframe>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- PDF & Video Attachments Card -->
+        <?php
+            $existingPdfPath = $template->pdf_attachment_path ?? '';
+            $existingPdfName = $template->pdf_attachment_name ?? '';
+            $existingVideoUrl = $template->video_url ?? '';
+            $existingVideoTitle = $template->video_title ?? '';
+        ?>
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center">
+                <span class="small fw-bold text-dark"><i class="fa-solid fa-paperclip text-primary me-1"></i>PDF Attachment &amp; Video Option</span>
+                <span class="small text-muted">PDFs are sent as real email attachments (max 5 MB). Videos use an inbox-safe playable link/card.</span>
+            </div>
+            <div class="card-body p-3">
+                <div class="row g-3">
+                    <!-- PDF Upload -->
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold"><i class="fa-solid fa-file-pdf text-danger me-1"></i>Attach PDF Document (Optional)</label>
+                        <input type="file" name="pdf_file" id="tpl_pdf_file" class="form-control form-control-sm" accept=".pdf,application/pdf">
+                        <?php if (!empty($existingPdfPath)): ?>
+                            <div class="mt-2 d-flex align-items-center justify-content-between bg-light border rounded px-2 py-1 small">
+                                <span class="text-truncate">
+                                    <i class="fa-solid fa-file-pdf text-danger me-1"></i>
+                                    <a href="<?php echo htmlspecialchars($existingPdfPath); ?>" target="_blank" class="text-decoration-none fw-semibold"><?php echo htmlspecialchars($existingPdfName ?: basename($existingPdfPath)); ?></a>
+                                </span>
+                                <label class="form-check-label text-danger ms-2 small text-nowrap">
+                                    <input type="checkbox" name="remove_pdf" value="1" class="form-check-input me-1">Remove
+                                </label>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+
+                    <!-- Video Link / Upload -->
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold"><i class="fa-solid fa-video text-primary me-1"></i>Attach / Link Video (Optional)</label>
+                        <div class="row g-2">
+                            <div class="col-sm-7">
+                                <input type="url" name="video_url" id="tpl_video_url" class="form-control form-control-sm" placeholder="Paste YouTube / Vimeo / MP4 URL..." value="<?php echo htmlspecialchars($existingVideoUrl); ?>">
+                            </div>
+                            <div class="col-sm-5">
+                                <input type="text" name="video_title" id="tpl_video_title" class="form-control form-control-sm" placeholder="Video button title" value="<?php echo htmlspecialchars($existingVideoTitle); ?>">
+                            </div>
+                        </div>
+                        <div class="d-flex align-items-center gap-2 mt-2 flex-wrap">
+                            <input type="file" name="video_file" id="tpl_video_file" class="form-control form-control-sm" style="max-width: 240px;" accept="video/mp4,video/webm,video/quicktime">
+                            <button type="button" class="btn btn-outline-primary btn-xs py-1 px-2" id="btn-insert-video-card">
+                                <i class="fa-solid fa-circle-play me-1"></i>Insert Video Card into Email
+                            </button>
+                            <?php if (!empty($existingVideoUrl)): ?>
+                                <label class="form-check-label text-danger small text-nowrap ms-auto">
+                                    <input type="checkbox" name="remove_video" value="1" class="form-check-input me-1">Remove
+                                </label>
+                            <?php endif; ?>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -278,6 +336,29 @@ ${htmlLines.join('\n')}
             updatePreview();
             const htmlTab = document.getElementById('html-tab');
             if (htmlTab && window.bootstrap && bootstrap.Tab) new bootstrap.Tab(htmlTab).show();
+        });
+    }
+
+    const btnInsertVideoCard = document.getElementById('btn-insert-video-card');
+    if (btnInsertVideoCard) {
+        btnInsertVideoCard.addEventListener('click', function() {
+            const vidUrlInput = document.getElementById('tpl_video_url');
+            const vidTitleInput = document.getElementById('tpl_video_title');
+            const vidUrl = vidUrlInput ? vidUrlInput.value.trim() : '';
+            if (!vidUrl) {
+                alert('Enter a Video URL first (or save after uploading a video file so a hosted link is generated).');
+                return;
+            }
+            const vidTitle = (vidTitleInput && vidTitleInput.value.trim()) ? vidTitleInput.value.trim() : 'Watch Video Presentation';
+            const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            const cardHtml = '\n<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0;background-color:#0f172a;border-radius:10px;overflow:hidden;">\n  <tr>\n    <td align="center" style="padding:28px 20px;">\n      <a href="' + esc(vidUrl) + '" target="_blank" style="display:inline-block;text-decoration:none;color:#ffffff;">\n        <div style="width:56px;height:56px;line-height:56px;border-radius:50%;background-color:#2563eb;color:#ffffff;font-size:22px;font-weight:bold;margin:0 auto 12px auto;">&#9658;</div>\n        <div style="font-size:17px;font-weight:700;color:#ffffff;margin-bottom:6px;">' + esc(vidTitle) + '</div>\n        <div style="font-size:13px;color:#cbd5e1;">Click here to watch the video</div>\n      </a>\n    </td>\n  </tr>\n</table>\n';
+
+            if (/<\/body>/i.test(htmlArea.value)) {
+                htmlArea.value = htmlArea.value.replace(/<\/body>/i, cardHtml + '</body>');
+            } else {
+                htmlArea.value += cardHtml;
+            }
+            updatePreview();
         });
     }
 
