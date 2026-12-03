@@ -1362,6 +1362,712 @@ class CampaignAnalyticsV3Service {
     }
 
     /**
+     * Item 5a: Preview campaign openers, clickers, or both with bot filtering, compliance exclusions,
+     * duplicate prevention against existing target lists, and category-compatible list options.
+     */
+    public static function getEngagedListPreview(
+        int $campaignId,
+        string $segment = 'both',
+        bool $excludeBots = true,
+        ?int $existingListId = null,
+        ?PDO $pdo = null
+    ): array {
+        if ($campaignId <= 0) {
+            return ['success' => false, 'error' => 'Invalid campaign ID.'];
+        }
+        $cleanSegment = strtolower(trim($segment));
+        if (!in_array($cleanSegment, ['openers', 'clickers', 'both'], true)) {
+            return ['success' => false, 'error' => 'Invalid segment option. Choose openers, clickers, or both.'];
+        }
+        try {
+            $db = $pdo ?: Database::getInstance()->getConnection();
+            $cls = self::classifyEngagedContacts($db, $campaignId, $cleanSegment, $excludeBots, $existingListId);
+            if (empty($cls['success'])) {
+                return $cls;
+            }
+            return [
+                'success'                   => true,
+                'campaign_id'               => $cls['campaign_id'],
+                'name'                      => $cls['name'],
+                'source_category'           => $cls['source_category'],
+                'segment'                   => $cleanSegment,
+                'exclude_bots'              => $excludeBots,
+                'existing_list_id'          => $cls['existing_list_id'],
+                'target_list_compatible'    => $cls['target_list_compatible'],
+                'target_list_error'         => $cls['target_list_error'],
+                'total_openers_raw'         => $cls['total_openers_raw'],
+                'total_clickers_raw'        => $cls['total_clickers_raw'],
+                'total_both_raw'            => $cls['total_both_raw'],
+                'total_openers_human'       => $cls['total_openers_human'],
+                'total_clickers_human'      => $cls['total_clickers_human'],
+                'total_both_human'          => $cls['total_both_human'],
+                'matched_raw_count'         => $cls['matched_raw_count'],
+                'eligible_count'            => count($cls['eligible']),
+                'excluded_total'            => $cls['excluded_total'],
+                'excluded_counts'           => $cls['excluded_counts'],
+                'eligible_contacts'         => $cls['eligible'],
+                'compatible_existing_lists' => $cls['compatible_existing_lists'],
+            ];
+        } catch (Throwable $e) {
+            return ['success' => false, 'error' => 'Unable to load engaged contacts preview: ' . $e->getMessage()];
+        }
+    }
+
+    /**
+     * Item 5b: Save selected openers/clickers into a new list or a category-compatible existing list.
+     * Never modifies existing campaigns/queues, triggers zero emails, deduplicates strictly,
+     * enforces category isolation & suppression rules, and writes a `list_saved` audit record.
+     */
+    public static function saveEngagedContactsToList(
+        int $campaignId,
+        string $segment,
+        array $selectedContactIds,
+        array $targetConfig,
+        bool $excludeBots = true,
+        ?int $userId = null,
+        ?PDO $pdo = null
+    ): array {
+        if ($campaignId <= 0) {
+            return ['success' => false, 'error' => 'Invalid campaign ID.', 'affected_count' => 0];
+        }
+        $cleanSegment = strtolower(trim($segment));
+        if (!in_array($cleanSegment, ['openers', 'clickers', 'both'], true)) {
+            return ['success' => false, 'error' => 'Invalid engagement selection (must be openers, clickers, or both).', 'affected_count' => 0];
+        }
+
+        $targetMode = strtolower(trim((string)($targetConfig['target_mode'] ?? 'new')));
+        if (!in_array($targetMode, ['new', 'existing'], true)) {
+            return ['success' => false, 'error' => 'Invalid target list mode.', 'affected_count' => 0];
+        }
+
+        $newListName = trim((string)($targetConfig['new_list_name'] ?? ''));
+        $newListDesc = trim((string)($targetConfig['new_list_description'] ?? ''));
+        $existingListId = ($targetMode === 'existing') ? (int)($targetConfig['existing_list_id'] ?? 0) : null;
+
+        if ($targetMode === 'new' && $newListName === '') {
+            return ['success' => false, 'error' => 'A list name is required when creating a new contact list.', 'affected_count' => 0];
+        }
+        if ($targetMode === 'existing' && (!$existingListId || $existingListId <= 0)) {
+            return ['success' => false, 'error' => 'Select a compatible existing contact list.', 'affected_count' => 0];
+        }
+
+        $selectedLookup = [];
+        foreach ($selectedContactIds as $rawCid) {
+            $cidVal = (int)$rawCid;
+            if ($cidVal > 0) {
+                $selectedLookup[$cidVal] = true;
+            }
+        }
+        if (empty($selectedLookup)) {
+            return ['success' => false, 'error' => 'Select at least one eligible contact to save to the list.', 'affected_count' => 0];
+        }
+
+        $db = $pdo ?: Database::getInstance()->getConnection();
+
+        try {
+            $cls = self::classifyEngagedContacts($db, $campaignId, $cleanSegment, $excludeBots, $existingListId);
+            if (empty($cls['success'])) {
+                return array_merge($cls, ['affected_count' => 0]);
+            }
+            if ($targetMode === 'existing' && empty($cls['target_list_compatible'])) {
+                return [
+                    'success'        => false,
+                    'error'          => $cls['target_list_error'] ?: 'Selected existing list does not permit these contacts under category/isolation rules.',
+                    'affected_count' => 0,
+                ];
+            }
+
+            $sourceCategory = (string)$cls['source_category'];
+            $eligibleByContactId = [];
+            foreach ($cls['eligible'] as $el) {
+                $eligibleByContactId[(int)$el['contact_id']] = $el;
+            }
+
+            $chosen = [];
+            $seenEmails = [];
+            foreach (array_keys($selectedLookup) as $selCid) {
+                if (!isset($eligibleByContactId[$selCid])) {
+                    continue;
+                }
+                $cItem = $eligibleByContactId[$selCid];
+                if (isset($seenEmails[$cItem['email']])) {
+                    continue;
+                }
+                $seenEmails[$cItem['email']] = true;
+                $chosen[] = $cItem;
+            }
+
+            if (empty($chosen)) {
+                return [
+                    'success'        => false,
+                    'error'          => 'No eligible contacts remain from your selection (contacts may be unsubscribed, complained, hard-bounced, suppressed, bot-only, category-incompatible, or already in the list).',
+                    'affected_count' => 0,
+                ];
+            }
+
+            $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+            $hasListCatCol = self::tableHasColumn($db, 'campaign_lists', 'list_category');
+
+            $db->beginTransaction();
+
+            $targetListId = 0;
+            $targetListName = '';
+
+            if ($targetMode === 'new') {
+                $cleanListName = substr($newListName, 0, 150);
+                $cleanDesc = $newListDesc !== ''
+                    ? substr($newListDesc, 0, 500)
+                    : "Saved {$cleanSegment} from campaign #{$campaignId}.";
+                if ($hasListCatCol) {
+                    $lStmt = $db->prepare("INSERT INTO campaign_lists (name, description, is_internal, optin_mode, list_category, created_by)
+                                           VALUES (:name, :desc, 0, 'single', :cat, :uid)");
+                    $lStmt->execute([
+                        ':name' => $cleanListName,
+                        ':desc' => $cleanDesc,
+                        ':cat'  => $sourceCategory,
+                        ':uid'  => $userId,
+                    ]);
+                } else {
+                    $lStmt = $db->prepare("INSERT INTO campaign_lists (name, description, is_internal, optin_mode, created_by)
+                                           VALUES (:name, :desc, 0, 'single', :uid)");
+                    $lStmt->execute([
+                        ':name' => $cleanListName,
+                        ':desc' => $cleanDesc,
+                        ':uid'  => $userId,
+                    ]);
+                }
+                $targetListId = (int)$db->lastInsertId();
+                $targetListName = $cleanListName;
+            } else {
+                $valCheck = self::validateTargetExistingList($db, (int)$existingListId, $sourceCategory);
+                if (empty($valCheck['compatible'])) {
+                    $db->rollBack();
+                    return [
+                        'success'        => false,
+                        'error'          => $valCheck['error'] ?: 'Selected list is incompatible with source campaign category.',
+                        'affected_count' => 0,
+                    ];
+                }
+                $targetListId = (int)$existingListId;
+                $targetListName = (string)$valCheck['name'];
+            }
+
+            // Load current list emails inside transaction to prevent cross-contact_id email duplicates too
+            $curEmailsStmt = $db->prepare("SELECT LOWER(TRIM(c.email))
+                                           FROM campaign_list_contacts lc
+                                           JOIN campaign_contacts c ON lc.contact_id = c.contact_id
+                                           WHERE lc.list_id = :lid");
+            $curEmailsStmt->execute([':lid' => $targetListId]);
+            $curEmailSet = [];
+            foreach ($curEmailsStmt->fetchAll(PDO::FETCH_COLUMN) ?: [] as $cem) {
+                $curEmailSet[(string)$cem] = true;
+            }
+
+            $insSql = ($driver === 'sqlite')
+                ? "INSERT OR IGNORE INTO campaign_list_contacts (list_id, contact_id, status) VALUES (:lid, :cid, 'active')"
+                : "INSERT IGNORE INTO campaign_list_contacts (list_id, contact_id, status) VALUES (:lid, :cid, 'active')";
+            $insStmt = $db->prepare($insSql);
+
+            $addedCount = 0;
+            $dupSkipped = 0;
+            foreach ($chosen as $cItem) {
+                if (isset($curEmailSet[$cItem['email']])) {
+                    $dupSkipped++;
+                    continue;
+                }
+                $insStmt->execute([
+                    ':lid' => $targetListId,
+                    ':cid' => (int)$cItem['contact_id'],
+                ]);
+                if ($insStmt->rowCount() > 0) {
+                    $curEmailSet[$cItem['email']] = true;
+                    $addedCount++;
+                } else {
+                    $dupSkipped++;
+                }
+            }
+
+            if ($targetMode === 'existing') {
+                try {
+                    $nowSql = ($driver === 'sqlite') ? "datetime('now')" : "CURRENT_TIMESTAMP";
+                    $db->prepare("UPDATE campaign_lists SET updated_at = {$nowSql} WHERE list_id = :lid")
+                       ->execute([':lid' => $targetListId]);
+                } catch (Throwable $e) {}
+            }
+
+            $db->commit();
+
+            if (class_exists('CampaignAudit')) {
+                CampaignAudit::recordAction($userId, 'list_saved', $campaignId, 'list', $targetListId, $addedCount, [
+                    'source_campaign_id' => $campaignId,
+                    'target_list_id'     => $targetListId,
+                    'target_list_name'   => $targetListName,
+                    'target_mode'        => $targetMode,
+                    'list_category'      => $sourceCategory,
+                    'segment'            => $cleanSegment,
+                    'exclude_bots'       => $excludeBots,
+                    'added_count'        => $addedCount,
+                    'duplicate_skipped'  => $dupSkipped,
+                    'excluded_counts'    => $cls['excluded_counts'],
+                ]);
+            }
+
+            $actionVerb = ($targetMode === 'new') ? 'Created list' : 'Updated list';
+            $msg = "{$actionVerb} '{$targetListName}' (#{$targetListId}) with {$addedCount} contact(s).";
+            if ($dupSkipped > 0) {
+                $msg .= " {$dupSkipped} duplicate(s) skipped.";
+            }
+
+            return [
+                'success'           => true,
+                'campaign_id'       => $campaignId,
+                'target_list_id'    => $targetListId,
+                'target_list_name'  => $targetListName,
+                'target_mode'       => $targetMode,
+                'list_category'     => $sourceCategory,
+                'affected_count'    => $addedCount,
+                'duplicate_skipped' => $dupSkipped,
+                'message'           => $msg,
+            ];
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            return ['success' => false, 'error' => 'Failed to save contact list: ' . $e->getMessage(), 'affected_count' => 0];
+        }
+    }
+
+    /**
+     * Classify campaign recipients into engaged (openers/clickers/both) with bot-open/click detection,
+     * suppression/unsubscribe/bounce/complaint checks, category isolation checks, and list deduplication.
+     */
+    private static function classifyEngagedContacts(
+        PDO $db,
+        int $campaignId,
+        string $segment,
+        bool $excludeBots,
+        ?int $existingListId
+    ): array {
+        $stmt = $db->prepare("SELECT campaign_id, name, status, list_id, communication_intent"
+            . (self::tableHasColumn($db, 'campaigns_broadcast', 'campaign_category') ? ', campaign_category' : '')
+            . " FROM campaigns_broadcast WHERE campaign_id = :cid LIMIT 1");
+        $stmt->execute([':cid' => $campaignId]);
+        $camp = $stmt->fetch(PDO::FETCH_OBJ);
+        if (!$camp) {
+            return ['success' => false, 'error' => 'Campaign not found.'];
+        }
+
+        // Determine canonical campaign category ('marketing_optin' | 'cold_outreach')
+        $rawCat = trim((string)($camp->campaign_category ?? ''));
+        if ($rawCat === 'cold_outreach' || ($rawCat === '' && ($camp->communication_intent ?? '') === 'personal_style')) {
+            $sourceCategory = 'cold_outreach';
+        } elseif (!empty($camp->list_id) && self::tableHasColumn($db, 'campaign_lists', 'list_category')) {
+            $lcStmt = $db->prepare("SELECT list_category FROM campaign_lists WHERE list_id = :lid LIMIT 1");
+            $lcStmt->execute([':lid' => (int)$camp->list_id]);
+            $lcVal = trim((string)$lcStmt->fetchColumn());
+            $sourceCategory = ($lcVal === 'cold_outreach') ? 'cold_outreach' : 'marketing_optin';
+        } else {
+            $sourceCategory = 'marketing_optin';
+        }
+
+        $targetListCompatible = true;
+        $targetListError = null;
+        $existingMemberCids = [];
+        $existingMemberEmails = [];
+
+        if ($existingListId !== null && $existingListId > 0) {
+            $valCheck = self::validateTargetExistingList($db, $existingListId, $sourceCategory);
+            $targetListCompatible = !empty($valCheck['compatible']);
+            $targetListError = $valCheck['error'] ?? null;
+            if ($targetListCompatible) {
+                $mStmt = $db->prepare("SELECT lc.contact_id, LOWER(TRIM(COALESCE(c.email, ''))) AS em
+                                       FROM campaign_list_contacts lc
+                                       LEFT JOIN campaign_contacts c ON lc.contact_id = c.contact_id
+                                       WHERE lc.list_id = :lid");
+                $mStmt->execute([':lid' => $existingListId]);
+                foreach ($mStmt->fetchAll(PDO::FETCH_OBJ) ?: [] as $mr) {
+                    $existingMemberCids[(int)$mr->contact_id] = true;
+                    if ($mr->em !== '') {
+                        $existingMemberEmails[(string)$mr->em] = true;
+                    }
+                }
+            }
+        }
+
+        $compatibleExistingLists = self::getCompatibleExistingLists($db, $sourceCategory);
+
+        $hasSourceCol = self::tableHasColumn($db, 'campaign_contacts', 'source');
+        $hasConsentCol = self::tableHasColumn($db, 'campaign_contacts', 'consent_type');
+        $recStmt = $db->prepare("SELECT r.recipient_id, r.contact_id, r.email,
+                                        LOWER(COALESCE(r.status, '')) AS recipient_status,
+                                        r.open_count, r.opened_at, r.click_count, r.clicked_at,
+                                        r.sent_at, r.delivered_at, r.bounce_type,
+                                        cnt.contact_id AS existing_contact_id,
+                                        COALESCE(cnt.first_name, '') AS first_name,
+                                        COALESCE(cnt.last_name, '') AS last_name,
+                                        LOWER(COALESCE(cnt.status, '')) AS contact_status,"
+                                        . ($hasConsentCol ? " LOWER(COALESCE(cnt.consent_type, '')) AS consent_type," : " '' AS consent_type,")
+                                        . ($hasSourceCol ? " LOWER(COALESCE(cnt.source, '')) AS contact_source" : " '' AS contact_source")
+                                 . " FROM campaign_recipients r
+                                 LEFT JOIN campaign_contacts cnt ON r.contact_id = cnt.contact_id
+                                 WHERE r.campaign_id = :cid
+                                 ORDER BY r.recipient_id ASC
+                                 LIMIT 10000");
+        $recStmt->execute([':cid' => $campaignId]);
+        $rows = $recStmt->fetchAll(PDO::FETCH_OBJ) ?: [];
+
+        $excludedCounts = [
+            'likely_bot_excluded'   => 0,
+            'unsubscribed'          => 0,
+            'complained'            => 0,
+            'hard_bounced'          => 0,
+            'global_suppression'    => 0,
+            'category_isolation'    => 0,
+            'already_in_target_list'=> 0,
+            'duplicate_contact'     => 0,
+            'missing_contact'       => 0,
+        ];
+
+        if (empty($rows)) {
+            return [
+                'success'                   => true,
+                'campaign_id'               => (int)$camp->campaign_id,
+                'name'                      => (string)$camp->name,
+                'source_category'           => $sourceCategory,
+                'existing_list_id'          => $existingListId,
+                'target_list_compatible'    => $targetListCompatible,
+                'target_list_error'         => $targetListError,
+                'total_openers_raw'         => 0,
+                'total_clickers_raw'        => 0,
+                'total_both_raw'            => 0,
+                'total_openers_human'       => 0,
+                'total_clickers_human'      => 0,
+                'total_both_human'          => 0,
+                'matched_raw_count'         => 0,
+                'excluded_total'            => 0,
+                'excluded_counts'           => $excludedCounts,
+                'eligible'                  => [],
+                'compatible_existing_lists' => $compatibleExistingLists,
+            ];
+        }
+
+        $rids = [];
+        $emailsMap = [];
+        $recipTimeRef = [];
+        foreach ($rows as $row) {
+            $rid = (int)$row->recipient_id;
+            $rids[] = $rid;
+            $em = strtolower(trim((string)$row->email));
+            if ($em !== '') {
+                $emailsMap[$em] = true;
+            }
+            $recipTimeRef[$rid] = !empty($row->delivered_at) ? (string)$row->delivered_at : (string)($row->sent_at ?? '');
+        }
+        $uniqueEmails = array_keys($emailsMap);
+
+        // Batch-load suppression, SES events & open/click events
+        $suppressedReasonMap = [];
+        if (!empty($uniqueEmails) && self::tableExists($db, 'campaign_suppressions')) {
+            foreach (array_chunk($uniqueEmails, 400) as $emChunk) {
+                $ph = implode(',', array_fill(0, count($emChunk), '?'));
+                $sStmt = $db->prepare("SELECT LOWER(TRIM(email)) AS em, reason FROM campaign_suppressions WHERE LOWER(TRIM(email)) IN ({$ph})");
+                $sStmt->execute($emChunk);
+                foreach ($sStmt->fetchAll(PDO::FETCH_OBJ) ?: [] as $sr) {
+                    $suppressedReasonMap[(string)$sr->em] = strtolower((string)$sr->reason);
+                }
+            }
+        }
+
+        $sesHardBounceMap = [];
+        $sesComplaintMap = [];
+        if (!empty($uniqueEmails) && self::tableExists($db, 'ses_event_logs')) {
+            foreach (array_chunk($uniqueEmails, 400) as $emChunk) {
+                $ph = implode(',', array_fill(0, count($emChunk), '?'));
+                $seStmt = $db->prepare("SELECT LOWER(TRIM(recipient_email)) AS em, event_type
+                                        FROM ses_event_logs
+                                        WHERE LOWER(TRIM(recipient_email)) IN ({$ph})
+                                          AND event_type IN ('HardBounce', 'Complaint')");
+                $seStmt->execute($emChunk);
+                foreach ($seStmt->fetchAll(PDO::FETCH_OBJ) ?: [] as $ser) {
+                    if ($ser->event_type === 'HardBounce') {
+                        $sesHardBounceMap[(string)$ser->em] = true;
+                    } elseif ($ser->event_type === 'Complaint') {
+                        $sesComplaintMap[(string)$ser->em] = true;
+                    }
+                }
+            }
+        }
+
+        $evHumanOpenMap = [];
+        $evBotOpenMap = [];
+        $evHumanClickMap = [];
+        $evBotClickMap = [];
+        $evHardBounceMap = [];
+        $evComplaintMap = [];
+        $evUnsubMap = [];
+        if (self::tableExists($db, 'campaign_email_events')) {
+            foreach (array_chunk($rids, 400) as $ridChunk) {
+                $ph = implode(',', array_fill(0, count($ridChunk), '?'));
+                $evStmt = $db->prepare("SELECT recipient_id, event_type, user_agent, created_at
+                                        FROM campaign_email_events
+                                        WHERE recipient_id IN ({$ph})
+                                          AND event_type IN ('open', 'click', 'hard_bounce', 'complaint', 'unsubscribe')");
+                $evStmt->execute($ridChunk);
+                foreach ($evStmt->fetchAll(PDO::FETCH_OBJ) ?: [] as $evr) {
+                    $erid = (int)$evr->recipient_id;
+                    $etype = (string)$evr->event_type;
+                    if ($etype === 'open' || $etype === 'click') {
+                        $ua = (string)($evr->user_agent ?? '');
+                        $isScanner = class_exists('CampaignAnalyticsV2Service') && CampaignAnalyticsV2Service::isLikelyScannerUserAgent($ua);
+                        if (!$isScanner && !empty($evr->created_at) && !empty($recipTimeRef[$erid])) {
+                            $evTs = strtotime((string)$evr->created_at . ' UTC') ?: strtotime((string)$evr->created_at);
+                            $refTs = strtotime($recipTimeRef[$erid] . ' UTC') ?: strtotime($recipTimeRef[$erid]);
+                            if ($evTs && $refTs && ($evTs - $refTs) >= 0 && ($evTs - $refTs) <= 3) {
+                                $isScanner = true;
+                            }
+                        }
+                        if ($etype === 'open') {
+                            if ($isScanner) {
+                                $evBotOpenMap[$erid] = true;
+                            } else {
+                                $evHumanOpenMap[$erid] = true;
+                            }
+                        } else {
+                            if ($isScanner) {
+                                $evBotClickMap[$erid] = true;
+                            } else {
+                                $evHumanClickMap[$erid] = true;
+                            }
+                        }
+                    } elseif ($etype === 'hard_bounce') {
+                        $evHardBounceMap[$erid] = true;
+                    } elseif ($etype === 'complaint') {
+                        $evComplaintMap[$erid] = true;
+                    } elseif ($etype === 'unsubscribe') {
+                        $evUnsubMap[$erid] = true;
+                    }
+                }
+            }
+        }
+
+        $totalOpenersRaw = 0;
+        $totalClickersRaw = 0;
+        $totalBothRaw = 0;
+        $totalOpenersHuman = 0;
+        $totalClickersHuman = 0;
+        $totalBothHuman = 0;
+        $matchedRawCount = 0;
+
+        $seenContactIds = [];
+        $seenEmails = [];
+        $eligible = [];
+
+        foreach ($rows as $row) {
+            $rid = (int)$row->recipient_id;
+            $cid = (int)($row->contact_id ?? 0);
+            $em = strtolower(trim((string)$row->email));
+            $rStatus = (string)$row->recipient_status;
+
+            $isRawOpener = ((int)($row->open_count ?? 0) > 0 || !empty($row->opened_at) || isset($evHumanOpenMap[$rid]) || isset($evBotOpenMap[$rid]));
+            $isRawClicker = ((int)($row->click_count ?? 0) > 0 || !empty($row->clicked_at) || isset($evHumanClickMap[$rid]) || isset($evBotClickMap[$rid]));
+
+            $isHumanOpener = isset($evHumanOpenMap[$rid])
+                || (((int)($row->open_count ?? 0) > 0 || !empty($row->opened_at)) && !isset($evBotOpenMap[$rid]));
+            $isHumanClicker = isset($evHumanClickMap[$rid])
+                || (((int)($row->click_count ?? 0) > 0 || !empty($row->clicked_at)) && !isset($evBotClickMap[$rid]));
+
+            if ($isRawOpener) {
+                $totalOpenersRaw++;
+            }
+            if ($isRawClicker) {
+                $totalClickersRaw++;
+            }
+            if ($isRawOpener || $isRawClicker) {
+                $totalBothRaw++;
+            }
+            if ($isHumanOpener) {
+                $totalOpenersHuman++;
+            }
+            if ($isHumanClicker) {
+                $totalClickersHuman++;
+            }
+            if ($isHumanOpener || $isHumanClicker) {
+                $totalBothHuman++;
+            }
+
+            $matchesRaw = match ($segment) {
+                'openers'  => $isRawOpener,
+                'clickers' => $isRawClicker,
+                default    => ($isRawOpener || $isRawClicker),
+            };
+            if (!$matchesRaw) {
+                continue;
+            }
+            $matchedRawCount++;
+
+            $matchesEngaged = match ($segment) {
+                'openers'  => ($excludeBots ? $isHumanOpener : $isRawOpener),
+                'clickers' => ($excludeBots ? $isHumanClicker : $isRawClicker),
+                default    => ($excludeBots ? ($isHumanOpener || $isHumanClicker) : ($isRawOpener || $isRawClicker)),
+            };
+            if ($excludeBots && !$matchesEngaged) {
+                $excludedCounts['likely_bot_excluded']++;
+                continue;
+            }
+
+            if ($cid <= 0 || empty($row->existing_contact_id)) {
+                $excludedCounts['missing_contact']++;
+                continue;
+            }
+            if (isset($seenContactIds[$cid]) || ($em !== '' && isset($seenEmails[$em]))) {
+                $excludedCounts['duplicate_contact']++;
+                continue;
+            }
+            $seenContactIds[$cid] = true;
+            if ($em !== '') {
+                $seenEmails[$em] = true;
+            }
+
+            $suppReason = $suppressedReasonMap[$em] ?? null;
+            $isComplained = ($rStatus === 'complained' || $row->contact_status === 'complained' || isset($sesComplaintMap[$em]) || isset($evComplaintMap[$rid]) || $suppReason === 'spam_complaint');
+            $isUnsubscribed = ($row->contact_status === 'unsubscribed' || isset($evUnsubMap[$rid]) || $suppReason === 'unsubscribe');
+            $isHardBounced = (strtolower((string)$row->bounce_type) === 'hard' || $rStatus === 'bounced' || $row->contact_status === 'bounced' || isset($sesHardBounceMap[$em]) || isset($evHardBounceMap[$rid]) || $suppReason === 'hard_bounce');
+            $isSuppressed = ($suppReason !== null);
+
+            if ($isComplained) {
+                $excludedCounts['complained']++;
+                continue;
+            }
+            if ($isUnsubscribed) {
+                $excludedCounts['unsubscribed']++;
+                continue;
+            }
+            if ($isHardBounced) {
+                $excludedCounts['hard_bounced']++;
+                continue;
+            }
+            if ($isSuppressed) {
+                $excludedCounts['global_suppression']++;
+                continue;
+            }
+
+            // Enforce Contact-to-List Category Isolation Rules (never mix cold B2B with explicit opt-in marketing lists)
+            $isColdContact = ($row->consent_type === 'legitimate_interest' || $row->contact_source === 'b2b_outreach');
+            if ($sourceCategory === 'marketing_optin' && $isColdContact) {
+                $excludedCounts['category_isolation']++;
+                continue;
+            }
+            if ($sourceCategory === 'cold_outreach' && $row->consent_type === 'explicit_optin') {
+                $excludedCounts['category_isolation']++;
+                continue;
+            }
+
+            if ($existingListId && $targetListCompatible && (isset($existingMemberCids[$cid]) || ($em !== '' && isset($existingMemberEmails[$em])))) {
+                $excludedCounts['already_in_target_list']++;
+                continue;
+            }
+
+            $engLabel = ($isRawOpener && $isRawClicker)
+                ? 'Opened + Clicked'
+                : ($isRawClicker ? 'Clicked' : 'Opened');
+
+            $eligible[] = [
+                'recipient_id'    => $rid,
+                'contact_id'      => $cid,
+                'email'           => $em,
+                'first_name'      => (string)($row->first_name ?? ''),
+                'last_name'       => (string)($row->last_name ?? ''),
+                'open_count'      => (int)($row->open_count ?? 0),
+                'click_count'     => (int)($row->click_count ?? 0),
+                'engagement_type' => $engLabel,
+            ];
+        }
+
+        return [
+            'success'                   => true,
+            'campaign_id'               => (int)$camp->campaign_id,
+            'name'                      => (string)$camp->name,
+            'source_category'           => $sourceCategory,
+            'existing_list_id'          => $existingListId,
+            'target_list_compatible'    => $targetListCompatible,
+            'target_list_error'         => $targetListError,
+            'total_openers_raw'         => $totalOpenersRaw,
+            'total_clickers_raw'        => $totalClickersRaw,
+            'total_both_raw'            => $totalBothRaw,
+            'total_openers_human'       => $totalOpenersHuman,
+            'total_clickers_human'      => $totalClickersHuman,
+            'total_both_human'          => $totalBothHuman,
+            'matched_raw_count'         => $matchedRawCount,
+            'excluded_total'            => array_sum($excludedCounts),
+            'excluded_counts'           => $excludedCounts,
+            'eligible'                  => $eligible,
+            'compatible_existing_lists' => $compatibleExistingLists,
+        ];
+    }
+
+    /**
+     * Load existing non-internal contact lists matching the allowed category isolation rules.
+     */
+    private static function getCompatibleExistingLists(PDO $db, string $sourceCategory): array {
+        $hasCat = self::tableHasColumn($db, 'campaign_lists', 'list_category');
+        $sql = "SELECT l.list_id, l.name, l.is_internal,"
+             . ($hasCat ? " COALESCE(l.list_category, 'marketing_optin') AS list_category," : " 'marketing_optin' AS list_category,")
+             . " COUNT(DISTINCT lc.contact_id) AS total_contacts
+                FROM campaign_lists l
+                LEFT JOIN campaign_list_contacts lc ON lc.list_id = l.list_id
+                WHERE COALESCE(l.is_internal, 0) = 0";
+        $params = [];
+        if ($hasCat) {
+            $sql .= " AND COALESCE(l.list_category, 'marketing_optin') = :cat";
+            $params[':cat'] = $sourceCategory;
+        }
+        $sql .= " GROUP BY l.list_id ORDER BY l.name ASC LIMIT 200";
+
+        $stmt = $db->prepare($sql);
+        $stmt->execute($params);
+        $out = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_OBJ) ?: [] as $row) {
+            $out[] = [
+                'list_id'        => (int)$row->list_id,
+                'name'           => (string)$row->name,
+                'list_category'  => (string)$row->list_category,
+                'total_contacts' => (int)$row->total_contacts,
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * Validate that an existing list exists, is non-internal, and matches category isolation rules.
+     */
+    private static function validateTargetExistingList(PDO $db, int $listId, string $sourceCategory): array {
+        $hasCat = self::tableHasColumn($db, 'campaign_lists', 'list_category');
+        $sql = "SELECT list_id, name, COALESCE(is_internal, 0) AS is_internal"
+             . ($hasCat ? ", COALESCE(list_category, 'marketing_optin') AS list_category" : "")
+             . " FROM campaign_lists WHERE list_id = :lid LIMIT 1";
+        $stmt = $db->prepare($sql);
+        $stmt->execute([':lid' => $listId]);
+        $row = $stmt->fetch(PDO::FETCH_OBJ);
+        if (!$row) {
+            return ['compatible' => false, 'name' => '', 'error' => 'Selected target list was not found.'];
+        }
+        if ((int)$row->is_internal === 1) {
+            return ['compatible' => false, 'name' => (string)$row->name, 'error' => "Isolation Policy Violation: Internal list '{$row->name}' cannot accept campaign engagement exports."];
+        }
+        if ($hasCat) {
+            $tCat = (string)$row->list_category;
+            if ($tCat !== $sourceCategory) {
+                return [
+                    'compatible' => false,
+                    'name'       => (string)$row->name,
+                    'error'      => "Category Isolation Violation: List '{$row->name}' ({$tCat}) cannot accept '{$sourceCategory}' campaign contacts."
+                ];
+            }
+        }
+        return ['compatible' => true, 'name' => (string)$row->name, 'error' => null];
+    }
+
+    /**
      * Check whether an additive table exists on the active PDO driver without side effects.
      */
     private static function tableExists(PDO $db, string $table): bool {

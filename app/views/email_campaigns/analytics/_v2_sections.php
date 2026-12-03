@@ -118,6 +118,11 @@ $sesRep       = $sesRepPanel['data'] ?? [];
                             data-campaign-name="<?php echo htmlspecialchars((string)$details['name']); ?>">
                         <i class="fa-solid fa-paper-plane me-1"></i>Resend to Non-Openers
                     </button>
+                    <button type="button" class="btn btn-sm btn-outline-success fw-semibold v3-open-save-list-btn"
+                            data-campaign-id="<?php echo (int)$details['campaign_id']; ?>"
+                            data-campaign-name="<?php echo htmlspecialchars((string)$details['name']); ?>">
+                        <i class="fa-solid fa-address-book me-1"></i>Save Openers / Clickers
+                    </button>
                 <?php endif; ?>
                 <?php if (in_array($cStat, ['draft', 'scheduled', 'queued', 'sending', 'paused'], true)): ?>
                     <button type="button" class="btn btn-sm btn-outline-danger fw-semibold v3-open-action-btn"
@@ -404,6 +409,13 @@ $sesRep       = $sesRepPanel['data'] ?? [];
                         data-campaign-id="<?php echo (int)$details['campaign_id']; ?>"
                         data-campaign-name="<?php echo htmlspecialchars((string)$details['name']); ?>">
                     <i class="fa-solid fa-rotate-right me-1"></i>Retry Failed (<?php echo number_format((int)$prog['failed']); ?>)
+                </button>
+            <?php endif; ?>
+            <?php if (!empty($analytics_v3_enabled) && !empty($details) && !in_array(strtolower((string)($details['status'] ?? '')), ['draft', 'cancelled'], true)): ?>
+                <button type="button" class="btn btn-sm btn-outline-success fw-semibold v3-open-save-list-btn"
+                        data-campaign-id="<?php echo (int)$details['campaign_id']; ?>"
+                        data-campaign-name="<?php echo htmlspecialchars((string)$details['name']); ?>">
+                    <i class="fa-solid fa-address-book me-1"></i>Save Openers / Clickers
                 </button>
             <?php endif; ?>
             <div class="btn-group btn-group-sm">
@@ -748,6 +760,140 @@ $sesRep       = $sesRepPanel['data'] ?? [];
                     <button type="button" id="v3-rs-back-btn" class="btn btn-sm btn-outline-secondary d-none">Back to Edit</button>
                     <button type="button" id="v3-rs-review-btn" class="btn btn-sm btn-info fw-semibold text-white" disabled>Review &amp; Confirm Resend</button>
                     <button type="submit" id="v3-rs-submit-btn" class="btn btn-sm btn-primary fw-semibold d-none">Confirm &amp; Create Resend Draft</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Item 5: Save Openers / Clickers as Contact List Modal -->
+<div class="modal fade" id="v3SaveListModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl">
+        <form method="POST" action="index.php?route=email_campaigns/analyticsSaveEngagedList" id="v3-save-list-form">
+            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+            <input type="hidden" name="campaign_id" id="v3-sl-cid" value="">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold text-success"><i class="fa-solid fa-address-book me-2"></i>Save Openers / Clickers to Contact List: <span id="v3-sl-cname"></span></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body small">
+                    <div id="v3-sl-loading" class="text-muted py-4 text-center">Loading openers &amp; clickers breakdown...</div>
+                    <div id="v3-sl-error" class="alert alert-danger py-2 d-none"></div>
+
+                    <div id="v3-sl-content" class="d-none">
+                        <!-- Audience Counts Before Saving -->
+                        <div class="row g-2 mb-3 text-center">
+                            <div class="col-6 col-md-2">
+                                <div class="p-2 bg-light border rounded">
+                                    <span class="text-muted d-block">Openers</span>
+                                    <strong class="fs-6 text-primary" id="v3-sl-cnt-open">0</strong>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-2">
+                                <div class="p-2 bg-light border rounded">
+                                    <span class="text-muted d-block">Clickers</span>
+                                    <strong class="fs-6 text-info" id="v3-sl-cnt-click">0</strong>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-2">
+                                <div class="p-2 bg-light border rounded">
+                                    <span class="text-muted d-block">Both (Union)</span>
+                                    <strong class="fs-6 text-dark" id="v3-sl-cnt-both">0</strong>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <div class="p-2 bg-success-subtle border border-success-subtle rounded">
+                                    <span class="text-muted d-block">Eligible to Save</span>
+                                    <strong class="fs-6 text-success" id="v3-sl-cnt-elig">0</strong>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-3">
+                                <div class="p-2 bg-warning-subtle border border-warning-subtle rounded">
+                                    <span class="text-muted d-block">Safely Excluded</span>
+                                    <strong class="fs-6 text-warning-emphasis" id="v3-sl-cnt-excl">0</strong>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="v3-sl-excl-detail" class="alert alert-secondary py-2 mb-3"></div>
+
+                        <div class="row g-3 mb-3 align-items-end">
+                            <div class="col-md-5">
+                                <label class="form-label fw-semibold d-block">Engagement Segment</label>
+                                <div class="btn-group btn-group-sm w-100" role="group">
+                                    <input type="radio" class="btn-check v3-sl-seg-radio" name="segment" id="v3-sl-seg-open" value="openers">
+                                    <label class="btn btn-outline-primary" for="v3-sl-seg-open">Openers</label>
+                                    <input type="radio" class="btn-check v3-sl-seg-radio" name="segment" id="v3-sl-seg-click" value="clickers">
+                                    <label class="btn btn-outline-primary" for="v3-sl-seg-click">Clickers</label>
+                                    <input type="radio" class="btn-check v3-sl-seg-radio" name="segment" id="v3-sl-seg-both" value="both" checked>
+                                    <label class="btn btn-outline-primary" for="v3-sl-seg-both">Both (Openers &amp; Clickers)</label>
+                                </div>
+                            </div>
+                            <div class="col-md-7">
+                                <div class="form-check mt-2">
+                                    <input class="form-check-input" type="checkbox" name="exclude_bots" value="1" id="v3-sl-exclude-bots" checked>
+                                    <label class="form-check-label fw-semibold" for="v3-sl-exclude-bots">
+                                        Exclude likely bot opens &amp; clicks (security scanners / instant prefetches)
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="row g-3 mb-3 p-2.5 bg-light rounded border">
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold d-block">Destination List</label>
+                                <div class="form-check">
+                                    <input class="form-check-input v3-sl-mode-radio" type="radio" name="target_mode" id="v3-sl-mode-new" value="new" checked>
+                                    <label class="form-check-label fw-semibold" for="v3-sl-mode-new">Create New Contact List</label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input v3-sl-mode-radio" type="radio" name="target_mode" id="v3-sl-mode-existing" value="existing">
+                                    <label class="form-check-label fw-semibold" for="v3-sl-mode-existing">Add to Compatible Existing List</label>
+                                </div>
+                                <div class="form-text">Source category: <span class="badge bg-secondary-subtle text-dark" id="v3-sl-source-cat">marketing_optin</span></div>
+                            </div>
+                            <div class="col-md-8" id="v3-sl-new-wrap">
+                                <label class="form-label fw-semibold" for="v3-sl-new-name">New Contact List Name <span class="text-danger">*</span></label>
+                                <input type="text" name="new_list_name" id="v3-sl-new-name" class="form-control form-control-sm mb-2" placeholder="Engaged Contacts: ...">
+                                <input type="text" name="new_list_description" id="v3-sl-new-desc" class="form-control form-control-sm" placeholder="Optional description...">
+                            </div>
+                            <div class="col-md-8 d-none" id="v3-sl-existing-wrap">
+                                <label class="form-label fw-semibold" for="v3-sl-existing-select">Compatible Existing List (same isolation category, non-internal)</label>
+                                <select name="existing_list_id" id="v3-sl-existing-select" class="form-select form-select-sm"></select>
+                                <div class="form-text">Already-member contacts are automatically deduplicated.</div>
+                            </div>
+                        </div>
+
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                            <h6 class="fw-bold mb-0">Select Contacts to Save (<span id="v3-sl-selected-cnt">0</span> selected)</h6>
+                            <div class="d-flex align-items-center gap-2">
+                                <input type="text" id="v3-sl-search" class="form-control form-control-sm" placeholder="Filter by email..." style="max-width: 210px;">
+                                <button type="button" class="btn btn-xs btn-outline-success py-1 px-2" id="v3-sl-select-all">Select All</button>
+                                <button type="button" class="btn btn-xs btn-outline-secondary py-1 px-2" id="v3-sl-select-none">Clear</button>
+                            </div>
+                        </div>
+                        <div class="table-responsive border rounded" style="max-height: 220px;">
+                            <table class="table table-sm table-hover mb-0" style="font-size: 0.8rem;">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th style="width: 34px;">Pick</th>
+                                        <th>Email</th>
+                                        <th>Name</th>
+                                        <th>Engagement</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="v3-sl-recip-body"></tbody>
+                            </table>
+                        </div>
+                        <div class="alert alert-info py-2 mt-3 mb-0">
+                            <i class="fa-solid fa-shield-check me-1"></i>Respects unsubscribes, complaints, hard bounces, Global Suppression, and category isolation rules. Saving a list never triggers automatic emails.
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
+                    <button type="submit" id="v3-sl-submit-btn" class="btn btn-sm btn-success fw-semibold" disabled>Save Selected Contacts to List</button>
                 </div>
             </div>
         </form>
@@ -1142,6 +1288,234 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     if (rsBackBtn) {
         rsBackBtn.addEventListener('click', function() { showResendStep(1); });
+    }
+
+    // Item 5: Save Openers / Clickers to Contact List Modal Logic
+    const slModalEl = document.getElementById('v3SaveListModal');
+    const slSubmitBtn = document.getElementById('v3-sl-submit-btn');
+    const slExcludeBots = document.getElementById('v3-sl-exclude-bots');
+    const slNewWrap = document.getElementById('v3-sl-new-wrap');
+    const slExistingWrap = document.getElementById('v3-sl-existing-wrap');
+    const slNewName = document.getElementById('v3-sl-new-name');
+    const slExistingSelect = document.getElementById('v3-sl-existing-select');
+    const slSearch = document.getElementById('v3-sl-search');
+    let slState = { cid: '', compatible: true };
+
+    function getSlSegment() {
+        const chk = document.querySelector('.v3-sl-seg-radio:checked');
+        return chk ? chk.value : 'both';
+    }
+
+    function getSlMode() {
+        const chk = document.querySelector('.v3-sl-mode-radio:checked');
+        return chk ? chk.value : 'new';
+    }
+
+    function updateSlSubmitState() {
+        const selCnt = document.querySelectorAll('.v3-sl-recip-chk:checked').length;
+        const cntEl = document.getElementById('v3-sl-selected-cnt');
+        if (cntEl) cntEl.textContent = String(selCnt);
+
+        const mode = getSlMode();
+        const targetOk = mode === 'new'
+            ? !!(slNewName && slNewName.value.trim() !== '')
+            : !!(slExistingSelect && slExistingSelect.value !== '' && slState.compatible);
+        if (slSubmitBtn) {
+            slSubmitBtn.disabled = !(selCnt > 0 && targetOk);
+        }
+    }
+
+    function loadSaveListPreview() {
+        if (!slState.cid) return;
+        const loadEl = document.getElementById('v3-sl-loading');
+        const errEl = document.getElementById('v3-sl-error');
+        const contentEl = document.getElementById('v3-sl-content');
+        if (loadEl) loadEl.classList.remove('d-none');
+        if (errEl) errEl.classList.add('d-none');
+        if (contentEl) contentEl.classList.add('d-none');
+        if (slSubmitBtn) slSubmitBtn.disabled = true;
+
+        const seg = getSlSegment();
+        const exBots = (slExcludeBots && !slExcludeBots.checked) ? '0' : '1';
+        const exListId = (getSlMode() === 'existing' && slExistingSelect && slExistingSelect.value) ? slExistingSelect.value : '';
+
+        const url = 'index.php?route=email_campaigns/analyticsSaveListPreview'
+            + '&campaign_id=' + encodeURIComponent(slState.cid)
+            + '&segment=' + encodeURIComponent(seg)
+            + '&exclude_bots=' + encodeURIComponent(exBots)
+            + (exListId ? '&existing_list_id=' + encodeURIComponent(exListId) : '');
+
+        fetch(url)
+            .then(r => r.json())
+            .then(res => {
+                if (loadEl) loadEl.classList.add('d-none');
+                if (!res || !res.success) {
+                    if (errEl) {
+                        errEl.textContent = (res && res.error) ? res.error : 'Unable to load engaged contacts preview.';
+                        errEl.classList.remove('d-none');
+                    }
+                    return;
+                }
+                if (contentEl) contentEl.classList.remove('d-none');
+                slState.compatible = Boolean(res.target_list_compatible !== false);
+
+                if (!slState.compatible && res.target_list_error && errEl) {
+                    errEl.textContent = res.target_list_error;
+                    errEl.classList.remove('d-none');
+                }
+
+                const useHuman = Boolean(res.exclude_bots);
+                document.getElementById('v3-sl-cnt-open').textContent = String(useHuman ? (res.total_openers_human || 0) : (res.total_openers_raw || 0));
+                document.getElementById('v3-sl-cnt-click').textContent = String(useHuman ? (res.total_clickers_human || 0) : (res.total_clickers_raw || 0));
+                document.getElementById('v3-sl-cnt-both').textContent = String(useHuman ? (res.total_both_human || 0) : (res.total_both_raw || 0));
+                document.getElementById('v3-sl-cnt-elig').textContent = String(res.eligible_count || 0);
+                document.getElementById('v3-sl-cnt-excl').textContent = String(res.excluded_total || 0);
+                document.getElementById('v3-sl-source-cat').textContent = String(res.source_category || 'marketing_optin');
+
+                const ec = res.excluded_counts || {};
+                const parts = [];
+                if (Number(ec.likely_bot_excluded || 0) > 0) parts.push('Bot-only Filtered: ' + ec.likely_bot_excluded);
+                if (Number(ec.unsubscribed || 0) > 0) parts.push('Unsubscribed: ' + ec.unsubscribed);
+                if (Number(ec.complained || 0) > 0) parts.push('Complained: ' + ec.complained);
+                if (Number(ec.hard_bounced || 0) > 0) parts.push('Hard-Bounced: ' + ec.hard_bounced);
+                if (Number(ec.global_suppression || 0) > 0) parts.push('Global Suppression: ' + ec.global_suppression);
+                if (Number(ec.category_isolation || 0) > 0) parts.push('Category Isolation: ' + ec.category_isolation);
+                if (Number(ec.already_in_target_list || 0) > 0) parts.push('Already in List: ' + ec.already_in_target_list);
+                if (Number(ec.duplicate_contact || 0) > 0) parts.push('Duplicates Removed: ' + ec.duplicate_contact);
+                if (Number(ec.missing_contact || 0) > 0) parts.push('Missing Contact Record: ' + ec.missing_contact);
+                document.getElementById('v3-sl-excl-detail').textContent = parts.length > 0
+                    ? 'Exclusions applied: ' + parts.join(' | ')
+                    : 'Exclusions applied: None.';
+
+                if (slExistingSelect) {
+                    const prevVal = exListId || slExistingSelect.value;
+                    slExistingSelect.textContent = '';
+                    const defOpt = document.createElement('option');
+                    defOpt.value = '';
+                    defOpt.textContent = '-- Select compatible list --';
+                    slExistingSelect.appendChild(defOpt);
+                    const lists = Array.isArray(res.compatible_existing_lists) ? res.compatible_existing_lists : [];
+                    lists.forEach(function(lst) {
+                        const opt = document.createElement('option');
+                        opt.value = String(lst.list_id);
+                        opt.textContent = String(lst.name) + ' (' + String(lst.total_contacts || 0) + ' contacts)';
+                        if (prevVal && String(lst.list_id) === String(prevVal)) {
+                            opt.selected = true;
+                        }
+                        slExistingSelect.appendChild(opt);
+                    });
+                }
+
+                const tbody = document.getElementById('v3-sl-recip-body');
+                tbody.textContent = '';
+                const contacts = Array.isArray(res.eligible_contacts) ? res.eligible_contacts : [];
+                if (contacts.length === 0) {
+                    const tr = document.createElement('tr');
+                    const td = document.createElement('td');
+                    td.colSpan = 4;
+                    td.className = 'text-center text-muted py-3';
+                    td.textContent = 'No eligible contacts match this filter.';
+                    tr.appendChild(td);
+                    tbody.appendChild(tr);
+                } else {
+                    contacts.forEach(function(c) {
+                        const tr = document.createElement('tr');
+                        tr.setAttribute('data-email', String(c.email || '').toLowerCase());
+                        const tdC = document.createElement('td');
+                        const chk = document.createElement('input');
+                        chk.type = 'checkbox';
+                        chk.name = 'selected_contact_ids[]';
+                        chk.value = String(c.contact_id);
+                        chk.className = 'form-check-input v3-sl-recip-chk';
+                        chk.checked = true;
+                        chk.addEventListener('change', updateSlSubmitState);
+                        tdC.appendChild(chk);
+
+                        const tdE = document.createElement('td');
+                        tdE.className = 'font-monospace';
+                        tdE.textContent = String(c.email || '');
+
+                        const tdN = document.createElement('td');
+                        tdN.textContent = (String(c.first_name || '') + ' ' + String(c.last_name || '')).trim() || '—';
+
+                        const tdEng = document.createElement('td');
+                        tdEng.textContent = String(c.engagement_type || 'Engaged');
+
+                        tr.append(tdC, tdE, tdN, tdEng);
+                        tbody.appendChild(tr);
+                    });
+                }
+                updateSlSubmitState();
+            })
+            .catch(function() {
+                if (loadEl) loadEl.classList.add('d-none');
+                if (errEl) {
+                    errEl.textContent = 'Network error while loading engaged contacts.';
+                    errEl.classList.remove('d-none');
+                }
+            });
+    }
+
+    document.querySelectorAll('.v3-open-save-list-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            const cid = this.getAttribute('data-campaign-id');
+            const cname = this.getAttribute('data-campaign-name') || '';
+            if (!slModalEl || !window.bootstrap) return;
+            slState = { cid: cid, compatible: true };
+            document.getElementById('v3-sl-cid').value = cid;
+            document.getElementById('v3-sl-cname').textContent = cname;
+            const segBoth = document.getElementById('v3-sl-seg-both');
+            if (segBoth) segBoth.checked = true;
+            if (slExcludeBots) slExcludeBots.checked = true;
+            const modeNew = document.getElementById('v3-sl-mode-new');
+            if (modeNew) modeNew.checked = true;
+            if (slNewWrap) slNewWrap.classList.remove('d-none');
+            if (slExistingWrap) slExistingWrap.classList.add('d-none');
+            if (slNewName) slNewName.value = 'Engaged List: ' + cname;
+            if (slSearch) slSearch.value = '';
+            new bootstrap.Modal(slModalEl).show();
+            loadSaveListPreview();
+        });
+    });
+
+    document.querySelectorAll('.v3-sl-seg-radio').forEach(function(r) {
+        r.addEventListener('change', loadSaveListPreview);
+    });
+    if (slExcludeBots) {
+        slExcludeBots.addEventListener('change', loadSaveListPreview);
+    }
+    document.querySelectorAll('.v3-sl-mode-radio').forEach(function(r) {
+        r.addEventListener('change', function() {
+            const isExist = (getSlMode() === 'existing');
+            if (slNewWrap) slNewWrap.classList.toggle('d-none', isExist);
+            if (slExistingWrap) slExistingWrap.classList.toggle('d-none', !isExist);
+            loadSaveListPreview();
+        });
+    });
+    if (slExistingSelect) slExistingSelect.addEventListener('change', loadSaveListPreview);
+    if (slNewName) slNewName.addEventListener('input', updateSlSubmitState);
+    if (slSearch) {
+        slSearch.addEventListener('input', function() {
+            const q = this.value.trim().toLowerCase();
+            document.querySelectorAll('#v3-sl-recip-body tr[data-email]').forEach(function(tr) {
+                const em = tr.getAttribute('data-email') || '';
+                tr.style.display = (q === '' || em.indexOf(q) !== -1) ? '' : 'none';
+            });
+        });
+    }
+    const slSelAll = document.getElementById('v3-sl-select-all');
+    const slSelNone = document.getElementById('v3-sl-select-none');
+    if (slSelAll) {
+        slSelAll.addEventListener('click', function() {
+            document.querySelectorAll('.v3-sl-recip-chk').forEach(function(c) { c.checked = true; });
+            updateSlSubmitState();
+        });
+    }
+    if (slSelNone) {
+        slSelNone.addEventListener('click', function() {
+            document.querySelectorAll('.v3-sl-recip-chk').forEach(function(c) { c.checked = false; });
+            updateSlSubmitState();
+        });
     }
 
     // 4. Unique vs Total toggle

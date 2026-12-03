@@ -362,6 +362,61 @@ class EmailCampaignsController extends Controller {
         $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
     }
 
+    /**
+     * AJAX preview returning campaign openers/clickers/both counts, bot filtering, exclusions, and compatible lists.
+     */
+    public function analyticsSaveListPreview() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        header('Content-Type: application/json');
+        $campaignId = (int)($_GET['campaign_id'] ?? 0);
+        $segment = strtolower(trim((string)($_GET['segment'] ?? 'both')));
+        $excludeBots = !isset($_GET['exclude_bots']) || !in_array(strtolower((string)$_GET['exclude_bots']), ['0', 'false', 'no', 'off'], true);
+        $existingListId = !empty($_GET['existing_list_id']) ? (int)$_GET['existing_list_id'] : null;
+        echo json_encode(CampaignAnalyticsV3Service::getEngagedListPreview($campaignId, $segment, $excludeBots, $existingListId));
+        exit();
+    }
+
+    /**
+     * V3 Action: Save selected openers/clickers to a new or category-compatible existing contact list.
+     */
+    public function analyticsSaveEngagedList() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+
+        $campaignId = (int)($_POST['campaign_id'] ?? 0);
+        $segment = strtolower(trim((string)($_POST['segment'] ?? 'both')));
+        $excludeBots = !empty($_POST['exclude_bots']);
+        $targetMode = strtolower(trim((string)($_POST['target_mode'] ?? 'new')));
+        $rawSelected = $_POST['selected_contact_ids'] ?? [];
+        if (is_string($rawSelected)) {
+            $rawSelected = array_filter(explode(',', $rawSelected));
+        }
+
+        $res = CampaignAnalyticsV3Service::saveEngagedContactsToList(
+            $campaignId,
+            $segment,
+            is_array($rawSelected) ? $rawSelected : [],
+            [
+                'target_mode'          => $targetMode,
+                'new_list_name'        => (string)($_POST['new_list_name'] ?? ''),
+                'new_list_description' => (string)($_POST['new_list_description'] ?? ''),
+                'existing_list_id'     => (int)($_POST['existing_list_id'] ?? 0),
+            ],
+            $excludeBots,
+            (int)($_SESSION['user_id'] ?? 0)
+        );
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Unable to save engaged contacts to list.');
+        $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
+    }
+
     public function analyticsExport() {
         $campaignId = !empty($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : null;
         $csv = CampaignAnalyticsService::exportAnalyticsCsv($campaignId);

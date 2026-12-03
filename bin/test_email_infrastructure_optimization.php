@@ -1939,6 +1939,197 @@ assertOpt(
     'Launching the Resend Draft queues ONLY selected non-openers and normal worker pacing dispatches them cleanly'
 );
 
+echo "[29/29] Testing Phase 3 Item 5: Save Openers / Clickers as Contact List (Bot Filter, Segments, Category Isolation, Deduplication, Audit)...\n";
+$slSrcListId = 9097;
+$slColdListId = 9098;
+$slInternalListId = 9099;
+$slCompatListId = 9100;
+$db->exec("INSERT OR IGNORE INTO campaign_lists (list_id, name, is_internal, list_category) VALUES ({$slSrcListId}, 'Item5 Source Optin List', 0, 'marketing_optin')");
+$db->exec("INSERT OR IGNORE INTO campaign_lists (list_id, name, is_internal, list_category) VALUES ({$slColdListId}, 'Item5 Incompatible Cold List', 0, 'cold_outreach')");
+$db->exec("INSERT OR IGNORE INTO campaign_lists (list_id, name, is_internal, list_category) VALUES ({$slInternalListId}, 'Item5 Restricted Internal List', 1, 'marketing_optin')");
+$db->exec("INSERT OR IGNORE INTO campaign_lists (list_id, name, is_internal, list_category) VALUES ({$slCompatListId}, 'Item5 Compatible Optin Target', 0, 'marketing_optin')");
+
+$slCampId = $bModel->saveCampaign([
+    'name' => 'Engaged Export Source Camp',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $slSrcListId,
+    'subject_a' => 'Engagement Campaign Subject',
+    'html_content' => '<p>Hello engaged readers.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'promotional',
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'completed' WHERE campaign_id = {$slCampId}");
+
+$seedEngagedCase = static function (
+    int $cid,
+    string $email,
+    string $rStatus,
+    int $openCnt,
+    int $clickCnt,
+    string $contactStatus = 'subscribed',
+    string $consentType = 'explicit_optin',
+    string $bounceType = 'none',
+    ?string $evType = null,
+    ?string $evUa = null
+) use ($db): array {
+    $db->prepare("INSERT INTO campaign_contacts (email, first_name, last_name, status, consent_type, verification_status)
+                  VALUES (:e, 'Engaged', 'Contact', :cs, :ct, 'valid')")
+       ->execute([':e' => $email, ':cs' => $contactStatus, ':ct' => $consentType]);
+    $contactId = (int)$db->lastInsertId();
+    $tok = bin2hex(random_bytes(16));
+    $db->prepare("INSERT INTO campaign_recipients (campaign_id, contact_id, email, status, open_count, opened_at, click_count, clicked_at, sent_at, delivered_at, bounce_type, unsubscribe_token)
+                  VALUES (:cid, :ctid, :e, :rs, :oc, :oa, :cc, :ca, datetime('now', '-2 hours'), datetime('now', '-2 hours'), :bt, :tok)")
+       ->execute([
+           ':cid'  => $cid,
+           ':ctid' => $contactId,
+           ':e'    => $email,
+           ':rs'   => $rStatus,
+           ':oc'   => $openCnt,
+           ':oa'   => $openCnt > 0 ? gmdate('Y-m-d H:i:s', time() - 1800) : null,
+           ':cc'   => $clickCnt,
+           ':ca'   => $clickCnt > 0 ? gmdate('Y-m-d H:i:s', time() - 1700) : null,
+           ':bt'   => $bounceType,
+           ':tok'  => $tok,
+       ]);
+    $rid = (int)$db->lastInsertId();
+    if ($evType !== null) {
+        $db->prepare("INSERT INTO campaign_email_events (campaign_id, recipient_id, contact_id, event_type, user_agent, created_at)
+                      VALUES (:cid, :rid, :ctid, :et, :ua, :ca)")
+           ->execute([
+               ':cid'  => $cid,
+               ':rid'  => $rid,
+               ':ctid' => $contactId,
+               ':et'   => $evType,
+               ':ua'   => $evUa ?: 'Mozilla/5.0',
+               ':ca'   => gmdate('Y-m-d H:i:s', time() - 1800),
+           ]);
+    }
+    return ['contact_id' => $contactId, 'recipient_id' => $rid];
+};
+
+$eOpenHuman  = $seedEngagedCase($slCampId, 'sl_open_human@example.test', 'delivered', 1, 0, 'subscribed', 'explicit_optin', 'none', 'open', 'Mozilla/5.0');
+$eClickHuman = $seedEngagedCase($slCampId, 'sl_click_human@example.test', 'delivered', 1, 1, 'subscribed', 'explicit_optin', 'none', 'click', 'Mozilla/5.0');
+$eClickOnly  = $seedEngagedCase($slCampId, 'sl_click_only@example.test', 'delivered', 0, 1, 'subscribed', 'explicit_optin', 'none', 'click', 'Mozilla/5.0');
+$eBotOnly    = $seedEngagedCase($slCampId, 'sl_bot_only@example.test', 'delivered', 1, 0, 'subscribed', 'explicit_optin', 'none', 'open', 'Barracuda Sentinel Scanner');
+$eUnsub      = $seedEngagedCase($slCampId, 'sl_unsub@example.test', 'delivered', 1, 0, 'unsubscribed', 'explicit_optin', 'none', 'open', 'Mozilla/5.0');
+$eComp       = $seedEngagedCase($slCampId, 'sl_comp@example.test', 'complained', 1, 0, 'complained', 'explicit_optin', 'none', 'open', 'Mozilla/5.0');
+$eHard       = $seedEngagedCase($slCampId, 'sl_hard@example.test', 'bounced', 1, 0, 'bounced', 'explicit_optin', 'hard', 'open', 'Mozilla/5.0');
+$eSupp       = $seedEngagedCase($slCampId, 'sl_supp@example.test', 'delivered', 1, 0, 'subscribed', 'explicit_optin', 'none', 'open', 'Mozilla/5.0');
+$db->exec("INSERT OR IGNORE INTO campaign_suppressions (email, reason) VALUES ('sl_supp@example.test', 'admin_manual')");
+$eColdMix    = $seedEngagedCase($slCampId, 'sl_cold_mix@example.test', 'delivered', 1, 0, 'subscribed', 'legitimate_interest', 'none', 'open', 'Mozilla/5.0');
+
+// Seed sl_open_human into $slCompatListId beforehand to test existing-list duplicate prevention
+$db->exec("INSERT OR IGNORE INTO campaign_list_contacts (list_id, contact_id, status) VALUES ({$slCompatListId}, {$eOpenHuman['contact_id']}, 'active')");
+
+// Preview checks: Openers, Clickers, Both, Exclude Bots ON vs OFF, and compatible list dropdown
+$prevOpeners = CampaignAnalyticsV3Service::getEngagedListPreview($slCampId, 'openers', true, null, $db);
+$prevClickers = CampaignAnalyticsV3Service::getEngagedListPreview($slCampId, 'clickers', true, null, $db);
+$prevBoth = CampaignAnalyticsV3Service::getEngagedListPreview($slCampId, 'both', true, null, $db);
+$prevRawOpeners = CampaignAnalyticsV3Service::getEngagedListPreview($slCampId, 'openers', false, null, $db);
+$compatIds = array_map(static fn($l) => (int)$l['list_id'], $prevBoth['compatible_existing_lists'] ?? []);
+
+assertOpt(
+    $prevOpeners['success'] === true
+    && (int)$prevOpeners['eligible_count'] === 2
+    && (int)($prevOpeners['excluded_counts']['likely_bot_excluded'] ?? 0) === 1
+    && (int)($prevOpeners['excluded_counts']['unsubscribed'] ?? 0) === 1
+    && (int)($prevOpeners['excluded_counts']['complained'] ?? 0) === 1
+    && (int)($prevOpeners['excluded_counts']['hard_bounced'] ?? 0) === 1
+    && (int)($prevOpeners['excluded_counts']['global_suppression'] ?? 0) === 1
+    && (int)($prevOpeners['excluded_counts']['category_isolation'] ?? 0) === 1
+    && (int)$prevClickers['eligible_count'] === 2
+    && (int)$prevBoth['eligible_count'] === 3
+    && (int)$prevRawOpeners['eligible_count'] === 3
+    && in_array($slCompatListId, $compatIds, true)
+    && !in_array($slColdListId, $compatIds, true)
+    && !in_array($slInternalListId, $compatIds, true),
+    'Save-list previews separate Openers/Clickers/Both, apply bot/suppression/bounce/complaint/isolation filters, and allow only category-compatible non-internal lists'
+);
+
+// Save subset into a NEW contact list (with tampered excluded contact IDs rejected silently); verify zero emails sent & audit log written
+TestInfraMockAdapter::reset();
+$saveNewRes = CampaignAnalyticsV3Service::saveEngagedContactsToList(
+    $slCampId,
+    'both',
+    [$eOpenHuman['contact_id'], $eClickOnly['contact_id'], $eUnsub['contact_id'], $eSupp['contact_id'], $eColdMix['contact_id']],
+    ['target_mode' => 'new', 'new_list_name' => 'Item5 Saved Subset List'],
+    true,
+    1,
+    $db
+);
+$savedNewListId = (int)($saveNewRes['target_list_id'] ?? 0);
+$savedNewListRow = $savedNewListId > 0
+    ? $db->query("SELECT list_id, name, is_internal, list_category FROM campaign_lists WHERE list_id = {$savedNewListId}")->fetch(PDO::FETCH_OBJ)
+    : null;
+$savedNewMembers = $savedNewListId > 0
+    ? (int)$db->query("SELECT COUNT(*) FROM campaign_list_contacts WHERE list_id = {$savedNewListId}")->fetchColumn()
+    : 0;
+$auditListNew = CampaignAnalyticsV3Service::getAuditLogPage(['campaign_id' => $slCampId, 'action' => 'list_saved'], 1, 10, $db);
+
+assertOpt(
+    $saveNewRes['success'] === true
+    && (int)$saveNewRes['affected_count'] === 2
+    && count(TestInfraMockAdapter::getDispatchedMessages()) === 0
+    && $savedNewListRow !== null
+    && $savedNewListRow->list_category === 'marketing_optin'
+    && (int)$savedNewListRow->is_internal === 0
+    && $savedNewMembers === 2
+    && count($auditListNew['rows']) === 1
+    && (int)$auditListNew['rows'][0]['entity_id'] === $savedNewListId
+    && (int)$auditListNew['rows'][0]['affected_count'] === 2,
+    'Saving selected contacts to a new list creates category-matched list, strips ineligible IDs, sends zero emails, and logs list_saved audit entry'
+);
+
+// Existing list isolation guards & duplicate prevention
+$saveColdFail = CampaignAnalyticsV3Service::saveEngagedContactsToList(
+    $slCampId,
+    'both',
+    [$eClickHuman['contact_id']],
+    ['target_mode' => 'existing', 'existing_list_id' => $slColdListId],
+    true,
+    1,
+    $db
+);
+$saveInternalFail = CampaignAnalyticsV3Service::saveEngagedContactsToList(
+    $slCampId,
+    'both',
+    [$eClickHuman['contact_id']],
+    ['target_mode' => 'existing', 'existing_list_id' => $slInternalListId],
+    true,
+    1,
+    $db
+);
+$saveCompatOk = CampaignAnalyticsV3Service::saveEngagedContactsToList(
+    $slCampId,
+    'both',
+    [$eOpenHuman['contact_id'], $eClickHuman['contact_id'], $eClickOnly['contact_id']],
+    ['target_mode' => 'existing', 'existing_list_id' => $slCompatListId],
+    true,
+    1,
+    $db
+);
+$compatFinalMembers = (int)$db->query("SELECT COUNT(*) FROM campaign_list_contacts WHERE list_id = {$slCompatListId}")->fetchColumn();
+$saveDupOnly = CampaignAnalyticsV3Service::saveEngagedContactsToList(
+    $slCampId,
+    'both',
+    [$eOpenHuman['contact_id'], $eClickHuman['contact_id']],
+    ['target_mode' => 'existing', 'existing_list_id' => $slCompatListId],
+    true,
+    1,
+    $db
+);
+
+assertOpt(
+    $saveColdFail['success'] === false
+    && $saveInternalFail['success'] === false
+    && $saveCompatOk['success'] === true
+    && (int)$saveCompatOk['affected_count'] === 2
+    && $compatFinalMembers === 3
+    && $saveDupOnly['success'] === false,
+    'Existing-list save blocks cross-category and internal lists, adds only non-duplicate contacts, and prevents duplicate inserts on repeat saves'
+);
+
 // Restore V3 flag OFF at end of tests
 $db->exec("UPDATE settings SET setting_value = '0' WHERE setting_key = 'analytics_v3_actions_enabled'");
 
