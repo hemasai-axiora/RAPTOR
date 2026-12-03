@@ -63,26 +63,48 @@ class CampaignBroadcast extends Model
     public function getAllCampaigns(array $filters = [], int $limit = 25, int $offset = 0): array
     {
         $hasQueueTable = false;
+        $hasRecipientsTable = false;
+        $db = Database::getInstance()->getConnection();
         try {
-            $db = Database::getInstance()->getConnection();
             $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
             if ($driver === 'sqlite') {
                 $hasQueueTable = (bool)$db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_email_queue'")->fetch();
+                $hasRecipientsTable = (bool)$db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_recipients'")->fetch();
             } else {
                 $hasQueueTable = (bool)$db->query("SHOW TABLES LIKE 'campaign_email_queue'")->fetch();
+                $hasRecipientsTable = (bool)$db->query("SHOW TABLES LIKE 'campaign_recipients'")->fetch();
             }
         } catch (Throwable $e) {
         }
 
         $queueSubquery = $hasQueueTable
             ? '(SELECT last_error FROM campaign_email_queue q WHERE q.campaign_id = c.campaign_id AND q.last_error IS NOT NULL AND q.last_error != "" ORDER BY q.queue_id DESC LIMIT 1) as latest_queue_error,
+               (SELECT COUNT(*) FROM campaign_email_queue q WHERE q.campaign_id = c.campaign_id) as queue_total_count,
+               (SELECT COUNT(*) FROM campaign_email_queue q WHERE q.campaign_id = c.campaign_id AND q.status = "sent") as queue_sent_count,
                (SELECT COUNT(*) FROM campaign_email_queue q WHERE q.campaign_id = c.campaign_id AND q.status = "pending") as pending_count,
                (SELECT MIN(q.scheduled_at) FROM campaign_email_queue q WHERE q.campaign_id = c.campaign_id AND q.status = "pending") as next_scheduled_utc,
                COALESCE(
                    NULLIF((SELECT q.assigned_from_email FROM campaign_email_queue q WHERE q.campaign_id = c.campaign_id AND q.status IN ("pending", "processing") AND q.assigned_from_email IS NOT NULL AND TRIM(q.assigned_from_email) != "" ORDER BY q.scheduled_at ASC, q.queue_id ASC LIMIT 1), ""),
                    c.from_email
                ) as active_sender_email'
-            : 'NULL as latest_queue_error, 0 as pending_count, NULL as next_scheduled_utc, c.from_email as active_sender_email';
+            : 'NULL as latest_queue_error, 0 as queue_total_count, 0 as queue_sent_count, 0 as pending_count, NULL as next_scheduled_utc, c.from_email as active_sender_email';
+
+        if ($hasQueueTable && $hasRecipientsTable) {
+            $queueSubquery .= ',
+               (SELECT r.email FROM campaign_email_queue q JOIN campaign_recipients r ON q.recipient_id = r.recipient_id WHERE q.campaign_id = c.campaign_id AND q.status = "pending" ORDER BY q.priority ASC, q.scheduled_at ASC, q.queue_id ASC LIMIT 1) as next_recipient_email';
+        } else {
+            $queueSubquery .= ', NULL as next_recipient_email';
+        }
+
+        $recipSubquery = $hasRecipientsTable
+            ? ',
+               (SELECT COUNT(*) FROM campaign_recipients r WHERE r.campaign_id = c.campaign_id) as recip_total_count,
+               (SELECT COUNT(*) FROM campaign_recipients r WHERE r.campaign_id = c.campaign_id AND (r.status IN ("sent", "delivered", "bounced", "complained") OR r.sent_at IS NOT NULL)) as recip_sent_count,
+               (SELECT COUNT(*) FROM campaign_recipients r WHERE r.campaign_id = c.campaign_id AND r.status = "delivered") as recip_delivered_count,
+               (SELECT COUNT(*) FROM campaign_recipients r WHERE r.campaign_id = c.campaign_id AND r.status = "bounced") as recip_bounced_count,
+               (SELECT COUNT(*) FROM campaign_recipients r WHERE r.campaign_id = c.campaign_id AND (r.open_count > 0 OR r.opened_at IS NOT NULL)) as recip_opened_count,
+               (SELECT COUNT(*) FROM campaign_recipients r WHERE r.campaign_id = c.campaign_id AND (r.click_count > 0 OR r.clicked_at IS NOT NULL)) as recip_clicked_count'
+            : ', 0 as recip_total_count, 0 as recip_sent_count, 0 as recip_delivered_count, 0 as recip_bounced_count, 0 as recip_opened_count, 0 as recip_clicked_count';
 
         $sql = "SELECT c.*,
                        l.name as list_name,
@@ -90,6 +112,7 @@ class CampaignBroadcast extends Model
                        t.name as template_name,
                        u.name as creator_name,
                        {$queueSubquery}
+                       {$recipSubquery}
                 FROM campaigns_broadcast c
                 LEFT JOIN campaign_lists l ON c.list_id = l.list_id
                 LEFT JOIN campaign_segments s ON c.segment_id = s.segment_id
@@ -116,16 +139,18 @@ class CampaignBroadcast extends Model
         }
         $rows = $this->resultSet() ?: [];
 
-        if (!empty($rows) && class_exists('MarketingSchedulerService')) {
+        if (!empty($rows)) {
             $now = time();
             foreach ($rows as $row) {
+                self::reconcileRowStats($row);
+
                 $pendingCount = (int)($row->pending_count ?? 0);
                 $row->pending_count = $pendingCount;
                 $senderEmail = strtolower(trim((string)($row->active_sender_email ?? $row->from_email ?? '')));
                 $row->active_sender_email = $senderEmail;
                 $row->pacing_remaining_seconds = 0;
 
-                if (in_array($row->status ?? '', ['sending', 'queued'], true)) {
+                if (class_exists('MarketingSchedulerService') && in_array($row->status ?? '', ['sending', 'queued'], true)) {
                     $dom = MarketingSchedulerService::normalizeDomain($senderEmail);
                     $cat = trim((string)($row->campaign_category ?? 'cold_outreach')) ?: 'cold_outreach';
                     $spacing = (int)($row->send_interval_seconds ?? MarketingSchedulerService::GLOBAL_INTERVAL_SECONDS);
@@ -156,6 +181,139 @@ class CampaignBroadcast extends Model
     }
 
     /**
+     * Reconcile a campaign row's Sent, Delivered, Bounced, Opened, Clicked & Rate metrics against
+     * authoritative campaign_email_queue and campaign_recipients rows when available.
+     */
+    public static function reconcileRowStats(object $row): void
+    {
+        $qTotal = (int)($row->queue_total_count ?? 0);
+        $qSent = (int)($row->queue_sent_count ?? 0);
+        $rTotal = (int)($row->recip_total_count ?? 0);
+        $rSent = (int)($row->recip_sent_count ?? 0);
+        $rDeliv = (int)($row->recip_delivered_count ?? 0);
+        $rBounced = (int)($row->recip_bounced_count ?? 0);
+        $rOpened = (int)($row->recip_opened_count ?? 0);
+        $rClicked = (int)($row->recip_clicked_count ?? 0);
+
+        $rawSent = (int)($row->sent_count ?? 0);
+        $rawDeliv = (int)($row->delivered_count ?? 0);
+        $rawOpened = (int)($row->opened_count ?? ($row->open_count ?? 0));
+        $rawClicked = (int)($row->clicked_count ?? ($row->click_count ?? 0));
+        $rawBounced = (int)($row->bounced_count ?? 0);
+
+        $useQueueAndRecip = ($qTotal > 0 && ($qTotal >= $rawSent || $qTotal === $rTotal))
+            || ($rTotal > 0 && $rTotal >= $rawSent && $rTotal >= $rawDeliv && $rTotal >= $rawOpened);
+
+        if ($useQueueAndRecip) {
+            if ($qTotal > 0) {
+                $sent = max($qSent, $rSent);
+            } else {
+                $sent = $rSent;
+            }
+            $bounced = max($rawBounced, $rBounced);
+            $explicitDeliv = ($rDeliv > 0) ? max($rawDeliv, $rDeliv) : $rawDeliv;
+            $opened = ($rTotal > 0) ? $rOpened : $rawOpened;
+            $clicked = ($rTotal > 0) ? $rClicked : $rawClicked;
+        } else {
+            $sent = $rawSent;
+            $bounced = $rawBounced;
+            $explicitDeliv = $rawDeliv;
+            $opened = $rawOpened;
+            $clicked = $rawClicked;
+        }
+
+        if ($explicitDeliv > 0) {
+            $delivered = ($sent > 0) ? min($sent, $explicitDeliv) : $explicitDeliv;
+            $row->delivery_source = 'webhook_confirmed';
+        } elseif ($sent > 0) {
+            $delivered = max(0, $sent - $bounced);
+            $row->delivery_source = 'smtp_accepted';
+        } else {
+            $delivered = 0;
+            $row->delivery_source = 'none';
+        }
+
+        if ($sent > 0) {
+            $opened = min($sent, $opened);
+            $clicked = min($sent, $clicked);
+        }
+
+        $rateBase = ($delivered > 0) ? $delivered : $sent;
+        $openRate = ($rateBase > 0) ? min(100.0, round(($opened / $rateBase) * 100, 1)) : 0.0;
+        $clickRate = ($rateBase > 0) ? min(100.0, round(($clicked / $rateBase) * 100, 1)) : 0.0;
+        $ctorRate = ($opened > 0) ? min(100.0, round(($clicked / $opened) * 100, 1)) : 0.0;
+
+        $row->sent_count = $sent;
+        $row->delivered_count = $delivered;
+        $row->bounced_count = $bounced;
+        $row->opened_count = $opened;
+        $row->clicked_count = $clicked;
+        $row->open_rate = $openRate;
+        $row->click_rate = $clickRate;
+        $row->ctor_rate = $ctorRate;
+    }
+
+    /**
+     * Compute reconciled totals across all campaigns or a single campaign.
+     */
+    public static function getReconciledTotals(PDO $db, ?int $campaignId = null): array
+    {
+        $totals = [
+            'sent' => 0,
+            'delivered' => 0,
+            'opened' => 0,
+            'clicked' => 0,
+            'bounced' => 0,
+            'complained' => 0,
+            'unsubscribed' => 0,
+        ];
+
+        try {
+            $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+            if ($driver === 'sqlite') {
+                $hasQueue = (bool)$db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_email_queue'")->fetch();
+                $hasRecip = (bool)$db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_recipients'")->fetch();
+            } else {
+                $hasQueue = (bool)$db->query("SHOW TABLES LIKE 'campaign_email_queue'")->fetch();
+                $hasRecip = (bool)$db->query("SHOW TABLES LIKE 'campaign_recipients'")->fetch();
+            }
+
+            $qSelect = $hasQueue
+                ? "(SELECT COUNT(*) FROM campaign_email_queue q WHERE q.campaign_id = c.campaign_id) as queue_total_count,
+                   (SELECT COUNT(*) FROM campaign_email_queue q WHERE q.campaign_id = c.campaign_id AND q.status = 'sent') as queue_sent_count"
+                : "0 as queue_total_count, 0 as queue_sent_count";
+
+            $rSelect = $hasRecip
+                ? "(SELECT COUNT(*) FROM campaign_recipients r WHERE r.campaign_id = c.campaign_id) as recip_total_count,
+                   (SELECT COUNT(*) FROM campaign_recipients r WHERE r.campaign_id = c.campaign_id AND (r.status IN ('sent', 'delivered', 'bounced', 'complained') OR r.sent_at IS NOT NULL)) as recip_sent_count,
+                   (SELECT COUNT(*) FROM campaign_recipients r WHERE r.campaign_id = c.campaign_id AND r.status = 'delivered') as recip_delivered_count,
+                   (SELECT COUNT(*) FROM campaign_recipients r WHERE r.campaign_id = c.campaign_id AND r.status = 'bounced') as recip_bounced_count,
+                   (SELECT COUNT(*) FROM campaign_recipients r WHERE r.campaign_id = c.campaign_id AND (r.open_count > 0 OR r.opened_at IS NOT NULL)) as recip_opened_count,
+                   (SELECT COUNT(*) FROM campaign_recipients r WHERE r.campaign_id = c.campaign_id AND (r.click_count > 0 OR r.clicked_at IS NOT NULL)) as recip_clicked_count"
+                : "0 as recip_total_count, 0 as recip_sent_count, 0 as recip_delivered_count, 0 as recip_bounced_count, 0 as recip_opened_count, 0 as recip_clicked_count";
+
+            $where = ($campaignId !== null && $campaignId > 0) ? (' WHERE c.campaign_id = ' . (int)$campaignId) : '';
+            $sql = "SELECT c.*,
+                           {$qSelect}, {$rSelect}
+                    FROM campaigns_broadcast c{$where}";
+            $rows = $db->query($sql)->fetchAll(PDO::FETCH_OBJ) ?: [];
+            foreach ($rows as $row) {
+                self::reconcileRowStats($row);
+                $totals['sent'] += (int)$row->sent_count;
+                $totals['delivered'] += (int)$row->delivered_count;
+                $totals['opened'] += (int)$row->opened_count;
+                $totals['clicked'] += (int)$row->clicked_count;
+                $totals['bounced'] += (int)$row->bounced_count;
+                $totals['complained'] += (int)($row->complained_count ?? 0);
+                $totals['unsubscribed'] += (int)($row->unsubscribed_count ?? 0);
+            }
+        } catch (Throwable $e) {
+        }
+
+        return $totals;
+    }
+
+    /**
      * Retrieve aggregated statistics for top KPI metric cards
      */
     public function getBroadcastStats(): array
@@ -178,11 +336,7 @@ class CampaignBroadcast extends Model
                         COUNT(*) as total_count,
                         SUM(CASE WHEN status IN ('sending', 'queued') THEN 1 ELSE 0 END) as active_count,
                         SUM(CASE WHEN status = 'scheduled' THEN 1 ELSE 0 END) as scheduled_count,
-                        SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) as completed_count,
-                        SUM(sent_count) as sum_sent,
-                        SUM(delivered_count) as sum_delivered,
-                        SUM(opened_count) as sum_opened,
-                        SUM(clicked_count) as sum_clicked
+                        SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) as completed_count
                     FROM campaigns_broadcast";
             $this->query($sql);
             $row = $this->single();
@@ -191,17 +345,18 @@ class CampaignBroadcast extends Model
                 $stats['active_campaigns'] = (int)($row->active_count ?? 0);
                 $stats['scheduled_campaigns'] = (int)($row->scheduled_count ?? 0);
                 $stats['completed_campaigns'] = (int)($row->completed_count ?? 0);
-                $stats['total_sent'] = (int)($row->sum_sent ?? 0);
-                $stats['total_delivered'] = (int)($row->sum_delivered ?? 0);
-                $stats['total_opened'] = (int)($row->sum_opened ?? 0);
-                $stats['total_clicked'] = (int)($row->sum_clicked ?? 0);
+            }
 
-                if ($stats['total_sent'] > 0) {
-                    $stats['avg_open_rate'] = round(($stats['total_opened'] / $stats['total_sent']) * 100, 1);
-                }
-                if ($stats['total_opened'] > 0) {
-                    $stats['avg_click_rate'] = round(($stats['total_clicked'] / $stats['total_opened']) * 100, 1);
-                }
+            $totals = self::getReconciledTotals(Database::getInstance()->getConnection());
+            $stats['total_sent'] = $totals['sent'];
+            $stats['total_delivered'] = $totals['delivered'];
+            $stats['total_opened'] = $totals['opened'];
+            $stats['total_clicked'] = $totals['clicked'];
+
+            $rateBase = ($stats['total_delivered'] > 0) ? $stats['total_delivered'] : $stats['total_sent'];
+            if ($rateBase > 0) {
+                $stats['avg_open_rate'] = min(100.0, round(($stats['total_opened'] / $rateBase) * 100, 1));
+                $stats['avg_click_rate'] = min(100.0, round(($stats['total_clicked'] / $rateBase) * 100, 1));
             }
         } catch (Throwable $e) {
         }

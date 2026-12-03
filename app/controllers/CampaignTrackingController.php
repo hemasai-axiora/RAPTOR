@@ -9,6 +9,22 @@
 class CampaignTrackingController extends Controller {
 
     /**
+     * Filter non-human search crawlers & HTTP CLI scrapers without blocking real email proxies (GmailImageProxy / Apple MPP).
+     */
+    private static function isKnownBotUserAgent(string $ua): bool {
+        if ($ua === '') {
+            return false;
+        }
+        $bots = ['Googlebot', 'bingbot', 'AhrefsBot', 'SemrushBot', 'Bytespider', 'facebookexternalhit', 'Slackbot', 'Twitterbot', 'LinkedInBot', 'WhatsApp', 'Discordbot', 'curl/', 'Wget/', 'python-requests'];
+        foreach ($bots as $b) {
+            if (stripos($ua, $b) !== false) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Handle 1x1 open tracking pixel request.
      */
     public function open() {
@@ -16,7 +32,7 @@ class CampaignTrackingController extends Controller {
         $ip = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
         $userAgent = $_SERVER['HTTP_USER_AGENT'] ?? '';
 
-        if (!empty($token)) {
+        if (!empty($token) && !self::isKnownBotUserAgent($userAgent)) {
             try {
                 $tokenData = UnsubscribeService::verifyToken($token);
                 $db = Database::getInstance()->getConnection();
@@ -34,18 +50,20 @@ class CampaignTrackingController extends Controller {
                 $contactId = $recip ? (int)$recip->contact_id : (int)($tokenData['contact_id'] ?? 0);
 
                 if ($campId > 0 && $recipId > 0) {
-                    $isFirstOpen = ((int)($recip->open_count ?? 0) === 0);
                     $isMpp = TrackingService::isAppleMpp($userAgent);
 
-                    // Update recipient record
-                    $uStmt = $db->prepare("UPDATE campaign_recipients 
-                                           SET open_count = open_count + 1, 
-                                               opened_at = COALESCE(opened_at, {$nowSql}) 
-                                           WHERE recipient_id = :rid");
-                    $uStmt->execute([':rid' => $recipId]);
+                    // Atomic first-open gate prevents race-condition double counting on simultaneous proxy hits
+                    $firstStmt = $db->prepare("UPDATE campaign_recipients 
+                                               SET open_count = 1, 
+                                                   opened_at = COALESCE(opened_at, {$nowSql}) 
+                                               WHERE recipient_id = :rid AND (open_count = 0 OR open_count IS NULL)");
+                    $firstStmt->execute([':rid' => $recipId]);
+                    $isFirstOpen = ($firstStmt->rowCount() > 0);
 
-                    // Update campaign unique opens if first open
-                    if ($isFirstOpen) {
+                    if (!$isFirstOpen) {
+                        $db->prepare('UPDATE campaign_recipients SET open_count = open_count + 1 WHERE recipient_id = :rid')
+                           ->execute([':rid' => $recipId]);
+                    } else {
                         $cStmt = $db->prepare('UPDATE campaigns_broadcast SET opened_count = opened_count + 1 WHERE campaign_id = :cid');
                         $cStmt->execute([':cid' => $campId]);
                     }
@@ -120,17 +138,18 @@ class CampaignTrackingController extends Controller {
                 $contactId = $recip ? (int)$recip->contact_id : (int)($tokenData['contact_id'] ?? 0);
 
                 if ($campId > 0 && $recipId > 0) {
-                    $isFirstClick = ((int)($recip->click_count ?? 0) === 0);
+                    // Atomic first-click gate prevents concurrent duplicate increments on campaigns_broadcast.clicked_count
+                    $firstStmt = $db->prepare("UPDATE campaign_recipients 
+                                               SET click_count = 1, 
+                                                   clicked_at = COALESCE(clicked_at, {$nowSql}) 
+                                               WHERE recipient_id = :rid AND (click_count = 0 OR click_count IS NULL)");
+                    $firstStmt->execute([':rid' => $recipId]);
+                    $isFirstClick = ($firstStmt->rowCount() > 0);
 
-                    // Update recipient record
-                    $uStmt = $db->prepare("UPDATE campaign_recipients 
-                                           SET click_count = click_count + 1, 
-                                               clicked_at = COALESCE(clicked_at, {$nowSql}) 
-                                           WHERE recipient_id = :rid");
-                    $uStmt->execute([':rid' => $recipId]);
-
-                    // Update campaign unique clicks if first click
-                    if ($isFirstClick) {
+                    if (!$isFirstClick) {
+                        $db->prepare('UPDATE campaign_recipients SET click_count = click_count + 1 WHERE recipient_id = :rid')
+                           ->execute([':rid' => $recipId]);
+                    } else {
                         $cStmt = $db->prepare('UPDATE campaigns_broadcast SET clicked_count = clicked_count + 1 WHERE campaign_id = :cid');
                         $cStmt->execute([':cid' => $campId]);
                     }

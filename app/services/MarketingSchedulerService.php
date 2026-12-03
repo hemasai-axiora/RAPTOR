@@ -298,6 +298,12 @@ class MarketingSchedulerService {
                 $totalDelivered = (int)$campRow['delivered_count'];
                 $totalBounced = (int)$campRow['bounced_count'];
             }
+            if (class_exists('CampaignBroadcast') && method_exists('CampaignBroadcast', 'getReconciledTotals')) {
+                $reconciled = CampaignBroadcast::getReconciledTotals($db, ($campaignId !== null && $campaignId > 0) ? (int)$campaignId : null);
+                $totalSent = (int)($reconciled['sent'] ?? $totalSent);
+                $totalDelivered = (int)($reconciled['delivered'] ?? $totalDelivered);
+                $totalBounced = (int)($reconciled['bounced'] ?? $totalBounced);
+            }
         } catch (Throwable $e) {}
 
         try {

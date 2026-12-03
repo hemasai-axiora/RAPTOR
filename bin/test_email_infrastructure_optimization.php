@@ -1231,6 +1231,72 @@ assertOpt(
     'MarketingSchedulerService::getGlobalMonitoringData includes active_campaigns summary for header pacing label'
 );
 
+echo "[22/22] Testing Next-Mail Queue Lookup & Reconciled Sent/Delivered/Opens/Clicks Accuracy...\n";
+assertOpt(
+    !empty($primaryCard->next_recipient_email) && str_contains((string)$primaryCard->next_recipient_email, '@'),
+    'CampaignBroadcast::getAllCampaigns identifies the exact next_recipient_email going out in queue'
+);
+
+// Simulate drifted campaigns_broadcast row where queue/recipients prove exact counts & delivered_count=0 (no SNS webhook)
+$driftCampId = $bModel->saveCampaign([
+    'name' => 'Metric Drift Verification',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'news@optin.axiora.test',
+    'list_id' => $optinListId,
+    'subject_a' => 'Reconcile Stats Test',
+    'html_content' => '<p>Hello team, checking reconciled metrics accuracy.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$bModel->launchCampaign($driftCampId, 1);
+$db->exec("UPDATE campaign_email_queue SET status = 'sent', dispatched_at = datetime('now', '-1 minute') WHERE campaign_id = {$driftCampId}");
+$db->exec("UPDATE campaign_recipients SET status = 'sent', sent_at = datetime('now', '-1 minute'), open_count = 0, click_count = 0 WHERE campaign_id = {$driftCampId}");
+// Mark only 1 of the 2 recipients opened and clicked, while corrupting campaigns_broadcast counters intentionally
+$firstDriftRecipId = (int)$db->query("SELECT recipient_id FROM campaign_recipients WHERE campaign_id = {$driftCampId} ORDER BY recipient_id ASC LIMIT 1")->fetchColumn();
+$db->exec("UPDATE campaign_recipients SET open_count = 3, opened_at = datetime('now'), click_count = 2, clicked_at = datetime('now') WHERE recipient_id = {$firstDriftRecipId}");
+$db->exec("UPDATE campaigns_broadcast SET sent_count = 99, delivered_count = 0, open_count = 88, click_count = 0, bounced_count = 0 WHERE campaign_id = {$driftCampId}");
+
+$reconciledList = $bModel->getAllCampaigns([], 50, 0);
+$driftCard = null;
+foreach ($reconciledList as $cand) {
+    if ((int)$cand->campaign_id === $driftCampId) {
+        $driftCard = $cand;
+        break;
+    }
+}
+assertOpt(
+    $driftCard
+    && (int)$driftCard->sent_count === 2
+    && (int)$driftCard->delivered_count === 2
+    && (int)$driftCard->opened_count === 1
+    && (int)$driftCard->clicked_count === 1
+    && (float)$driftCard->open_rate === 50.0
+    && (float)$driftCard->click_rate === 50.0,
+    'CampaignBroadcast::getAllCampaigns reconciles Sent (2), Delivered (2), Unique Opens (1), Unique Clicks (1), Open Rate (50%), Click Rate (50%)'
+);
+
+$driftAnalytics = CampaignAnalyticsService::getSummaryMetrics($driftCampId);
+assertOpt(
+    $driftAnalytics['sent'] === 2
+    && $driftAnalytics['delivered'] === 2
+    && $driftAnalytics['opened'] === 1
+    && $driftAnalytics['clicked'] === 1,
+    'CampaignAnalyticsService::getSummaryMetrics matches exact reconciled Sent/Delivered/Opens/Clicks'
+);
+
+if (!class_exists('Controller')) {
+    require_once __DIR__ . '/../app/core/Controller.php';
+}
+require_once __DIR__ . '/../app/controllers/CampaignTrackingController.php';
+$trkReflect = new ReflectionClass('CampaignTrackingController');
+$botCheck = $trkReflect->getMethod('isKnownBotUserAgent');
+$botCheck->setAccessible(true);
+assertOpt(
+    $botCheck->invoke(null, 'Googlebot/2.1 (+http://www.google.com/bot.html)') === true
+    && $botCheck->invoke(null, 'Mozilla/5.0 (Windows NT 10.0) GoogleImageProxy') === false,
+    'CampaignTrackingController filters crawler bots while preserving real GmailImageProxy opens'
+);
+
 echo "\n====================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";

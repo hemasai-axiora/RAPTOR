@@ -163,7 +163,7 @@ $stats = $stats ?? [
                 </div>
                 <div class="col-6 col-sm-4 col-md-2">
                     <div class="p-2.5 rounded-3 bg-light">
-                        <span class="text-secondary small d-block">Delivered (Confirmed)</span>
+                        <span class="text-secondary small d-block">Emails Delivered</span>
                         <span class="fw-bold fs-5 text-success"><?php echo number_format($monitoring['emails_delivered'] ?? 0); ?></span>
                     </div>
                 </div>
@@ -420,8 +420,11 @@ $stats = $stats ?? [
                 $delivered = (int)$c->delivered_count;
                 $opened = (int)$c->opened_count;
                 $clicked = (int)$c->clicked_count;
-                $openRate = $sent > 0 ? round(($opened / $sent) * 100, 1) : 0;
-                $clickRate = $opened > 0 ? round(($clicked / $opened) * 100, 1) : 0;
+                $rateBase = $delivered > 0 ? $delivered : $sent;
+                $openRate = isset($c->open_rate) ? (float)$c->open_rate : ($rateBase > 0 ? min(100.0, round(($opened / $rateBase) * 100, 1)) : 0.0);
+                $clickRate = isset($c->click_rate) ? (float)$c->click_rate : ($rateBase > 0 ? min(100.0, round(($clicked / $rateBase) * 100, 1)) : 0.0);
+                $deliverySource = (string)($c->delivery_source ?? 'none');
+                $nextRecipEmail = (string)($c->next_recipient_email ?? '');
 
                 // Status styling
                 $statusConfig = match ($c->status) {
@@ -491,8 +494,17 @@ $stats = $stats ?? [
                                           data-pending="<?php echo $campPending; ?>"
                                           data-sender="<?php echo htmlspecialchars($campSender); ?>"
                                           title="Active Sender: <?php echo htmlspecialchars($campSender); ?> | <?php echo $campPending; ?> pending in queue">
-                                        <i class="fa-solid fa-bolt me-1"></i>Slot Ready &bull; <?php echo htmlspecialchars($campSender); ?> (<?php echo number_format($campPending); ?> left)
+                                        <i class="fa-solid fa-bolt me-1"></i>Slot Ready &mdash; Dispatching &bull; <?php echo htmlspecialchars($campSender); ?> (<?php echo number_format($campPending); ?> left)
                                     </span>
+                                <?php endif; ?>
+                                <?php if ($campPending > 0 || $sent > 0): ?>
+                                    <button type="button"
+                                            class="btn btn-sm btn-outline-primary rounded-pill px-3 py-1 fw-semibold btn-view-campaign-queue"
+                                            data-campaign-id="<?php echo (int)$c->campaign_id; ?>"
+                                            data-campaign-name="<?php echo htmlspecialchars($c->name); ?>"
+                                            title="<?php echo $nextRecipEmail !== '' ? ('Next going to: ' . htmlspecialchars($nextRecipEmail)) : 'View queue & upcoming recipients'; ?>">
+                                        <i class="fa-solid fa-eye me-1"></i>View
+                                    </button>
                                 <?php endif; ?>
                             <?php endif; ?>
 
@@ -514,6 +526,14 @@ $stats = $stats ?? [
                                         <a class="dropdown-item small" href="index.php?route=email_campaigns/analytics&campaign_id=<?php echo $c->campaign_id; ?>">
                                             <i class="fa-solid fa-chart-line me-2 text-info"></i>Detailed Analytics
                                         </a>
+                                    </li>
+                                    <li>
+                                        <button type="button"
+                                                class="dropdown-item small btn-view-campaign-queue"
+                                                data-campaign-id="<?php echo (int)$c->campaign_id; ?>"
+                                                data-campaign-name="<?php echo htmlspecialchars($c->name); ?>">
+                                            <i class="fa-solid fa-eye me-2 text-primary"></i>View Queue &amp; Next Mail
+                                        </button>
                                     </li>
                                     <?php if ($c->status === 'draft' || $c->status === 'failed' || ($c->status === 'completed' && $sent === 0)): ?>
                                         <li>
@@ -587,7 +607,7 @@ $stats = $stats ?? [
                             <span class="text-secondary small d-block">Sent</span>
                             <span class="fw-bold fs-5 text-dark"><?php echo number_format($sent); ?></span>
                         </div>
-                        <div class="col-6 col-sm-4 col-md-2">
+                        <div class="col-6 col-sm-4 col-md-2" title="<?php echo $deliverySource === 'webhook_confirmed' ? 'Confirmed by provider delivery webhook' : ($deliverySource === 'smtp_accepted' ? 'Accepted for delivery via SMTP (Sent minus Bounced)' : 'No deliveries yet'); ?>">
                             <span class="text-secondary small d-block">Delivered</span>
                             <span class="fw-bold fs-5 text-success"><?php echo number_format($delivered); ?></span>
                         </div>
@@ -630,7 +650,13 @@ $stats = $stats ?? [
                                 <i class="fa-regular fa-paper-plane me-1"></i><?php echo number_format($c->total_recipients); ?> Recipients
                             </span>
 
-                            <?php if ($c->pre_send_checklist_passed): ?>
+                            <?php if ($nextRecipEmail !== '' && in_array($c->status ?? '', ['sending', 'queued'], true)): ?>
+                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle rounded-pill px-3 py-1 small">
+                                <i class="fa-solid fa-forward-step me-1"></i>Next Going: <strong class="font-monospace"><?php echo htmlspecialchars($nextRecipEmail); ?></strong>
+                            </span>
+                        <?php endif; ?>
+
+                        <?php if ($c->pre_send_checklist_passed): ?>
                                 <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-2 py-1 small">
                                     <i class="fa-solid fa-shield-check me-1"></i>Checklist Passed
                                 </span>
@@ -701,6 +727,120 @@ $stats = $stats ?? [
     }
 </style>
 
+<!-- Live Campaign Queue & Next Mail Modal -->
+<div class="modal fade" id="campaignQueueModal" tabindex="-1" aria-labelledby="campaignQueueModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <div class="modal-header bg-white border-bottom py-3">
+                <div>
+                    <h5 class="modal-title fw-bold mb-0" id="campaignQueueModalLabel">
+                        <i class="fa-solid fa-paper-plane text-primary me-2"></i><span id="qm-campaign-name">Campaign Queue</span>
+                    </h5>
+                    <small class="text-secondary" id="qm-subtitle">Loading live dispatch queue...</small>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3" id="qm-refresh-btn">
+                        <i class="fa-solid fa-arrows-rotate me-1"></i>Refresh
+                    </button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+            </div>
+            <div class="modal-body p-4 bg-light">
+                <div id="qm-loading" class="text-center py-5 text-muted">
+                    <div class="spinner-border text-primary mb-2" role="status"></div>
+                    <div class="small">Fetching next mail &amp; queue status...</div>
+                </div>
+                <div id="qm-error" class="alert alert-danger d-none mb-3"></div>
+                <div id="qm-content" class="d-none">
+                    <!-- Highlighted Next Mail Card -->
+                    <div class="card border-0 shadow-sm rounded-3 mb-4 border-start border-4 border-success" id="qm-next-card">
+                        <div class="card-body p-3">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                                <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-1 fw-semibold">
+                                    <i class="fa-solid fa-forward-step me-1"></i>Next Mail Going Out
+                                </span>
+                                <span class="badge bg-warning-subtle text-warning border border-warning-subtle rounded-pill px-3 py-1 fw-semibold" id="qm-next-timing">--</span>
+                            </div>
+                            <div id="qm-next-body"></div>
+                        </div>
+                    </div>
+
+                    <!-- Summary Counts -->
+                    <div class="row g-2 mb-4 text-center">
+                        <div class="col-6 col-md-3">
+                            <div class="bg-white rounded-3 p-2 border">
+                                <span class="text-muted small d-block">Pending</span>
+                                <strong class="fs-5 text-warning" id="qm-cnt-pending">0</strong>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="bg-white rounded-3 p-2 border">
+                                <span class="text-muted small d-block">Processing</span>
+                                <strong class="fs-5 text-info" id="qm-cnt-processing">0</strong>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="bg-white rounded-3 p-2 border">
+                                <span class="text-muted small d-block">Sent</span>
+                                <strong class="fs-5 text-success" id="qm-cnt-sent">0</strong>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="bg-white rounded-3 p-2 border">
+                                <span class="text-muted small d-block">Failed</span>
+                                <strong class="fs-5 text-danger" id="qm-cnt-failed">0</strong>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Upcoming Queue Table -->
+                    <div class="card border-0 shadow-sm rounded-3 mb-4">
+                        <div class="card-header bg-white py-2.5 d-flex justify-content-between align-items-center">
+                            <span class="fw-bold small text-dark"><i class="fa-regular fa-clock text-warning me-1"></i>Upcoming Queue (Next 25 Recipients)</span>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-hover align-middle mb-0" style="font-size: 0.82rem;">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>#</th>
+                                        <th>Recipient Email</th>
+                                        <th>Contact Name</th>
+                                        <th>Sending From</th>
+                                        <th>Scheduled (UTC)</th>
+                                        <th>Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="qm-upcoming-tbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Recently Sent Table -->
+                    <div class="card border-0 shadow-sm rounded-3">
+                        <div class="card-header bg-white py-2.5 d-flex justify-content-between align-items-center">
+                            <span class="fw-bold small text-dark"><i class="fa-solid fa-check-double text-success me-1"></i>Recently Dispatched (Last 15)</span>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-hover align-middle mb-0" style="font-size: 0.82rem;">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Recipient Email</th>
+                                        <th>Sending From</th>
+                                        <th>Dispatched (UTC)</th>
+                                        <th>Status</th>
+                                        <th>Engagement</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="qm-recent-tbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const pill = document.getElementById('pacing-status-pill');
@@ -713,45 +853,181 @@ document.addEventListener('DOMContentLoaded', function() {
 
     const hasActiveCountdowns = (pill && globalPending > 0 && globalRemaining > 0) ||
         campPills.some(el => parseInt(el.getAttribute('data-remaining') || '0', 10) > 0);
-    if (!hasActiveCountdowns) return;
 
-    let reloadScheduled = false;
-    setInterval(function() {
-        if (pill && globalPending > 0 && globalRemaining > 0) {
-            globalRemaining--;
-            if (secVal) secVal.textContent = globalRemaining;
-            if (globalRemaining === 0) {
-                pill.className = 'badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-1.5 fw-semibold';
-                pill.innerHTML = '<i class="fa-solid fa-bolt me-1"></i>Slot Ready — Dispatching...' +
-                    (activeNames ? ' &bull; <span class="text-dark">' + activeNames.replace(/[<>&"]/g, '') + '</span>' : '');
-                if (!reloadScheduled) {
-                    reloadScheduled = true;
-                    setTimeout(function() { window.location.reload(); }, 4000);
-                }
-            }
-        }
-
-        campPills.forEach(function(cp) {
-            let rem = parseInt(cp.getAttribute('data-remaining') || '0', 10);
-            if (rem > 0) {
-                rem--;
-                cp.setAttribute('data-remaining', String(rem));
-                const secSpan = cp.querySelector('.campaign-pacing-sec');
-                if (secSpan) secSpan.textContent = rem;
-                if (rem === 0) {
-                    const sender = (cp.getAttribute('data-sender') || '').replace(/[<>&"]/g, '');
-                    const pend = parseInt(cp.getAttribute('data-pending') || '0', 10);
-                    cp.className = 'badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-2 fw-semibold campaign-pacing-pill';
-                    cp.innerHTML = '<i class="fa-solid fa-bolt me-1"></i>Slot Ready — Dispatching' +
-                        (sender ? ' &bull; ' + sender : '') +
-                        (pend > 0 ? ' (' + pend.toLocaleString() + ' left)' : '');
+    if (hasActiveCountdowns) {
+        let reloadScheduled = false;
+        setInterval(function() {
+            if (pill && globalPending > 0 && globalRemaining > 0) {
+                globalRemaining--;
+                if (secVal) secVal.textContent = globalRemaining;
+                if (globalRemaining === 0) {
+                    pill.className = 'badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-1.5 fw-semibold';
+                    pill.innerHTML = '<i class="fa-solid fa-bolt me-1"></i>Slot Ready — Dispatching...' +
+                        (activeNames ? ' &bull; <span class="text-dark">' + activeNames.replace(/[<>&"]/g, '') + '</span>' : '');
                     if (!reloadScheduled) {
                         reloadScheduled = true;
                         setTimeout(function() { window.location.reload(); }, 4000);
                     }
                 }
             }
+
+            campPills.forEach(function(cp) {
+                let rem = parseInt(cp.getAttribute('data-remaining') || '0', 10);
+                if (rem > 0) {
+                    rem--;
+                    cp.setAttribute('data-remaining', String(rem));
+                    const secSpan = cp.querySelector('.campaign-pacing-sec');
+                    if (secSpan) secSpan.textContent = rem;
+                    if (rem === 0) {
+                        const sender = (cp.getAttribute('data-sender') || '').replace(/[<>&"]/g, '');
+                        const pend = parseInt(cp.getAttribute('data-pending') || '0', 10);
+                        cp.className = 'badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-2 fw-semibold campaign-pacing-pill';
+                        cp.innerHTML = '<i class="fa-solid fa-bolt me-1"></i>Slot Ready — Dispatching' +
+                            (sender ? ' &bull; ' + sender : '') +
+                            (pend > 0 ? ' (' + pend.toLocaleString() + ' left)' : '');
+                        if (!reloadScheduled) {
+                            reloadScheduled = true;
+                            setTimeout(function() { window.location.reload(); }, 4000);
+                        }
+                    }
+                }
+            });
+        }, 1000);
+    }
+
+    // Live Campaign Queue & Next Mail Modal Inspector
+    const modalEl = document.getElementById('campaignQueueModal');
+    const modalObj = modalEl && window.bootstrap ? new bootstrap.Modal(modalEl) : null;
+    let activeModalCampaignId = 0;
+
+    function escHtml(str) {
+        return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function loadCampaignQueuePreview(campaignId, campaignName) {
+        if (!campaignId) return;
+        activeModalCampaignId = campaignId;
+        document.getElementById('qm-campaign-name').textContent = campaignName || ('Campaign #' + campaignId);
+        document.getElementById('qm-subtitle').textContent = 'Inspecting next outgoing mail and live queue';
+        document.getElementById('qm-loading').classList.remove('d-none');
+        document.getElementById('qm-content').classList.add('d-none');
+        document.getElementById('qm-error').classList.add('d-none');
+        if (modalObj) modalObj.show();
+
+        fetch('index.php?route=email_campaigns/campaignQueuePreview&id=' + encodeURIComponent(campaignId))
+            .then(r => r.json())
+            .then(res => {
+                document.getElementById('qm-loading').classList.add('d-none');
+                if (!res || !res.success) {
+                    const errEl = document.getElementById('qm-error');
+                    errEl.textContent = (res && res.error) ? res.error : 'Unable to load queue details.';
+                    errEl.classList.remove('d-none');
+                    return;
+                }
+
+                const c = res.campaign || {};
+                const cnt = res.counts || {};
+                document.getElementById('qm-cnt-pending').textContent = (cnt.pending || 0).toLocaleString();
+                document.getElementById('qm-cnt-processing').textContent = (cnt.processing || 0).toLocaleString();
+                document.getElementById('qm-cnt-sent').textContent = (cnt.sent || 0).toLocaleString();
+                document.getElementById('qm-cnt-failed').textContent = (cnt.failed || 0).toLocaleString();
+                document.getElementById('qm-subtitle').textContent =
+                    'Status: ' + (c.status || '').toUpperCase() +
+                    (c.active_sender_email ? ' • Active Sender: ' + c.active_sender_email : '');
+
+                const next = res.next_item;
+                const timingEl = document.getElementById('qm-next-timing');
+                const nextBodyEl = document.getElementById('qm-next-body');
+                if (next) {
+                    const rem = parseInt(c.pacing_remaining_seconds || 0, 10);
+                    timingEl.className = rem > 0
+                        ? 'badge bg-warning-subtle text-warning border border-warning-subtle rounded-pill px-3 py-1 fw-semibold'
+                        : 'badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-1 fw-semibold';
+                    timingEl.textContent = rem > 0 ? ('Dispatching in ' + rem + 's') : 'Slot Ready — Going Next';
+
+                    nextBodyEl.innerHTML =
+                        '<div class="row g-2 small">' +
+                            '<div class="col-md-5"><span class="text-muted d-block">Next Recipient</span><strong class="font-monospace fs-6 text-dark">' + escHtml(next.recipient_email) + '</strong>' +
+                                (next.recipient_name ? ' <span class="text-secondary">(' + escHtml(next.recipient_name) + ')</span>' : '') + '</div>' +
+                            '<div class="col-md-4"><span class="text-muted d-block">Subject</span><span class="fw-semibold text-dark">' + escHtml(next.subject) + '</span></div>' +
+                            '<div class="col-md-3"><span class="text-muted d-block">Sender &amp; Scheduled (UTC)</span><span class="font-monospace text-dark">' + escHtml(next.sender_email) + '</span><br><span class="text-muted">' + escHtml(next.scheduled_at) + ' UTC</span></div>' +
+                        '</div>';
+                } else {
+                    timingEl.className = 'badge bg-secondary-subtle text-secondary rounded-pill px-3 py-1 fw-semibold';
+                    timingEl.textContent = 'No Pending Mails';
+                    nextBodyEl.innerHTML = '<div class="text-muted small">All queued recipients have finished or campaign is paused/idle.</div>';
+                }
+
+                const upTbody = document.getElementById('qm-upcoming-tbody');
+                const upcoming = res.upcoming || [];
+                if (upcoming.length === 0) {
+                    upTbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">No pending emails in queue.</td></tr>';
+                } else {
+                    upTbody.innerHTML = upcoming.map(function(row, idx) {
+                        const badgeCls = row.status === 'processing' ? 'info' : 'warning';
+                        const nextTag = idx === 0 ? ' <span class="badge bg-success-subtle text-success ms-1">NEXT</span>' : '';
+                        return '<tr>' +
+                            '<td class="text-muted">' + (idx + 1) + '</td>' +
+                            '<td class="font-monospace fw-semibold">' + escHtml(row.recipient_email) + nextTag + '</td>' +
+                            '<td>' + escHtml(row.recipient_name || '-') + '</td>' +
+                            '<td class="font-monospace">' + escHtml(row.sender_email) + '</td>' +
+                            '<td>' + escHtml(row.scheduled_at) + '</td>' +
+                            '<td><span class="badge bg-' + badgeCls + '-subtle text-' + badgeCls + ' rounded-pill px-2">' + escHtml(row.status) + '</span></td>' +
+                        '</tr>';
+                    }).join('');
+                }
+
+                const recTbody = document.getElementById('qm-recent-tbody');
+                const recent = res.recent_sent || [];
+                if (recent.length === 0) {
+                    recTbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">No sent logs yet for this campaign.</td></tr>';
+                } else {
+                    recTbody.innerHTML = recent.map(function(row) {
+                        const stCls = row.status === 'sent' ? 'success' : 'danger';
+                        const eng = (row.open_count > 0 || row.click_count > 0)
+                            ? ('<span class="text-primary">' + row.open_count + ' opens</span> &bull; <span class="text-info">' + row.click_count + ' clicks</span>')
+                            : '<span class="text-muted">Not opened yet</span>';
+                        return '<tr>' +
+                            '<td class="font-monospace">' + escHtml(row.recipient_email) + '</td>' +
+                            '<td class="font-monospace">' + escHtml(row.sender_email) + '</td>' +
+                            '<td>' + escHtml(row.dispatched_at || row.scheduled_at) + '</td>' +
+                            '<td><span class="badge bg-' + stCls + '-subtle text-' + stCls + ' rounded-pill px-2">' + escHtml(row.status) + '</span>' +
+                                (row.last_error ? '<div class="text-danger small text-truncate" style="max-width:180px;" title="' + escHtml(row.last_error) + '">' + escHtml(row.last_error) + '</div>' : '') + '</td>' +
+                            '<td>' + eng + '</td>' +
+                        '</tr>';
+                    }).join('');
+                }
+
+                document.getElementById('qm-content').classList.remove('d-none');
+            })
+            .catch(function() {
+                document.getElementById('qm-loading').classList.add('d-none');
+                const errEl = document.getElementById('qm-error');
+                errEl.textContent = 'Network error loading live queue preview.';
+                errEl.classList.remove('d-none');
+            });
+    }
+
+    document.addEventListener('click', function(e) {
+        const btn = e.target.closest('.btn-view-campaign-queue');
+        if (btn) {
+            loadCampaignQueuePreview(
+                btn.getAttribute('data-campaign-id'),
+                btn.getAttribute('data-campaign-name')
+            );
+        }
+    });
+
+    const refreshBtn = document.getElementById('qm-refresh-btn');
+    if (refreshBtn) {
+        refreshBtn.addEventListener('click', function() {
+            if (activeModalCampaignId) {
+                loadCampaignQueuePreview(
+                    activeModalCampaignId,
+                    document.getElementById('qm-campaign-name').textContent
+                );
+            }
         });
-    }, 1000);
+    }
 });
 </script>

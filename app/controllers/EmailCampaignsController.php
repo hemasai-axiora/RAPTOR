@@ -538,6 +538,161 @@ class EmailCampaignsController extends Controller {
         $this->viewWithLayout('email_campaigns/campaigns/index', 'main', $data);
     }
 
+    /**
+     * Live AJAX Endpoint: Inspect Next Mail Going Out, Upcoming Queue, and Recently Sent Mails for a Campaign.
+     */
+    public function campaignQueuePreview() {
+        header('Content-Type: application/json');
+        $campaignId = (int)($_GET['id'] ?? 0);
+        if ($campaignId <= 0) {
+            echo json_encode(['success' => false, 'error' => 'Invalid campaign ID']);
+            exit();
+        }
+
+        $campaign = $this->campaignModel->getById($campaignId);
+        if (!$campaign) {
+            echo json_encode(['success' => false, 'error' => 'Campaign not found']);
+            exit();
+        }
+
+        try {
+            $db = Database::getInstance()->getConnection();
+
+            $upStmt = $db->prepare("
+                SELECT q.queue_id,
+                       q.status,
+                       q.attempts,
+                       q.scheduled_at,
+                       q.assigned_from_email,
+                       r.email AS recipient_email,
+                       r.subject_variant,
+                       cnt.first_name,
+                       cnt.last_name,
+                       cnt.company_name
+                FROM campaign_email_queue q
+                JOIN campaign_recipients r ON q.recipient_id = r.recipient_id
+                LEFT JOIN campaign_contacts cnt ON r.contact_id = cnt.contact_id
+                WHERE q.campaign_id = :cid
+                  AND q.status IN ('processing', 'pending')
+                ORDER BY CASE WHEN q.status = 'processing' THEN 0 ELSE 1 END ASC,
+                         q.priority ASC,
+                         q.scheduled_at ASC,
+                         q.queue_id ASC
+                LIMIT 25
+            ");
+            $upStmt->execute([':cid' => $campaignId]);
+            $upcomingRaw = $upStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+            $sentStmt = $db->prepare("
+                SELECT q.queue_id,
+                       q.status,
+                       q.attempts,
+                       q.dispatched_at,
+                       q.scheduled_at,
+                       q.assigned_from_email,
+                       q.provider_response,
+                       q.last_error,
+                       r.email AS recipient_email,
+                       r.open_count,
+                       r.click_count,
+                       cnt.first_name,
+                       cnt.last_name
+                FROM campaign_email_queue q
+                JOIN campaign_recipients r ON q.recipient_id = r.recipient_id
+                LEFT JOIN campaign_contacts cnt ON r.contact_id = cnt.contact_id
+                WHERE q.campaign_id = :cid
+                  AND q.status IN ('sent', 'failed')
+                ORDER BY COALESCE(q.dispatched_at, q.scheduled_at) DESC, q.queue_id DESC
+                LIMIT 15
+            ");
+            $sentStmt->execute([':cid' => $campaignId]);
+            $recentRaw = $sentStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+            $cntStmt = $db->prepare("
+                SELECT SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending_cnt,
+                       SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END) AS processing_cnt,
+                       SUM(CASE WHEN status = 'sent' THEN 1 ELSE 0 END) AS sent_cnt,
+                       SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed_cnt
+                FROM campaign_email_queue
+                WHERE campaign_id = :cid
+            ");
+            $cntStmt->execute([':cid' => $campaignId]);
+            $counts = $cntStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+
+            $formatRow = static function (array $r) use ($campaign): array {
+                $name = trim((string)($r['first_name'] ?? '') . ' ' . (string)($r['last_name'] ?? ''));
+                $variant = strtoupper(trim((string)($r['subject_variant'] ?? 'A')));
+                $subject = ($variant === 'B' && !empty($campaign->subject_b))
+                    ? (string)$campaign->subject_b
+                    : (string)($campaign->subject_a ?? '');
+                $sender = trim((string)($r['assigned_from_email'] ?? '')) ?: (string)($campaign->from_email ?? '');
+                return [
+                    'queue_id' => (int)$r['queue_id'],
+                    'recipient_email' => (string)$r['recipient_email'],
+                    'recipient_name' => $name,
+                    'company_name' => (string)($r['company_name'] ?? ''),
+                    'sender_email' => strtolower($sender),
+                    'subject' => $subject,
+                    'subject_variant' => $variant,
+                    'status' => (string)$r['status'],
+                    'attempts' => (int)($r['attempts'] ?? 0),
+                    'scheduled_at' => (string)($r['scheduled_at'] ?? ''),
+                    'dispatched_at' => (string)($r['dispatched_at'] ?? ''),
+                    'provider_response' => (string)($r['provider_response'] ?? ''),
+                    'last_error' => (string)($r['last_error'] ?? ''),
+                    'open_count' => (int)($r['open_count'] ?? 0),
+                    'click_count' => (int)($r['click_count'] ?? 0),
+                ];
+            };
+
+            $upcoming = array_map($formatRow, $upcomingRaw);
+            $recentSent = array_map($formatRow, $recentRaw);
+            $nextItem = $upcoming[0] ?? null;
+
+            $remainingSeconds = 0;
+            $activeSender = $nextItem ? $nextItem['sender_email'] : strtolower(trim((string)($campaign->from_email ?? '')));
+            if (class_exists('MarketingSchedulerService') && in_array($campaign->status ?? '', ['sending', 'queued'], true)) {
+                $dom = MarketingSchedulerService::normalizeDomain($activeSender);
+                $cat = trim((string)($campaign->campaign_category ?? 'cold_outreach')) ?: 'cold_outreach';
+                $spacing = (int)($campaign->send_interval_seconds ?? MarketingSchedulerService::GLOBAL_INTERVAL_SECONDS);
+                $senderRem = ($activeSender !== '' || $dom !== '')
+                    ? MarketingSchedulerService::getSecondsUntilNextSenderDispatch($activeSender, $dom, $spacing, $db, $cat)
+                    : MarketingSchedulerService::getSecondsUntilNextDispatch($db);
+                $schedWait = 0;
+                if ($nextItem && !empty($nextItem['scheduled_at'])) {
+                    $ts = strtotime($nextItem['scheduled_at'] . ' UTC') ?: strtotime($nextItem['scheduled_at']);
+                    if ($ts && $ts > time()) {
+                        $schedWait = $ts - time();
+                    }
+                }
+                $remainingSeconds = max($senderRem, $schedWait);
+            }
+
+            echo json_encode([
+                'success' => true,
+                'campaign' => [
+                    'campaign_id' => (int)$campaign->campaign_id,
+                    'name' => (string)$campaign->name,
+                    'status' => (string)$campaign->status,
+                    'active_sender_email' => $activeSender,
+                    'pacing_remaining_seconds' => $remainingSeconds,
+                ],
+                'counts' => [
+                    'pending' => (int)($counts['pending_cnt'] ?? 0),
+                    'processing' => (int)($counts['processing_cnt'] ?? 0),
+                    'sent' => (int)($counts['sent_cnt'] ?? 0),
+                    'failed' => (int)($counts['failed_cnt'] ?? 0),
+                ],
+                'next_item' => $nextItem,
+                'upcoming' => $upcoming,
+                'recent_sent' => $recentSent,
+            ]);
+        } catch (Throwable $e) {
+            echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+        }
+        exit();
+    }
+
     public function campaignCreate() {
         $lists = $this->listModel->getAllLists();
         $segments = $this->segmentModel->getAllSegments();

@@ -17,26 +17,37 @@ class CampaignAnalyticsService {
         $db = Database::getInstance()->getConnection();
         $where = ($campaignId > 0) ? 'WHERE campaign_id = ' . (int)$campaignId : '';
 
-        $sql = "SELECT 
-                    SUM(sent_count) as total_sent,
-                    SUM(delivered_count) as total_delivered,
-                    SUM(opened_count) as total_opened,
-                    SUM(clicked_count) as total_clicked,
-                    SUM(bounced_count) as total_bounced,
-                    SUM(complained_count) as total_complained,
-                    SUM(unsubscribed_count) as total_unsubscribed
-                FROM campaigns_broadcast {$where}";
+        if (class_exists('CampaignBroadcast') && method_exists('CampaignBroadcast', 'getReconciledTotals')) {
+            $totals = CampaignBroadcast::getReconciledTotals($db, ($campaignId > 0 ? (int)$campaignId : null));
+            $sent = (int)($totals['sent'] ?? 0);
+            $delivered = (int)($totals['delivered'] ?? 0);
+            $opened = (int)($totals['opened'] ?? 0);
+            $clicked = (int)($totals['clicked'] ?? 0);
+            $bounced = (int)($totals['bounced'] ?? 0);
+            $complained = (int)($totals['complained'] ?? 0);
+            $unsubscribed = (int)($totals['unsubscribed'] ?? 0);
+        } else {
+            $sql = "SELECT 
+                        SUM(sent_count) as total_sent,
+                        SUM(delivered_count) as total_delivered,
+                        SUM(opened_count) as total_opened,
+                        SUM(clicked_count) as total_clicked,
+                        SUM(bounced_count) as total_bounced,
+                        SUM(complained_count) as total_complained,
+                        SUM(unsubscribed_count) as total_unsubscribed
+                    FROM campaigns_broadcast {$where}";
 
-        $stmt = $db->query($sql);
-        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            $stmt = $db->query($sql);
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
 
-        $sent = (int)($row['total_sent'] ?? 0);
-        $delivered = (int)($row['total_delivered'] ?? 0);
-        $opened = (int)($row['total_opened'] ?? 0);
-        $clicked = (int)($row['total_clicked'] ?? 0);
-        $bounced = (int)($row['total_bounced'] ?? 0);
-        $complained = (int)($row['total_complained'] ?? 0);
-        $unsubscribed = (int)($row['total_unsubscribed'] ?? 0);
+            $sent = (int)($row['total_sent'] ?? 0);
+            $delivered = (int)($row['total_delivered'] ?? 0);
+            $opened = (int)($row['total_opened'] ?? 0);
+            $clicked = (int)($row['total_clicked'] ?? 0);
+            $bounced = (int)($row['total_bounced'] ?? 0);
+            $complained = (int)($row['total_complained'] ?? 0);
+            $unsubscribed = (int)($row['total_unsubscribed'] ?? 0);
+        }
 
         // Calculate ratios
         $deliveryRate = $sent > 0 ? round(($delivered / $sent) * 100, 2) : 0.0;
