@@ -76,8 +76,13 @@
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label small fw-semibold">From Email Address <span class="text-danger">*</span></label>
-                                <input type="email" name="from_email" id="from_email" class="form-control font-monospace" placeholder="contacts@axioraglobalsolutions.in" value="<?php echo htmlspecialchars((!empty($campaign->from_email) && $campaign->from_email !== 'noreply@axiora.in') ? $campaign->from_email : ($default_from_email ?? 'contacts@axioraglobalsolutions.in')); ?>" required>
-                                <div class="form-text small"><i class="fa-solid fa-circle-check text-success me-1"></i>Verified SES sender: <code>contacts@axioraglobalsolutions.in</code></div>
+                                <input type="email" name="from_email" id="from_email" list="pool-senders-datalist" class="form-control font-monospace" placeholder="contacts@axioraglobalsolutions.in" value="<?php echo htmlspecialchars((!empty($campaign->from_email) && $campaign->from_email !== 'noreply@axiora.in') ? $campaign->from_email : ($default_from_email ?? 'contacts@axioraglobalsolutions.in')); ?>" required>
+                                <datalist id="pool-senders-datalist">
+                                    <?php foreach (($sender_pool ?? []) as $sp): ?>
+                                        <option value="<?php echo htmlspecialchars($sp->from_email); ?>"><?php echo htmlspecialchars($sp->from_name . ' (' . $sp->from_email . ')'); ?></option>
+                                    <?php endforeach; ?>
+                                </datalist>
+                                <div class="form-text small"><i class="fa-solid fa-circle-check text-success me-1"></i>Pick any pool sender for parallel campaigns (e.g. <code>contacts@</code>, <code>grow@</code>).</div>
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label small fw-semibold">Reply-To Email <span class="text-success small fw-medium">(Customer Replies)</span></label>

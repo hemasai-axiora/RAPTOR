@@ -935,19 +935,28 @@ class CampaignBroadcast extends Model
                 } catch (Throwable $e) {}
             }
 
-            $domainBaseTime = [];
-            $domainCounters = [];
+            $senderBaseTime = [];
+            $senderCounters = [];
+            $hasSenderStateTable = class_exists('MarketingSchedulerService') && MarketingSchedulerService::hasSenderDispatchStateTable($db);
+            $fallbackSenderEmail = strtolower(trim((string)($camp->from_email ?? 'contacts@axioraglobalsolutions.in')));
+            $fallbackSenderDom   = strtolower(trim((string)substr(strrchr($fallbackSenderEmail, '@') ?: '', 1))) ?: 'axioraglobalsolutions.in';
+
             if ($isRotatingPool && class_exists('MarketingSchedulerService')) {
                 foreach ($senderPool as $sEntry) {
-                    $dName = $sEntry['domain_name'];
-                    if (!isset($domainBaseTime[$dName])) {
-                        $domainBaseTime[$dName] = MarketingSchedulerService::calculateNextAvailableSlotForDomain($dName, $campaignId, $pacingSeconds ?: 120, $db, $campaignCategory);
-                        $domainCounters[$dName] = 0;
+                    $sEmail = strtolower(trim((string)($sEntry['from_email'] ?? '')));
+                    $dName  = $sEntry['domain_name'];
+                    if (!isset($senderBaseTime[$sEmail])) {
+                        $senderBaseTime[$sEmail] = $hasSenderStateTable
+                            ? MarketingSchedulerService::calculateNextAvailableSlotForSender($sEmail, $dName, $campaignId, $pacingSeconds ?: 120, $db, $campaignCategory)
+                            : MarketingSchedulerService::calculateNextAvailableSlotForDomain($dName, $campaignId, $pacingSeconds ?: 120, $db, $campaignCategory);
+                        $senderCounters[$sEmail] = 0;
                     }
                 }
             } else {
                 $baseTimestamp = ($hasPacingCol && class_exists('MarketingSchedulerService'))
-                    ? MarketingSchedulerService::calculateNextAvailableSlot($campaignId, $db)
+                    ? ($hasSenderStateTable
+                        ? MarketingSchedulerService::calculateNextAvailableSlotForSender($fallbackSenderEmail, $fallbackSenderDom, $campaignId, $pacingSeconds ?: 120, $db, $campaignCategory)
+                        : MarketingSchedulerService::calculateNextAvailableSlot($campaignId, $db))
                     : time();
             }
 
@@ -955,6 +964,7 @@ class CampaignBroadcast extends Model
                 $cleanEmail = strtolower(trim($r->email));
                 $senderSlot = $senderPool[$idx % $poolCount];
                 $assignedDomain = $senderSlot['domain_name'];
+                $assignedSenderEmail = strtolower(trim((string)($senderSlot['from_email'] ?? '')));
 
                 // Phase 3 Pre-Queue Intelligent Email Router Gate
                 if (class_exists('EmailRouterService')) {
@@ -994,13 +1004,13 @@ class CampaignBroadcast extends Model
 
                 $recipientId = (int)$db->lastInsertId();
 
-                // Per-domain independent timeline when rotating across multiple domains,
-                // or global 120s staggered sequence for single-sender campaigns
-                if ($isRotatingPool && isset($domainBaseTime[$assignedDomain])) {
-                    $domStep = $domainCounters[$assignedDomain];
-                    $slotSec = ($pacingSeconds > 0) ? ($domainBaseTime[$assignedDomain] + ($domStep * $pacingSeconds)) : $domainBaseTime[$assignedDomain];
+                // Per-sender independent timeline when rotating across multiple senders/domains,
+                // or single-sender staggered sequence for dedicated-sender campaigns
+                if ($isRotatingPool && isset($senderBaseTime[$assignedSenderEmail])) {
+                    $sndStep = $senderCounters[$assignedSenderEmail];
+                    $slotSec = ($pacingSeconds > 0) ? ($senderBaseTime[$assignedSenderEmail] + ($sndStep * $pacingSeconds)) : $senderBaseTime[$assignedSenderEmail];
                     $scheduledAt = gmdate('Y-m-d H:i:s', $slotSec);
-                    $domainCounters[$assignedDomain]++;
+                    $senderCounters[$assignedSenderEmail]++;
                 } else {
                     if ($pacingSeconds > 0) {
                         $scheduledAt = gmdate('Y-m-d H:i:s', $baseTimestamp + ($seededCount * $pacingSeconds));
@@ -1120,26 +1130,38 @@ class CampaignBroadcast extends Model
 
                     $hasAssignedCol = $this->hasQueueColumn('assigned_domain');
                     if ($hasAssignedCol) {
-                        $pStmt = $db->prepare("SELECT queue_id, assigned_domain FROM campaign_email_queue WHERE campaign_id = :id AND status = 'pending' ORDER BY queue_id ASC");
+                        $hasSenderCol = $this->hasQueueColumn('assigned_from_email');
+                        $selCols = $hasSenderCol ? 'queue_id, assigned_domain, assigned_from_email' : 'queue_id, assigned_domain';
+                        $pStmt = $db->prepare("SELECT {$selCols} FROM campaign_email_queue WHERE campaign_id = :id AND status = 'pending' ORDER BY queue_id ASC");
                         $pStmt->execute([':id' => $campaignId]);
                         $pendingRows = $pStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
-                        $distinctDoms = array_values(array_unique(array_filter(array_map(fn($r) => strtolower(trim((string)($r['assigned_domain'] ?? ''))), $pendingRows))));
+                        $laneKeyOf = fn(array $r): string => ($hasSenderCol && !empty($r['assigned_from_email']))
+                            ? strtolower(trim((string)$r['assigned_from_email']))
+                            : strtolower(trim((string)($r['assigned_domain'] ?? '')));
+                        $distinctLanes = array_values(array_unique(array_filter(array_map($laneKeyOf, $pendingRows))));
 
                         $upStmt = $db->prepare("UPDATE campaign_email_queue SET scheduled_at = :sched, locked_at = NULL, locked_by = NULL WHERE queue_id = :qid");
-                        if (count($distinctDoms) > 1 && class_exists('MarketingSchedulerService')) {
-                            $domSlots = [];
-                            $domIdx = [];
-                            foreach ($distinctDoms as $d) {
-                                $domSlots[$d] = MarketingSchedulerService::calculateNextAvailableSlotForDomain($d, $campaignId, 120, $db);
-                                $domIdx[$d] = 0;
+                        if (count($distinctLanes) > 1 && class_exists('MarketingSchedulerService')) {
+                            $laneSlots = [];
+                            $laneIdx = [];
+                            $hasSenderState = MarketingSchedulerService::hasSenderDispatchStateTable($db);
+                            foreach ($pendingRows as $pRow) {
+                                $lk = $laneKeyOf($pRow);
+                                $dom = strtolower(trim((string)($pRow['assigned_domain'] ?? '')));
+                                if (!isset($laneSlots[$lk])) {
+                                    $laneSlots[$lk] = ($hasSenderState && str_contains($lk, '@'))
+                                        ? MarketingSchedulerService::calculateNextAvailableSlotForSender($lk, $dom, $campaignId, 120, $db)
+                                        : MarketingSchedulerService::calculateNextAvailableSlotForDomain($dom ?: $lk, $campaignId, 120, $db);
+                                    $laneIdx[$lk] = 0;
+                                }
                             }
                             foreach ($pendingRows as $pRow) {
-                                $d = strtolower(trim((string)($pRow['assigned_domain'] ?? '')));
-                                $base = $domSlots[$d] ?? time();
-                                $step = $domIdx[$d] ?? 0;
+                                $lk = $laneKeyOf($pRow);
+                                $base = $laneSlots[$lk] ?? time();
+                                $step = $laneIdx[$lk] ?? 0;
                                 $slotTime = gmdate('Y-m-d H:i:s', $base + ($step * 120));
                                 $upStmt->execute([':sched' => $slotTime, ':qid' => $pRow['queue_id']]);
-                                $domIdx[$d] = $step + 1;
+                                $laneIdx[$lk] = $step + 1;
                             }
                         } else {
                             $startSlot = class_exists('MarketingSchedulerService')

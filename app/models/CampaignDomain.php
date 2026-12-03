@@ -363,12 +363,21 @@ class CampaignDomain extends Model {
                 $domainId = (int)($dStmt->fetchColumn() ?: 0);
             }
             if ($domainId > 0) {
-                try {
-                    $db->prepare('UPDATE campaign_domains SET daily_limit_override = :cap WHERE domain_id = :did')
-                       ->execute([':cap' => $cleanCap, ':did' => $domainId]);
-                } catch (Throwable $e) {}
-                if ($cleanCap !== null) {
-                    $this->syncDailyCapForDomain($db, $domainId, $cleanCap);
+                $cntStmt = $db->prepare('SELECT COUNT(*) FROM campaign_sender_pool WHERE (domain_id = :did OR LOWER(domain_name) = :dom) AND is_active = 1');
+                $cntStmt->execute([':did' => $domainId, ':dom' => strtolower(trim((string)$sender->domain_name))]);
+                $poolCount = (int)$cntStmt->fetchColumn();
+                if ($poolCount <= 1) {
+                    try {
+                        $db->prepare('UPDATE campaign_domains SET daily_limit_override = :cap WHERE domain_id = :did')
+                           ->execute([':cap' => $cleanCap, ':did' => $domainId]);
+                    } catch (Throwable $e) {}
+                    if ($cleanCap !== null) {
+                        $today = date('Y-m-d');
+                        try {
+                            $db->prepare('UPDATE campaign_warmup_schedules SET daily_cap = :cap WHERE domain_id = :did AND date_stamp = :today')
+                               ->execute([':cap' => $cleanCap, ':did' => $domainId, ':today' => $today]);
+                        } catch (Throwable $e) {}
+                    }
                 }
             }
             return true;

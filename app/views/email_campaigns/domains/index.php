@@ -268,6 +268,7 @@
         foreach (($domain_telemetry ?? []) as $dt) {
             $telemetryByDomain[strtolower((string)($dt['domain_name'] ?? ''))] = $dt;
         }
+        $telemetryBySender = $sender_telemetry ?? [];
         $poolList = $sender_pool ?? [];
         $activePoolCount = count(array_filter($poolList, fn($s) => !empty($s->is_active)));
     ?>
@@ -278,7 +279,7 @@
                     <i class="fa-solid fa-arrows-rotate text-primary me-2"></i>Multi-Domain Sender Rotation Pool
                 </h5>
                 <div class="small text-secondary mt-1">
-                    Each active domain enforces its own independent 120s interval &amp; warm-up daily quota (<strong><?php echo $activePoolCount; ?> active sender(s)</strong> = up to <?php echo number_format($activePoolCount * 720); ?> parallel slots/24h once warmed).
+                    Each active sender tracks its own independent pacing interval &amp; daily quota (<strong><?php echo $activePoolCount; ?> active sender(s)</strong> running in parallel across campaigns).
                 </div>
             </div>
             <button type="button" class="btn btn-primary btn-sm px-3" data-bs-toggle="modal" data-bs-target="#addPoolSenderModal">
@@ -308,12 +309,13 @@
                     <?php else: ?>
                         <?php foreach ($poolList as $ps): ?>
                             <?php
+                                $emailKey = strtolower(trim((string)($ps->from_email ?? '')));
                                 $domKey = strtolower(trim((string)($ps->domain_name ?? '')));
-                                $dt = $telemetryByDomain[$domKey] ?? null;
-                                $stage = $dt['warmup_stage'] ?? 1;
-                                $sentToday = $dt['sent_today'] ?? 0;
-                                $dailyCap = !empty($ps->daily_cap_override) ? (int)$ps->daily_cap_override : ($dt['daily_cap'] ?? 50);
-                                $cooldown = (int)($dt['seconds_until_next'] ?? 0);
+                                $st = $telemetryBySender[$emailKey] ?? ($telemetryByDomain[$domKey] ?? null);
+                                $stage = $st['warmup_stage'] ?? 1;
+                                $sentToday = $st['sent_today'] ?? 0;
+                                $dailyCap = !empty($ps->daily_cap_override) ? (int)$ps->daily_cap_override : ($st['daily_cap'] ?? 50);
+                                $cooldown = (int)($st['seconds_until_next'] ?? 0);
                             ?>
                             <tr>
                                 <td class="font-monospace fw-semibold"><?php echo htmlspecialchars($ps->from_email); ?></td>
