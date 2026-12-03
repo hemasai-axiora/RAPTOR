@@ -938,26 +938,37 @@ class CampaignBroadcast extends Model
             $senderBaseTime = [];
             $senderCounters = [];
             $hasSenderStateTable = class_exists('MarketingSchedulerService') && MarketingSchedulerService::hasSenderDispatchStateTable($db);
-            $fallbackSenderEmail = strtolower(trim((string)($camp->from_email ?? 'contacts@axioraglobalsolutions.in')));
-            $fallbackSenderDom   = strtolower(trim((string)substr(strrchr($fallbackSenderEmail, '@') ?: '', 1))) ?: 'axioraglobalsolutions.in';
 
-            if ($isRotatingPool && class_exists('MarketingSchedulerService')) {
+            if (class_exists('MarketingSchedulerService')) {
                 foreach ($senderPool as $sEntry) {
                     $sEmail = strtolower(trim((string)($sEntry['from_email'] ?? '')));
                     $dName  = $sEntry['domain_name'];
                     if (!isset($senderBaseTime[$sEmail])) {
-                        $senderBaseTime[$sEmail] = $hasSenderStateTable
-                            ? MarketingSchedulerService::calculateNextAvailableSlotForSender($sEmail, $dName, $campaignId, $pacingSeconds ?: 120, $db, $campaignCategory)
-                            : MarketingSchedulerService::calculateNextAvailableSlotForDomain($dName, $campaignId, $pacingSeconds ?: 120, $db, $campaignCategory);
+                        if ($hasSenderStateTable) {
+                            $senderBaseTime[$sEmail] = MarketingSchedulerService::calculateNextAvailableSlotForSender(
+                                $sEmail,
+                                $dName,
+                                $campaignId,
+                                $pacingSeconds ?: 120,
+                                $db,
+                                $campaignCategory
+                            );
+                        } elseif ($isRotatingPool) {
+                            $senderBaseTime[$sEmail] = MarketingSchedulerService::calculateNextAvailableSlotForDomain(
+                                $dName,
+                                $campaignId,
+                                $pacingSeconds ?: 120,
+                                $db,
+                                $campaignCategory
+                            );
+                        } else {
+                            $senderBaseTime[$sEmail] = $hasPacingCol
+                                ? MarketingSchedulerService::calculateNextAvailableSlot($campaignId, $db)
+                                : time();
+                        }
                         $senderCounters[$sEmail] = 0;
                     }
                 }
-            } else {
-                $baseTimestamp = ($hasPacingCol && class_exists('MarketingSchedulerService'))
-                    ? ($hasSenderStateTable
-                        ? MarketingSchedulerService::calculateNextAvailableSlotForSender($fallbackSenderEmail, $fallbackSenderDom, $campaignId, $pacingSeconds ?: 120, $db, $campaignCategory)
-                        : MarketingSchedulerService::calculateNextAvailableSlot($campaignId, $db))
-                    : time();
             }
 
             foreach ($recipients as $idx => $r) {
@@ -1004,20 +1015,12 @@ class CampaignBroadcast extends Model
 
                 $recipientId = (int)$db->lastInsertId();
 
-                // Per-sender independent timeline when rotating across multiple senders/domains,
-                // or single-sender staggered sequence for dedicated-sender campaigns
-                if ($isRotatingPool && isset($senderBaseTime[$assignedSenderEmail])) {
-                    $sndStep = $senderCounters[$assignedSenderEmail];
-                    $slotSec = ($pacingSeconds > 0) ? ($senderBaseTime[$assignedSenderEmail] + ($sndStep * $pacingSeconds)) : $senderBaseTime[$assignedSenderEmail];
-                    $scheduledAt = gmdate('Y-m-d H:i:s', $slotSec);
-                    $senderCounters[$assignedSenderEmail]++;
-                } else {
-                    if ($pacingSeconds > 0) {
-                        $scheduledAt = gmdate('Y-m-d H:i:s', $baseTimestamp + ($seededCount * $pacingSeconds));
-                    } else {
-                        $scheduledAt = gmdate('Y-m-d H:i:s', $baseTimestamp);
-                    }
-                }
+                // Schedule independently per assigned sender email (works uniformly for 1-sender and N-sender pools)
+                $baseForSender = $senderBaseTime[$assignedSenderEmail] ?? time();
+                $sndStep = $senderCounters[$assignedSenderEmail] ?? 0;
+                $slotSec = ($pacingSeconds > 0) ? ($baseForSender + ($sndStep * $pacingSeconds)) : $baseForSender;
+                $scheduledAt = gmdate('Y-m-d H:i:s', $slotSec);
+                $senderCounters[$assignedSenderEmail] = $sndStep + 1;
 
                 $qParams = [
                     ':cid' => $campaignId,

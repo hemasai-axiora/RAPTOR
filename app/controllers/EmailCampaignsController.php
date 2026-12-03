@@ -886,6 +886,9 @@ class EmailCampaignsController extends Controller {
             $stats['throttled'],
             $stats['processed']
         );
+        if ((int)$stats['sent'] === 0 && (int)$stats['throttled'] > 0 && !empty($stats['reason'])) {
+            $msg .= ' ' . $stats['reason'];
+        }
 
         if ($this->isAjax()) {
             header('Content-Type: application/json');
@@ -893,7 +896,8 @@ class EmailCampaignsController extends Controller {
             exit();
         }
 
-        $_SESSION['flash_success'] = $msg;
+        $flashType = ((int)$stats['sent'] === 0 && (int)$stats['throttled'] > 0) ? 'flash_warning' : 'flash_success';
+        $_SESSION[$flashType] = $msg;
         $campaignId = (int)($_REQUEST['campaign_id'] ?? 0);
         if ($campaignId > 0) {
             $this->redirect('index.php?route=email_campaigns/campaignEdit&id=' . $campaignId);

@@ -1032,6 +1032,63 @@ assertOpt(
     'Custom styled template saved and preserved verbatim with original colors and structure'
 );
 
+echo "[20/20] Testing Single-Pool-Override Launch Behind Busy Primary Campaign & Migration 0090...\n";
+$domModel->updatePoolSenderDailyCap($axSenderId, 1100);
+$primaryBusyId = $bModel->saveCampaign([
+    'name' => 'Primary Busy Paid_Cust',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'contacts@axioraglobalsolutions.in',
+    'list_id' => $optinListId,
+    'subject_a' => 'Primary Campaign Running',
+    'html_content' => '<p>Hello team, primary campaign running smoothly across the day.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$bModel->launchCampaign($primaryBusyId, 1);
+$tenHoursOut = gmdate('Y-m-d H:i:s', time() + 36000);
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = '{$tenHoursOut}' WHERE campaign_id = {$primaryBusyId}");
+$db->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now', '-5 seconds') WHERE state_id = 1");
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-5 seconds') WHERE sender_email = 'contacts@axioraglobalsolutions.in'");
+
+$secCampId = $bModel->saveCampaign([
+    'name' => 'acdc Parallel Secondary Sender',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'contacts@axioraglobalsolutions.in',
+    'list_id' => $optinListId,
+    'subject_a' => 'Secondary Sender Campaign acdc',
+    'html_content' => '<p>Hello, testing secondary sender dispatch while primary is queued.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+    'use_domain_rotation' => 1,
+    'sender_pool_emails' => ['grows@axioraglobalsolutions.in'],
+], 1);
+$bModel->launchCampaign($secCampId, 1);
+$secSchedRow = $db->query("SELECT assigned_from_email, scheduled_at FROM campaign_email_queue WHERE campaign_id = {$secCampId} ORDER BY queue_id ASC LIMIT 1")->fetch(PDO::FETCH_OBJ);
+assertOpt(
+    $secSchedRow
+    && $secSchedRow->assigned_from_email === 'grows@axioraglobalsolutions.in'
+    && (strtotime($secSchedRow->scheduled_at . ' UTC') <= time() + 5),
+    'New campaign with 1 selected pool sender (grows@) schedules immediately instead of queuing 10h behind contacts@'
+);
+
+TestInfraMockAdapter::reset();
+$secDispatch = EmailQueueService::processBatch(1, 5, 'worker_grows_test');
+$secMsgs = TestInfraMockAdapter::getDispatchedMessages();
+assertOpt(
+    ($secDispatch['sent'] ?? 0) === 1 && ($secMsgs[0]['from_email'] ?? '') === 'grows@axioraglobalsolutions.in',
+    'grows@ dispatches immediately even while contacts@ and global state are in active cooldown'
+);
+
+// Verify Migration 0090 re-aligns only mismatched future rows without disturbing primary busy campaign
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = '{$tenHoursOut}' WHERE campaign_id = {$secCampId} AND status = 'pending'");
+require __DIR__ . '/../migrations/0090_fix_mismatched_sender_queue_schedules.php';
+$primaryStillUntouched = $db->query("SELECT scheduled_at FROM campaign_email_queue WHERE campaign_id = {$primaryBusyId} LIMIT 1")->fetchColumn();
+$secRealigned = $db->query("SELECT scheduled_at FROM campaign_email_queue WHERE campaign_id = {$secCampId} AND status = 'pending' LIMIT 1")->fetchColumn();
+assertOpt(
+    $primaryStillUntouched === $tenHoursOut && $secRealigned && strtotime($secRealigned . ' UTC') <= time() + 5,
+    'Migration 0090 unlocks mismatched future secondary-sender items while leaving primary campaign queue untouched'
+);
+
 echo "\n====================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";
