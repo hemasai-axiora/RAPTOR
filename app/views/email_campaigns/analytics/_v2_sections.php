@@ -50,6 +50,11 @@ $sesRep       = $sesRepPanel['data'] ?? [];
         <?php endif; ?>
     </div>
     <div class="d-flex flex-wrap align-items-center gap-2">
+        <?php if (!empty($analytics_v3_enabled)): ?>
+            <a href="index.php?route=email_campaigns/auditLog<?php echo $campaign_id ? ('&campaign_id=' . (int)$campaign_id) : ''; ?>" class="btn btn-sm btn-outline-secondary">
+                <i class="fa-solid fa-clipboard-list me-1"></i>Audit Log
+            </a>
+        <?php endif; ?>
         <div class="btn-group btn-group-sm" role="group" aria-label="Toggle Unique or Total Metrics">
             <button type="button" class="btn btn-primary active v2-metric-mode-btn" data-mode="unique">Unique</button>
             <button type="button" class="btn btn-outline-primary v2-metric-mode-btn" data-mode="total">Total Events</button>

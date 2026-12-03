@@ -109,6 +109,14 @@ class EmailCampaignsController extends Controller {
             $v2Data = CampaignAnalyticsV2Service::getV2DashboardData($campaignId, $selectedCampaign, $metrics, $v2Filters);
         }
 
+        $v3Enabled = false;
+        if (!class_exists('CampaignAnalyticsV3Service') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAnalyticsV3Service.php')) {
+            require_once APPROOT . '/services/CampaignAnalyticsV3Service.php';
+        }
+        if (class_exists('CampaignAnalyticsV3Service')) {
+            $v3Enabled = CampaignAnalyticsV3Service::isV3Enabled();
+        }
+
         $data = [
             'title' => 'Campaign Analytics & Deliverability Health | Raptor CRM',
             'active_tab' => 'email_campaigns_analytics',
@@ -125,11 +133,53 @@ class EmailCampaignsController extends Controller {
             'queue_health' => $queueHealth,
             'ses_quota' => $sesQuota,
             'analytics_v2_enabled' => $v2Enabled,
+            'analytics_v3_enabled' => $v3Enabled,
             'v2_data' => $v2Data,
             'v2_filters' => $v2Filters
         ];
 
         $this->viewWithLayout('email_campaigns/analytics/index', 'main', $data);
+    }
+
+    /**
+     * Read-only Audit Log Page (gated behind `analytics_v3_actions_enabled` flag + RBAC view permission).
+     */
+    public function auditLog() {
+        if (!class_exists('CampaignAnalyticsV3Service') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAnalyticsV3Service.php')) {
+            require_once APPROOT . '/services/CampaignAnalyticsV3Service.php';
+        }
+        if (!class_exists('CampaignAnalyticsV3Service') || !CampaignAnalyticsV3Service::isV3Enabled()) {
+            http_response_code(404);
+            echo 'Audit log feature is disabled.';
+            exit();
+        }
+
+        $this->requirePermission('email_campaigns', 'view');
+
+        $filters = [
+            'campaign_id' => !empty($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : null,
+            'user_id'     => !empty($_GET['user_id']) ? (int)$_GET['user_id'] : null,
+            'action'      => trim((string)($_GET['action'] ?? '')),
+            'from_date'   => trim((string)($_GET['from_date'] ?? '')),
+            'to_date'     => trim((string)($_GET['to_date'] ?? '')),
+        ];
+        $page = max(1, (int)($_GET['page'] ?? 1));
+
+        $logsData = CampaignAnalyticsV3Service::getAuditLogPage($filters, $page, 50);
+        $options = class_exists('CampaignAudit') ? CampaignAudit::getFilterOptions() : ['users' => [], 'actions' => []];
+        $campaigns = $this->campaignModel->getAllCampaigns([], 100, 0);
+
+        $data = [
+            'title'       => 'Campaign Audit Log | Raptor CRM',
+            'active_tab'  => 'email_campaigns_analytics',
+            'logs_data'   => $logsData,
+            'filters'     => $filters,
+            'campaigns'   => $campaigns,
+            'users'       => $options['users'] ?? [],
+            'actions'     => $options['actions'] ?? [],
+        ];
+
+        $this->viewWithLayout('email_campaigns/analytics/audit_log', 'main', $data);
     }
 
     public function analyticsExport() {
@@ -259,6 +309,12 @@ class EmailCampaignsController extends Controller {
         $capOverride = ($rawCap !== '') ? (int)$rawCap : null;
 
         if ($senderId > 0 && $this->domainModel->updatePoolSenderDailyCap($senderId, $capOverride)) {
+            if (class_exists('CampaignAudit')) {
+                CampaignAudit::recordAction((int)($_SESSION['user_id'] ?? 0), 'setting_changed', null, 'sender_pool', $senderId, 1, [
+                    'setting' => 'daily_cap_override',
+                    'value' => $capOverride,
+                ]);
+            }
             $_SESSION['flash_success'] = $capOverride !== null
                 ? 'Sender daily quota override updated to ' . number_format(max(10, min(50000, $capOverride))) . '/day.'
                 : 'Sender daily quota reset to automatic progressive warm-up stage cap.';

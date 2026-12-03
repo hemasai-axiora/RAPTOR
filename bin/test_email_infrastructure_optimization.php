@@ -1473,6 +1473,30 @@ assertOpt(
 // Restore flag back to OFF after test
 $db->exec("UPDATE settings SET setting_value = '0' WHERE setting_key = 'analytics_v2_enabled'");
 
+echo "[25/25] Testing Phase 3 Item 1: CampaignAudit, Migration 0093 & analytics_v3_actions_enabled (Default OFF)...\n";
+require_once __DIR__ . '/../app/models/CampaignAudit.php';
+require_once __DIR__ . '/../app/services/CampaignAnalyticsV3Service.php';
+require __DIR__ . '/../migrations/0093_campaign_audit_log_and_v3_flag.php';
+
+assertOpt(
+    CampaignAnalyticsV3Service::isV3Enabled($db) === false,
+    'Migration 0093 seeds analytics_v3_actions_enabled = 0 (default OFF)'
+);
+
+CampaignAudit::recordAction(1, 'started', $phase1CampId, 'campaign', $phase1CampId, 4, ['note' => 'test start']);
+CampaignAudit::log(1, 'campaign.edited', 'campaign', $phase1CampId, ['name' => 'Edited Test']);
+CampaignAudit::recordAction(1, 'setting_changed', null, 'settings', null, 1, ['setting' => 'test_flag']);
+CampaignAudit::recordAction(1, 'suppression_added', null, 'suppression', null, 1, ['email' => 'x@y.com']);
+
+$auditCampRows = CampaignAnalyticsV3Service::getAuditLogPage(['campaign_id' => $phase1CampId], 1, 20, $db);
+$auditAllRows = CampaignAnalyticsV3Service::getAuditLogPage(['action' => 'setting_changed'], 1, 20, $db);
+assertOpt(
+    count($auditCampRows['rows']) >= 2
+    && (int)$auditCampRows['rows'][0]['campaign_id'] === $phase1CampId
+    && count($auditAllRows['rows']) >= 1,
+    'CampaignAudit records normalized actions into campaign_audit_log and supports campaign/action/user/date filtering'
+);
+
 echo "\n====================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";

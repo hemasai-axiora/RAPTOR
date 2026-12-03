@@ -662,6 +662,9 @@ class CampaignBroadcast extends Model
             }
             $this->bind(':id', $campaignId);
             $this->execute();
+            if (class_exists('CampaignAudit')) {
+                CampaignAudit::log($userId, 'campaign.edited', 'campaign', $campaignId, ['name' => $name]);
+            }
             return $campaignId;
         }
 
