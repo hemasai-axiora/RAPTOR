@@ -24,9 +24,11 @@
         </div>
     <?php endif; ?>
 
-    <form method="POST" action="index.php?route=email_campaigns/campaignSave" id="campaign-form">
+    <form method="POST" action="index.php?route=email_campaigns/campaignSave" id="campaign-form" enctype="multipart/form-data">
         <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
         <input type="hidden" name="template_id" id="camp_template_id" value="<?php echo htmlspecialchars((string)($campaign->template_id ?? '')); ?>">
+        <input type="hidden" name="pdf_attachment_path" id="camp_pdf_path" value="<?php echo htmlspecialchars((string)($campaign->pdf_attachment_path ?? '')); ?>">
+        <input type="hidden" name="pdf_attachment_name" id="camp_pdf_name" value="<?php echo htmlspecialchars((string)($campaign->pdf_attachment_name ?? '')); ?>">
         <input type="hidden" name="launch_after_save" id="launch_after_save" value="0">
         <?php if ($campaign): ?>
             <input type="hidden" name="campaign_id" value="<?php echo $campaign->campaign_id; ?>">
@@ -364,12 +366,24 @@
                                                data-id="<?php echo $t->template_id; ?>"
                                                data-subject="<?php echo htmlspecialchars($t->subject_default ?? ''); ?>"
                                                data-intent="<?php echo htmlspecialchars($t->communication_intent ?? 'promotional'); ?>"
+                                               data-pdf-path="<?php echo htmlspecialchars($t->pdf_attachment_path ?? ''); ?>"
+                                               data-pdf-name="<?php echo htmlspecialchars($t->pdf_attachment_name ?? ''); ?>"
+                                               data-video-url="<?php echo htmlspecialchars($t->video_url ?? ''); ?>"
+                                               data-video-title="<?php echo htmlspecialchars($t->video_title ?? ''); ?>"
                                                data-html="<?php echo htmlspecialchars($t->html_content); ?>"
                                                data-plain="<?php echo htmlspecialchars($t->plain_text_content); ?>">
                                                 <span><?php echo htmlspecialchars($t->name); ?></span>
-                                                <?php if (($t->communication_intent ?? '') === 'personal_style'): ?>
-                                                    <span class="badge bg-success-subtle text-success" style="font-size:0.68rem;">Personal Inbox</span>
-                                                <?php endif; ?>
+                                                <span class="d-flex align-items-center gap-1">
+                                                    <?php if (!empty($t->pdf_attachment_path)): ?>
+                                                        <span class="badge bg-danger-subtle text-danger" style="font-size:0.65rem;">PDF</span>
+                                                    <?php endif; ?>
+                                                    <?php if (!empty($t->video_url)): ?>
+                                                        <span class="badge bg-info-subtle text-info" style="font-size:0.65rem;">Video</span>
+                                                    <?php endif; ?>
+                                                    <?php if (($t->communication_intent ?? '') === 'personal_style'): ?>
+                                                        <span class="badge bg-success-subtle text-success" style="font-size:0.68rem;">Personal Inbox</span>
+                                                    <?php endif; ?>
+                                                </span>
                                             </a>
                                         </li>
                                     <?php endforeach; ?>
@@ -476,6 +490,37 @@
                             </div>
 
                         </div><!-- /.tab-content -->
+
+                        <!-- Media Attachments Bar (PDF & Video) -->
+                        <div class="p-3 border-top bg-light">
+                            <div class="row g-3 align-items-start">
+                                <div class="col-md-6">
+                                    <label class="form-label small fw-semibold mb-1"><i class="fa-solid fa-file-pdf text-danger me-1"></i>PDF Attachment (Optional, max 5 MB)</label>
+                                    <input type="file" name="pdf_file" id="camp_pdf_file" class="form-control form-control-sm" accept=".pdf,application/pdf">
+                                    <div id="camp-pdf-current" class="mt-2 small <?php echo empty($campaign->pdf_attachment_path) ? 'd-none' : ''; ?>">
+                                        <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-2 py-1">
+                                            <i class="fa-solid fa-paperclip me-1"></i><span id="camp-pdf-label"><?php echo htmlspecialchars((string)($campaign->pdf_attachment_name ?? basename((string)($campaign->pdf_attachment_path ?? '')))); ?></span>
+                                        </span>
+                                        <label class="form-check-label text-danger ms-2 small">
+                                            <input type="checkbox" name="remove_pdf" id="camp_remove_pdf" value="1" class="form-check-input me-1">Remove PDF
+                                        </label>
+                                    </div>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label small fw-semibold mb-1"><i class="fa-solid fa-video text-primary me-1"></i>Video Option (YouTube / Vimeo / Upload MP4)</label>
+                                    <div class="input-group input-group-sm mb-1">
+                                        <input type="url" name="video_url" id="camp_video_url" class="form-control" placeholder="https://..." value="<?php echo htmlspecialchars((string)($campaign->video_url ?? '')); ?>">
+                                        <input type="text" name="video_title" id="camp_video_title" class="form-control" placeholder="Button title" style="max-width: 140px;" value="<?php echo htmlspecialchars((string)($campaign->video_title ?? '')); ?>">
+                                    </div>
+                                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                                        <input type="file" name="video_file" id="camp_video_file" class="form-control form-control-sm" style="max-width: 210px;" accept="video/mp4,video/webm,video/quicktime">
+                                        <button type="button" class="btn btn-outline-primary btn-xs py-1 px-2" id="btn-camp-insert-video-card">
+                                            <i class="fa-solid fa-circle-play me-1"></i>Insert Video Card
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
                     </div><!-- /.card-body -->
                 </div><!-- /#email-editor-card -->
             </div>
@@ -1130,9 +1175,34 @@ ${bodyContent}
             const plain   = this.getAttribute('data-plain') || '';
             const subject = this.getAttribute('data-subject') || '';
             const intent  = this.getAttribute('data-intent') || '';
+            const pdfPath = this.getAttribute('data-pdf-path') || '';
+            const pdfName = this.getAttribute('data-pdf-name') || '';
+            const vidUrl  = this.getAttribute('data-video-url') || '';
+            const vidTitle = this.getAttribute('data-video-title') || '';
 
             const tplIdInput = document.getElementById('camp_template_id');
             if (tplIdInput) tplIdInput.value = tplId;
+
+            const pdfPathInput = document.getElementById('camp_pdf_path');
+            const pdfNameInput = document.getElementById('camp_pdf_name');
+            const pdfWrap = document.getElementById('camp-pdf-current');
+            const pdfLabel = document.getElementById('camp-pdf-label');
+            const removePdfChk = document.getElementById('camp_remove_pdf');
+            if (pdfPathInput) pdfPathInput.value = pdfPath;
+            if (pdfNameInput) pdfNameInput.value = pdfName;
+            if (removePdfChk) removePdfChk.checked = false;
+            if (pdfWrap && pdfLabel) {
+                if (pdfPath) {
+                    pdfLabel.textContent = pdfName || pdfPath.split('/').pop();
+                    pdfWrap.classList.remove('d-none');
+                } else {
+                    pdfWrap.classList.add('d-none');
+                }
+            }
+            const vidUrlEl = document.getElementById('camp_video_url');
+            const vidTitleEl = document.getElementById('camp_video_title');
+            if (vidUrlEl && vidUrl) vidUrlEl.value = vidUrl;
+            if (vidTitleEl && vidTitle) vidTitleEl.value = vidTitle;
 
             htmlArea.value  = html;
             plainArea.value = plain;
@@ -1167,6 +1237,27 @@ ${bodyContent}
             }
         });
     });
+
+    const btnCampInsertVideo = document.getElementById('btn-camp-insert-video-card');
+    if (btnCampInsertVideo) {
+        btnCampInsertVideo.addEventListener('click', function() {
+            const vidUrl = (document.getElementById('camp_video_url')?.value || '').trim();
+            if (!vidUrl) {
+                alert('Enter a Video URL first (or save after uploading a video file).');
+                return;
+            }
+            const vidTitle = (document.getElementById('camp_video_title')?.value || '').trim() || 'Watch Video Presentation';
+            const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            const cardHtml = '\n<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0;background-color:#0f172a;border-radius:10px;overflow:hidden;">\n  <tr>\n    <td align="center" style="padding:28px 20px;">\n      <a href="' + esc(vidUrl) + '" target="_blank" style="display:inline-block;text-decoration:none;color:#ffffff;">\n        <div style="width:56px;height:56px;line-height:56px;border-radius:50%;background-color:#2563eb;color:#ffffff;font-size:22px;font-weight:bold;margin:0 auto 12px auto;">&#9658;</div>\n        <div style="font-size:17px;font-weight:700;color:#ffffff;margin-bottom:6px;">' + esc(vidTitle) + '</div>\n        <div style="font-size:13px;color:#cbd5e1;">Click here to watch the video</div>\n      </a>\n    </td>\n  </tr>\n</table>\n';
+
+            if (/<\/body>/i.test(htmlArea.value)) {
+                htmlArea.value = htmlArea.value.replace(/<\/body>/i, cardHtml + '</body>');
+            } else {
+                htmlArea.value += cardHtml;
+            }
+            updateCampPreview();
+        });
+    }
 
     // =========================================================================
     // SPRINT 4: AI SUBJECT LINE COPILOT (AiService::generate)

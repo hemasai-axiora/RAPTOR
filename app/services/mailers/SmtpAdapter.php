@@ -71,6 +71,53 @@ class SmtpAdapter implements MailerAdapterInterface {
     }
 
     /**
+     * Normalize and safely read attachments from $message['attachments'].
+     * Supports ['content' => ..., 'name' => ..., 'type' => ...] or ['path' => ..., 'name' => ..., 'type' => ...].
+     * Enforces 8 MB max raw payload per file to remain within AWS SES 10 MB MIME limits after base64 expansion.
+     */
+    private function resolveAttachments(array $message): array {
+        if (empty($message['attachments']) || !is_array($message['attachments'])) {
+            return [];
+        }
+        $resolved = [];
+        $maxBytes = 8 * 1024 * 1024;
+        foreach ($message['attachments'] as $att) {
+            if (!is_array($att)) {
+                continue;
+            }
+            $name = preg_replace('/[^A-Za-z0-9._-]/', '_', (string)($att['name'] ?? 'attachment.pdf'));
+            if ($name === '' || $name === '.' || $name === '..') {
+                $name = 'attachment.pdf';
+            }
+            $type = trim((string)($att['type'] ?? 'application/pdf')) ?: 'application/pdf';
+
+            $content = null;
+            if (isset($att['content']) && is_string($att['content']) && $att['content'] !== '') {
+                if (strlen($att['content']) <= $maxBytes) {
+                    $content = $att['content'];
+                }
+            } elseif (!empty($att['path']) && is_string($att['path']) && is_file($att['path'])) {
+                $size = @filesize($att['path']);
+                if ($size !== false && $size > 0 && $size <= $maxBytes) {
+                    $raw = @file_get_contents($att['path']);
+                    if (is_string($raw) && $raw !== '') {
+                        $content = $raw;
+                    }
+                }
+            }
+
+            if ($content !== null) {
+                $resolved[] = [
+                    'name'    => $name,
+                    'content' => $content,
+                    'type'    => $type,
+                ];
+            }
+        }
+        return $resolved;
+    }
+
+    /**
      * Classify transient 4xx / SES throttling / temporary network SMTP failures for safe retry backoff.
      */
     public static function isTransientSmtpError(string $err): bool {
@@ -95,6 +142,8 @@ class SmtpAdapter implements MailerAdapterInterface {
                 true
             );
         }
+
+        $resolvedAttachments = $this->resolveAttachments($message);
 
         if (!class_exists('PHPMailer\PHPMailer\PHPMailer')) {
             $fromEmail = str_replace(["\r", "\n"], '', $message['from_email'] ?? $this->config['username'] ?? '');
@@ -139,7 +188,7 @@ class SmtpAdapter implements MailerAdapterInterface {
                     $subject,
                     $message['html'] ?? '',
                     $message['text'] ?? strip_tags($message['html'] ?? ''),
-                    [],
+                    $resolvedAttachments,
                     $customConfig
                 );
 
@@ -214,6 +263,10 @@ class SmtpAdapter implements MailerAdapterInterface {
             $mail->Subject = $subject;
             $mail->Body = $message['html'];
             $mail->AltBody = $message['text'] ?? strip_tags($message['html']);
+
+            foreach ($resolvedAttachments as $att) {
+                $mail->addStringAttachment($att['content'], $att['name'], PHPMailer::ENCODING_BASE64, $att['type']);
+            }
 
             $mail->send();
             $messageId = $mail->getLastMessageID() ?: ('smtp-' . bin2hex(random_bytes(10)));

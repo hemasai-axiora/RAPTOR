@@ -586,6 +586,15 @@ class EmailQueueService {
         $bThreshSelect = $hasBThreshCol ? 'c.bounce_pause_threshold,' : '2.0 as bounce_pause_threshold,';
         $hasCThreshCol = self::hasCampaignColumn('complaint_pause_threshold');
         $cThreshSelect = $hasCThreshCol ? 'c.complaint_pause_threshold,' : '0.1 as complaint_pause_threshold,';
+        $hasCampPdfCol = self::hasCampaignColumn('pdf_attachment_path');
+        $hasTplPdfCol = self::hasTableColumn('campaign_templates', 'pdf_attachment_path');
+        $pdfPathSelect = ($hasCampPdfCol && $hasTplPdfCol)
+            ? "COALESCE(NULLIF(c.pdf_attachment_path, ''), tpl.pdf_attachment_path) as pdf_attachment_path,"
+            : ($hasCampPdfCol ? 'c.pdf_attachment_path,' : 'NULL as pdf_attachment_path,');
+        $pdfNameSelect = ($hasCampPdfCol && $hasTplPdfCol)
+            ? "COALESCE(NULLIF(c.pdf_attachment_name, ''), tpl.pdf_attachment_name) as pdf_attachment_name,"
+            : ($hasCampPdfCol ? 'c.pdf_attachment_name,' : 'NULL as pdf_attachment_name,');
+        $tplJoin = $hasTplPdfCol ? 'LEFT JOIN campaign_templates tpl ON c.template_id = tpl.template_id' : '';
 
         $sql = "SELECT q.*, 
                        r.email as recipient_email, 
@@ -611,6 +620,8 @@ class EmailQueueService {
                        {$dailyLimitSelect}
                        {$bThreshSelect}
                        {$cThreshSelect}
+                       {$pdfPathSelect}
+                       {$pdfNameSelect}
                        c.status as campaign_status,
                        c.bounced_count,
                        c.complained_count,
@@ -622,6 +633,7 @@ class EmailQueueService {
                 FROM campaign_email_queue q
                 JOIN campaign_recipients r ON q.recipient_id = r.recipient_id
                 JOIN campaigns_broadcast c ON q.campaign_id = c.campaign_id
+                {$tplJoin}
                 LEFT JOIN campaign_contacts cnt ON r.contact_id = cnt.contact_id
                 WHERE q.queue_id IN ({$inClause})
                 ORDER BY q.priority ASC, q.scheduled_at ASC";
@@ -809,6 +821,18 @@ class EmailQueueService {
                 $headers['X-SES-MESSAGE-TAGS'] = "campaign_id={$item->campaign_id},category={$campaignCategory}";
             }
 
+            $attachments = [];
+            if (!empty($item->pdf_attachment_path) && class_exists('CampaignTemplate')) {
+                $absPdf = CampaignTemplate::resolveSafeAttachmentAbsPath((string)$item->pdf_attachment_path);
+                if ($absPdf !== null) {
+                    $attachments[] = [
+                        'path' => $absPdf,
+                        'name' => !empty($item->pdf_attachment_name) ? (string)$item->pdf_attachment_name : basename($absPdf),
+                        'type' => 'application/pdf'
+                    ];
+                }
+            }
+
             $messagePayload = [
                 'to' => $cleanEmail,
                 'to_name' => trim(($item->first_name ?? '') . ' ' . ($item->last_name ?? '')),
@@ -818,7 +842,8 @@ class EmailQueueService {
                 'subject' => $renderedSubject,
                 'html' => $renderedHtml,
                 'text' => $renderedPlain,
-                'headers' => $headers
+                'headers' => $headers,
+                'attachments' => $attachments
             ];
 
             $result = $mailer->send($messagePayload);

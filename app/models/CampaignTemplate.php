@@ -24,31 +24,251 @@ class CampaignTemplate extends Model {
         '{{current_date}}' => 'Current Formatted Date'
     ];
 
+    private static array $templateColsCache = [];
+
+    public static function resetSchemaCache(): void {
+        self::$templateColsCache = [];
+    }
+
     private function hasTemplateColumn(string $column): bool {
-        static $cols = null;
-        if ($cols === null) {
-            $cols = [];
-            try {
-                $db = Database::getInstance()->getConnection();
+        try {
+            $db = Database::getInstance()->getConnection();
+            $dbKey = spl_object_id($db);
+            if (!isset(self::$templateColsCache[$dbKey])) {
+                self::$templateColsCache[$dbKey] = [];
                 $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
                 if ($driver === 'sqlite') {
                     $stmt = $db->query("PRAGMA table_info(campaign_templates)");
                     if ($stmt) {
                         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                            $cols[$row['name']] = true;
+                            self::$templateColsCache[$dbKey][$row['name']] = true;
                         }
                     }
                 } else {
                     $stmt = $db->query("SHOW COLUMNS FROM campaign_templates");
                     if ($stmt) {
                         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                            $cols[$row['Field']] = true;
+                            self::$templateColsCache[$dbKey][$row['Field']] = true;
                         }
                     }
                 }
-            } catch (Throwable $e) {}
+            }
+            return isset(self::$templateColsCache[$dbKey][$column]);
+        } catch (Throwable $e) {
+            return false;
         }
-        return isset($cols[$column]);
+    }
+
+    /**
+     * Validate a stored attachment relative path strictly inside public/uploads/campaign_attachments/.
+     */
+    public static function sanitizeAttachmentRelPath(?string $relPath): ?string {
+        $relPath = str_replace('\\', '/', trim((string)$relPath));
+        $relPath = ltrim($relPath, '/');
+        if ($relPath === '' || strpos($relPath, '..') !== false) {
+            return null;
+        }
+        if (strpos($relPath, 'public/uploads/campaign_attachments/') !== 0) {
+            return null;
+        }
+        if (!preg_match('/^public\/uploads\/campaign_attachments\/[A-Za-z0-9._-]+$/', $relPath)) {
+            return null;
+        }
+        return $relPath;
+    }
+
+    /**
+     * Resolve a relative attachment path to an existing readable absolute path inside campaign_attachments.
+     */
+    public static function resolveSafeAttachmentAbsPath(?string $relPath): ?string {
+        $clean = self::sanitizeAttachmentRelPath($relPath);
+        if ($clean === null) {
+            return null;
+        }
+        $projectRoot = dirname(__DIR__, 2);
+        $baseDir = realpath($projectRoot . '/public/uploads/campaign_attachments');
+        $target = realpath($projectRoot . '/' . $clean);
+        if ($baseDir === false || $target === false) {
+            return null;
+        }
+        if (strpos($target, $baseDir . DIRECTORY_SEPARATOR) !== 0 && $target !== $baseDir) {
+            return null;
+        }
+        if (!is_file($target)) {
+            return null;
+        }
+        $fh = @fopen($target, 'rb');
+        if ($fh === false) {
+            return null;
+        }
+        fclose($fh);
+        return $target;
+    }
+
+    /**
+     * Handle optional PDF file upload and Video file upload / Video URL submission for Templates & Campaigns.
+     *
+     * @throws InvalidArgumentException on invalid MIME/extension/oversize file
+     */
+    public static function handleMediaUpload(array $files, array $post, ?object $existing = null, ?string $baseUrl = null): array {
+        $pdfPath = !empty($post['remove_pdf'])
+            ? null
+            : (self::sanitizeAttachmentRelPath($post['pdf_attachment_path'] ?? ($existing->pdf_attachment_path ?? null)));
+        $pdfName = !empty($post['remove_pdf'])
+            ? null
+            : trim((string)($post['pdf_attachment_name'] ?? ($existing->pdf_attachment_name ?? '')));
+        if ($pdfPath === null) {
+            $pdfName = null;
+        } elseif ($pdfName === '') {
+            $pdfName = basename($pdfPath);
+        }
+
+        $videoUrl = !empty($post['remove_video'])
+            ? null
+            : trim((string)($post['video_url'] ?? ($existing->video_url ?? '')));
+        if ($videoUrl !== '' && !preg_match('/^(https?:\/\/|public\/uploads\/campaign_attachments\/)/i', $videoUrl)) {
+            $videoUrl = '';
+        }
+        $videoUrl = ($videoUrl !== '') ? $videoUrl : null;
+
+        $videoTitle = !empty($post['remove_video'])
+            ? null
+            : trim((string)($post['video_title'] ?? ($existing->video_title ?? '')));
+        $videoTitle = ($videoTitle !== '') ? substr($videoTitle, 0, 255) : null;
+
+        $projectRoot = dirname(__DIR__, 2);
+        $uploadDir = $projectRoot . '/public/uploads/campaign_attachments';
+
+        $ensureUploadDir = static function () use ($uploadDir): void {
+            if (!is_dir($uploadDir)) {
+                @mkdir($uploadDir, 0755, true);
+            }
+            $htaccess = $uploadDir . '/.htaccess';
+            if (!file_exists($htaccess)) {
+                @file_put_contents($htaccess, "Options -Indexes\n<FilesMatch \"\\.(php|phtml|php3|php4|php5|phar)$\">\n    Require all denied\n</FilesMatch>\n");
+            }
+        };
+
+        // 1. Process PDF upload (max 5 MB so base64 stays safely under SES 10 MB MIME limit)
+        if (!empty($files['pdf_file']) && is_array($files['pdf_file']) && (int)($files['pdf_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+            $err = (int)$files['pdf_file']['error'];
+            if ($err !== UPLOAD_ERR_OK) {
+                throw new InvalidArgumentException('PDF upload failed (error code ' . $err . ').');
+            }
+            $tmpName = (string)($files['pdf_file']['tmp_name'] ?? '');
+            $origName = basename((string)($files['pdf_file']['name'] ?? 'document.pdf'));
+            $size = (int)($files['pdf_file']['size'] ?? 0);
+            if ($size <= 0 || $size > 5 * 1024 * 1024) {
+                throw new InvalidArgumentException('PDF attachment must be between 1 byte and 5 MB.');
+            }
+            $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
+            if ($ext !== 'pdf') {
+                throw new InvalidArgumentException('Only .pdf files are allowed for PDF attachments.');
+            }
+            if (function_exists('finfo_open')) {
+                $finfo = @finfo_open(FILEINFO_MIME_TYPE);
+                $mime = $finfo ? @finfo_file($finfo, $tmpName) : '';
+                if ($finfo) {
+                    @finfo_close($finfo);
+                }
+                if ($mime && !in_array($mime, ['application/pdf', 'application/x-pdf', 'application/octet-stream'], true)) {
+                    throw new InvalidArgumentException('Uploaded PDF file MIME type is invalid (' . $mime . ').');
+                }
+            }
+            $headerBytes = @file_get_contents($tmpName, false, null, 0, 5);
+            if (!is_string($headerBytes) || strpos($headerBytes, '%PDF-') !== 0) {
+                throw new InvalidArgumentException('Uploaded file is not a valid PDF document.');
+            }
+
+            $ensureUploadDir();
+            $safeOrig = preg_replace('/[^A-Za-z0-9._-]/', '_', $origName);
+            $destName = 'tpl_pdf_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '_' . $safeOrig;
+            $destPath = $uploadDir . '/' . $destName;
+            $moved = is_uploaded_file($tmpName) ? @move_uploaded_file($tmpName, $destPath) : @copy($tmpName, $destPath);
+            if (!$moved || !is_file($destPath)) {
+                throw new InvalidArgumentException('Unable to save uploaded PDF attachment on server.');
+            }
+
+            $pdfPath = 'public/uploads/campaign_attachments/' . $destName;
+            $pdfName = substr($safeOrig, 0, 255);
+        }
+
+        // 2. Process optional Video upload (max 25 MB, stored publicly & linked safely inside email body)
+        if (!empty($files['video_file']) && is_array($files['video_file']) && (int)($files['video_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+            $err = (int)$files['video_file']['error'];
+            if ($err !== UPLOAD_ERR_OK) {
+                throw new InvalidArgumentException('Video upload failed (error code ' . $err . ').');
+            }
+            $tmpName = (string)($files['video_file']['tmp_name'] ?? '');
+            $origName = basename((string)($files['video_file']['name'] ?? 'video.mp4'));
+            $size = (int)($files['video_file']['size'] ?? 0);
+            if ($size <= 0 || $size > 25 * 1024 * 1024) {
+                throw new InvalidArgumentException('Video upload must be between 1 byte and 25 MB.');
+            }
+            $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
+            if (!in_array($ext, ['mp4', 'webm', 'mov'], true)) {
+                throw new InvalidArgumentException('Only .mp4, .webm, and .mov files are supported for video uploads.');
+            }
+            if (function_exists('finfo_open')) {
+                $finfo = @finfo_open(FILEINFO_MIME_TYPE);
+                $mime = $finfo ? @finfo_file($finfo, $tmpName) : '';
+                if ($finfo) {
+                    @finfo_close($finfo);
+                }
+                if ($mime && strpos($mime, 'video/') !== 0 && $mime !== 'application/octet-stream') {
+                    throw new InvalidArgumentException('Uploaded video file MIME type is invalid (' . $mime . ').');
+                }
+            }
+
+            $ensureUploadDir();
+            $safeOrig = preg_replace('/[^A-Za-z0-9._-]/', '_', $origName);
+            $destName = 'tpl_vid_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '_' . $safeOrig;
+            $destPath = $uploadDir . '/' . $destName;
+            $moved = is_uploaded_file($tmpName) ? @move_uploaded_file($tmpName, $destPath) : @copy($tmpName, $destPath);
+            if (!$moved || !is_file($destPath)) {
+                throw new InvalidArgumentException('Unable to save uploaded video file on server.');
+            }
+
+            $rootUrl = $baseUrl ?: (defined('BASE_URL') ? rtrim((string)BASE_URL, '/') : '');
+            $videoUrl = ($rootUrl !== '' ? ($rootUrl . '/') : '') . 'public/uploads/campaign_attachments/' . $destName;
+            if ($videoTitle === null) {
+                $videoTitle = pathinfo($safeOrig, PATHINFO_FILENAME);
+            }
+        }
+
+        return [
+            'pdf_attachment_path' => $pdfPath,
+            'pdf_attachment_name' => $pdfName,
+            'video_url'           => $videoUrl,
+            'video_title'         => $videoTitle,
+        ];
+    }
+
+    /**
+     * Render an inbox-safe clickable video card HTML block (works cleanly across Gmail, Outlook, Apple Mail).
+     */
+    public static function renderVideoCardHtml(string $videoUrl, string $videoTitle = ''): string {
+        $url = trim($videoUrl);
+        if ($url === '') {
+            return '';
+        }
+        $title = trim($videoTitle) !== '' ? trim($videoTitle) : 'Watch Video Presentation';
+        $safeUrl = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+        $safeTitle = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
+
+        return <<<HTML
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0;background-color:#0f172a;border-radius:10px;overflow:hidden;">
+  <tr>
+    <td align="center" style="padding:28px 20px;">
+      <a href="{$safeUrl}" target="_blank" style="display:inline-block;text-decoration:none;color:#ffffff;">
+        <div style="width:56px;height:56px;line-height:56px;border-radius:50%;background-color:#2563eb;color:#ffffff;font-size:22px;font-weight:bold;margin:0 auto 12px auto;">&#9658;</div>
+        <div style="font-size:17px;font-weight:700;color:#ffffff;margin-bottom:6px;">{$safeTitle}</div>
+        <div style="font-size:13px;color:#cbd5e1;">Click here to watch the video</div>
+      </a>
+    </td>
+  </tr>
+</table>
+HTML;
     }
 
     public function getAllTemplates(): array {
@@ -96,6 +316,20 @@ class CampaignTemplate extends Model {
 
         $hasIntent = $this->hasTemplateColumn('communication_intent');
         $hasCHash = $this->hasTemplateColumn('content_sha256');
+        $hasPdfPath = $this->hasTemplateColumn('pdf_attachment_path');
+        $hasPdfName = $this->hasTemplateColumn('pdf_attachment_name');
+        $hasVideoUrl = $this->hasTemplateColumn('video_url');
+        $hasVideoTitle = $this->hasTemplateColumn('video_title');
+
+        $pdfPath = self::sanitizeAttachmentRelPath($data['pdf_attachment_path'] ?? null);
+        $pdfName = ($pdfPath !== null)
+            ? (trim((string)($data['pdf_attachment_name'] ?? '')) ?: basename($pdfPath))
+            : null;
+        $videoUrl = trim((string)($data['video_url'] ?? '')) ?: null;
+        if ($videoUrl !== null && !preg_match('/^(https?:\/\/|public\/uploads\/campaign_attachments\/)/i', $videoUrl)) {
+            $videoUrl = null;
+        }
+        $videoTitle = trim((string)($data['video_title'] ?? '')) ?: null;
 
         $templateId = (int)($data['template_id'] ?? 0);
         if ($templateId > 0) {
@@ -107,6 +341,18 @@ class CampaignTemplate extends Model {
             }
             if ($hasCHash) {
                 $sql .= ', content_sha256 = :chash';
+            }
+            if ($hasPdfPath) {
+                $sql .= ', pdf_attachment_path = :pdf_path';
+            }
+            if ($hasPdfName) {
+                $sql .= ', pdf_attachment_name = :pdf_name';
+            }
+            if ($hasVideoUrl) {
+                $sql .= ', video_url = :vid_url';
+            }
+            if ($hasVideoTitle) {
+                $sql .= ', video_title = :vid_title';
             }
             $sql .= ', updated_at = CURRENT_TIMESTAMP WHERE template_id = :id';
 
@@ -121,6 +367,18 @@ class CampaignTemplate extends Model {
             }
             if ($hasCHash) {
                 $this->bind(':chash', $contentHash);
+            }
+            if ($hasPdfPath) {
+                $this->bind(':pdf_path', $pdfPath);
+            }
+            if ($hasPdfName) {
+                $this->bind(':pdf_name', $pdfName);
+            }
+            if ($hasVideoUrl) {
+                $this->bind(':vid_url', $videoUrl);
+            }
+            if ($hasVideoTitle) {
+                $this->bind(':vid_title', $videoTitle);
             }
             $this->bind(':id', $templateId);
             $this->execute();
@@ -137,6 +395,22 @@ class CampaignTemplate extends Model {
             $insCols .= ', content_sha256';
             $insVals .= ', :chash';
         }
+        if ($hasPdfPath) {
+            $insCols .= ', pdf_attachment_path';
+            $insVals .= ', :pdf_path';
+        }
+        if ($hasPdfName) {
+            $insCols .= ', pdf_attachment_name';
+            $insVals .= ', :pdf_name';
+        }
+        if ($hasVideoUrl) {
+            $insCols .= ', video_url';
+            $insVals .= ', :vid_url';
+        }
+        if ($hasVideoTitle) {
+            $insCols .= ', video_title';
+            $insVals .= ', :vid_title';
+        }
         $insCols .= ', is_prebuilt, created_by';
         $insVals .= ', 0, :uid';
 
@@ -151,6 +425,18 @@ class CampaignTemplate extends Model {
         }
         if ($hasCHash) {
             $this->bind(':chash', $contentHash);
+        }
+        if ($hasPdfPath) {
+            $this->bind(':pdf_path', $pdfPath);
+        }
+        if ($hasPdfName) {
+            $this->bind(':pdf_name', $pdfName);
+        }
+        if ($hasVideoUrl) {
+            $this->bind(':vid_url', $videoUrl);
+        }
+        if ($hasVideoTitle) {
+            $this->bind(':vid_title', $videoTitle);
         }
         $this->bind(':uid', $userId);
         $this->execute();

@@ -1089,6 +1089,148 @@ assertOpt(
     'Migration 0090 unlocks mismatched future secondary-sender items while leaving primary campaign queue untouched'
 );
 
+echo "[21/21] Testing Migration 0091 PDF & Video Attachments + Per-Campaign Live Pacing Metrics...\n";
+@$db->exec("ALTER TABLE campaign_templates ADD COLUMN is_prebuilt INTEGER DEFAULT 0");
+@$db->exec("ALTER TABLE campaign_templates ADD COLUMN created_by INTEGER");
+@$db->exec("ALTER TABLE campaign_templates ADD COLUMN created_at DATETIME NULL");
+@$db->exec("ALTER TABLE campaign_templates ADD COLUMN updated_at DATETIME NULL");
+require __DIR__ . '/../migrations/0091_template_pdf_video_and_attachments.php';
+CampaignTemplate::resetSchemaCache();
+CampaignBroadcast::resetSchemaCache();
+EmailQueueService::resetSchemaCache();
+
+// 1. Traversal protection on attachment path sanitizer
+assertOpt(
+    CampaignTemplate::sanitizeAttachmentRelPath('../secret.pdf') === null
+    && CampaignTemplate::sanitizeAttachmentRelPath('app/config/database.php') === null
+    && CampaignTemplate::sanitizeAttachmentRelPath('public/uploads/campaign_attachments/brochure.pdf') === 'public/uploads/campaign_attachments/brochure.pdf',
+    'Attachment relative path sanitizer blocks path traversal while permitting safe uploads folder paths'
+);
+
+// 2. Simulated PDF upload + Template persistence + MIME payload dispatch + cleanup
+$tmpFakePdf = tempnam(sys_get_temp_dir(), 'fake_pdf_');
+file_put_contents($tmpFakePdf, 'NOT A REAL PDF');
+$invalidRejected = false;
+try {
+    CampaignTemplate::handleMediaUpload([
+        'pdf_file' => ['name' => 'bad.pdf', 'tmp_name' => $tmpFakePdf, 'size' => 14, 'error' => UPLOAD_ERR_OK]
+    ], []);
+} catch (InvalidArgumentException $e) {
+    $invalidRejected = true;
+}
+@unlink($tmpFakePdf);
+assertOpt($invalidRejected, 'PDF uploader rejects spoofed .pdf file missing %PDF- header');
+
+$tmpRealPdf = tempnam(sys_get_temp_dir(), 'real_pdf_');
+file_put_contents($tmpRealPdf, "%PDF-1.4\n1 0 obj <<>> endobj\ntrailer <<>>\n%%EOF\n");
+$uploadedMedia = CampaignTemplate::handleMediaUpload([
+    'pdf_file' => ['name' => 'Workshop Brochure.pdf', 'tmp_name' => $tmpRealPdf, 'size' => filesize($tmpRealPdf), 'error' => UPLOAD_ERR_OK]
+], [
+    'video_url' => 'https://youtu.be/dQw4w9WgXcQ',
+    'video_title' => 'Workshop Walkthrough'
+]);
+@unlink($tmpRealPdf);
+
+$uploadedAbsPdf = CampaignTemplate::resolveSafeAttachmentAbsPath($uploadedMedia['pdf_attachment_path'] ?? null);
+assertOpt(
+    !empty($uploadedMedia['pdf_attachment_path']) && $uploadedAbsPdf !== null && file_exists($uploadedAbsPdf)
+    && ($uploadedMedia['video_url'] ?? '') === 'https://youtu.be/dQw4w9WgXcQ',
+    'Valid PDF & Video URL persisted cleanly into public/uploads/campaign_attachments'
+);
+
+$videoCardHtml = CampaignTemplate::renderVideoCardHtml((string)$uploadedMedia['video_url'], (string)$uploadedMedia['video_title']);
+assertOpt(
+    str_contains($videoCardHtml, 'https://youtu.be/dQw4w9WgXcQ') && str_contains($videoCardHtml, 'Workshop Walkthrough'),
+    'Inbox-safe video card renders clickable link & title cleanly'
+);
+
+$tplModel = new CampaignTemplate();
+$mediaTplId = $tplModel->saveTemplate([
+    'name' => 'Brochure + Video Template',
+    'category' => 'promotional',
+    'subject_default' => 'Workshop Pack',
+    'html_content' => '<p>See brochure attached and watch below:</p>' . $videoCardHtml,
+    'pdf_attachment_path' => $uploadedMedia['pdf_attachment_path'],
+    'pdf_attachment_name' => $uploadedMedia['pdf_attachment_name'],
+    'video_url' => $uploadedMedia['video_url'],
+    'video_title' => $uploadedMedia['video_title'],
+], 1);
+$savedMediaTpl = $tplModel->getById($mediaTplId);
+assertOpt(
+    $savedMediaTpl
+    && $savedMediaTpl->pdf_attachment_path === $uploadedMedia['pdf_attachment_path']
+    && $savedMediaTpl->video_url === 'https://youtu.be/dQw4w9WgXcQ',
+    'CampaignTemplate::saveTemplate persists pdf_attachment_path and video_url columns'
+);
+
+// Launch a campaign carrying that template's PDF attachment and confirm EmailQueueService attaches it in payload
+$pdfCampId = $bModel->saveCampaign([
+    'name' => 'Brochure Campaign Dispatch',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'news@optin.axiora.test',
+    'list_id' => $optinListId,
+    'template_id' => $mediaTplId,
+    'subject_a' => 'Attached PDF Brochure',
+    'html_content' => '<p>Hello team, please check the PDF brochure attached to this note.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+    'pdf_attachment_path' => $uploadedMedia['pdf_attachment_path'],
+    'pdf_attachment_name' => $uploadedMedia['pdf_attachment_name'],
+    'video_url' => $uploadedMedia['video_url'],
+    'video_title' => $uploadedMedia['video_title'],
+], 1);
+$bModel->launchCampaign($pdfCampId, 1);
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '-5 seconds') WHERE campaign_id = {$pdfCampId}");
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-1 hour') WHERE sender_email = 'news@optin.axiora.test'");
+$db->exec("UPDATE campaign_domain_dispatch_state SET last_dispatched_at = datetime('now', '-1 hour') WHERE domain_name = 'optin.axiora.test'");
+TestInfraMockAdapter::reset();
+EmailQueueService::processBatch(1, 5, 'worker_pdf_test');
+$pdfMsgs = TestInfraMockAdapter::getDispatchedMessages();
+assertOpt(
+    !empty($pdfMsgs[0]['attachments'][0]['path'])
+    && ($pdfMsgs[0]['attachments'][0]['type'] ?? '') === 'application/pdf',
+    'EmailQueueService attaches campaign PDF file to outgoing mailer payload'
+);
+
+// Verify SmtpAdapter::resolveAttachments reads that PDF file cleanly via reflection
+$smtpReflect = new ReflectionClass('SmtpAdapter');
+$resolveMethod = $smtpReflect->getMethod('resolveAttachments');
+$resolveMethod->setAccessible(true);
+$smtpDummy = $smtpReflect->newInstanceWithoutConstructor();
+$resolvedAtt = $resolveMethod->invoke($smtpDummy, $pdfMsgs[0]);
+assertOpt(
+    count($resolvedAtt) === 1 && str_starts_with($resolvedAtt[0]['content'] ?? '', '%PDF-1.4'),
+    'SmtpAdapter::resolveAttachments loads binary PDF content safely for SMTP/SES MIME dispatch'
+);
+
+// Cleanup test PDF file on disk
+if ($uploadedAbsPdf && file_exists($uploadedAbsPdf)) {
+    @unlink($uploadedAbsPdf);
+}
+
+// 3. Per-campaign live pacing metrics on CampaignBroadcast::getAllCampaigns() and Monitoring Data
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-10 seconds') WHERE sender_email = 'contacts@axioraglobalsolutions.in'");
+$allCamps = $bModel->getAllCampaigns([], 50, 0);
+$primaryCard = null;
+foreach ($allCamps as $cand) {
+    if ((int)$cand->campaign_id === $primaryBusyId) {
+        $primaryCard = $cand;
+        break;
+    }
+}
+assertOpt(
+    $primaryCard
+    && (int)($primaryCard->pending_count ?? 0) > 0
+    && !empty($primaryCard->active_sender_email)
+    && (int)($primaryCard->pacing_remaining_seconds ?? 0) > 0,
+    'CampaignBroadcast::getAllCampaigns populates per-campaign pending_count, active_sender_email, and live pacing_remaining_seconds'
+);
+$monSummary = MarketingSchedulerService::getGlobalMonitoringData(null, $db);
+assertOpt(
+    !empty($monSummary['active_campaigns']) && is_array($monSummary['active_campaigns']),
+    'MarketingSchedulerService::getGlobalMonitoringData includes active_campaigns summary for header pacing label'
+);
+
 echo "\n====================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";

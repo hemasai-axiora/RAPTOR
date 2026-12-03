@@ -75,8 +75,14 @@ class CampaignBroadcast extends Model
         }
 
         $queueSubquery = $hasQueueTable
-            ? '(SELECT last_error FROM campaign_email_queue q WHERE q.campaign_id = c.campaign_id AND q.last_error IS NOT NULL AND q.last_error != "" ORDER BY q.queue_id DESC LIMIT 1) as latest_queue_error'
-            : 'NULL as latest_queue_error';
+            ? '(SELECT last_error FROM campaign_email_queue q WHERE q.campaign_id = c.campaign_id AND q.last_error IS NOT NULL AND q.last_error != "" ORDER BY q.queue_id DESC LIMIT 1) as latest_queue_error,
+               (SELECT COUNT(*) FROM campaign_email_queue q WHERE q.campaign_id = c.campaign_id AND q.status = "pending") as pending_count,
+               (SELECT MIN(q.scheduled_at) FROM campaign_email_queue q WHERE q.campaign_id = c.campaign_id AND q.status = "pending") as next_scheduled_utc,
+               COALESCE(
+                   NULLIF((SELECT q.assigned_from_email FROM campaign_email_queue q WHERE q.campaign_id = c.campaign_id AND q.status IN ("pending", "processing") AND q.assigned_from_email IS NOT NULL AND TRIM(q.assigned_from_email) != "" ORDER BY q.scheduled_at ASC, q.queue_id ASC LIMIT 1), ""),
+                   c.from_email
+               ) as active_sender_email'
+            : 'NULL as latest_queue_error, 0 as pending_count, NULL as next_scheduled_utc, c.from_email as active_sender_email';
 
         $sql = "SELECT c.*,
                        l.name as list_name,
@@ -108,7 +114,45 @@ class CampaignBroadcast extends Model
         foreach ($params as $k => $v) {
             $this->bind($k, $v);
         }
-        return $this->resultSet() ?: [];
+        $rows = $this->resultSet() ?: [];
+
+        if (!empty($rows) && class_exists('MarketingSchedulerService')) {
+            $now = time();
+            foreach ($rows as $row) {
+                $pendingCount = (int)($row->pending_count ?? 0);
+                $row->pending_count = $pendingCount;
+                $senderEmail = strtolower(trim((string)($row->active_sender_email ?? $row->from_email ?? '')));
+                $row->active_sender_email = $senderEmail;
+                $row->pacing_remaining_seconds = 0;
+
+                if (in_array($row->status ?? '', ['sending', 'queued'], true)) {
+                    $dom = MarketingSchedulerService::normalizeDomain($senderEmail);
+                    $cat = trim((string)($row->campaign_category ?? 'cold_outreach')) ?: 'cold_outreach';
+                    $spacing = (int)($row->send_interval_seconds ?? MarketingSchedulerService::GLOBAL_INTERVAL_SECONDS);
+
+                    $senderRemaining = ($senderEmail !== '' || $dom !== '')
+                        ? MarketingSchedulerService::getSecondsUntilNextSenderDispatch($senderEmail, $dom, $spacing, $db, $cat)
+                        : MarketingSchedulerService::getSecondsUntilNextDispatch($db);
+
+                    $schedWait = 0;
+                    if (!empty($row->next_scheduled_utc)) {
+                        $schedTs = strtotime((string)$row->next_scheduled_utc . ' UTC');
+                        if ($schedTs === false) {
+                            $schedTs = strtotime((string)$row->next_scheduled_utc);
+                        }
+                        if ($schedTs !== false && $schedTs > $now) {
+                            $schedWait = $schedTs - $now;
+                        }
+                    }
+
+                    $row->pacing_remaining_seconds = ($pendingCount > 0)
+                        ? max($senderRemaining, $schedWait)
+                        : $senderRemaining;
+                }
+            }
+        }
+
+        return $rows;
     }
 
     /**
@@ -291,6 +335,22 @@ class CampaignBroadcast extends Model
         $hasComplaintThresh = $this->hasCampaignColumn('complaint_pause_threshold');
         $hasTrackOpens = $this->hasCampaignColumn('track_opens');
         $hasTrackClicks = $this->hasCampaignColumn('track_clicks');
+        $hasPdfPath = $this->hasCampaignColumn('pdf_attachment_path');
+        $hasPdfName = $this->hasCampaignColumn('pdf_attachment_name');
+        $hasVideoUrl = $this->hasCampaignColumn('video_url');
+        $hasVideoTitle = $this->hasCampaignColumn('video_title');
+
+        $pdfPath = class_exists('CampaignTemplate')
+            ? CampaignTemplate::sanitizeAttachmentRelPath($data['pdf_attachment_path'] ?? null)
+            : null;
+        $pdfName = ($pdfPath !== null)
+            ? (trim((string)($data['pdf_attachment_name'] ?? '')) ?: basename($pdfPath))
+            : null;
+        $videoUrl = trim((string)($data['video_url'] ?? '')) ?: null;
+        if ($videoUrl !== null && !preg_match('/^(https?:\/\/|public\/uploads\/campaign_attachments\/)/i', $videoUrl)) {
+            $videoUrl = null;
+        }
+        $videoTitle = trim((string)($data['video_title'] ?? '')) ?: null;
 
         $trackOpensVal = array_key_exists('track_opens', $data)
             ? (!empty($data['track_opens']) ? 1 : 0)
@@ -368,6 +428,18 @@ class CampaignBroadcast extends Model
             if ($hasTrackClicks) {
                 $sql .= ', track_clicks = :tclicks';
             }
+            if ($hasPdfPath) {
+                $sql .= ', pdf_attachment_path = :pdf_path';
+            }
+            if ($hasPdfName) {
+                $sql .= ', pdf_attachment_name = :pdf_name';
+            }
+            if ($hasVideoUrl) {
+                $sql .= ', video_url = :vid_url';
+            }
+            if ($hasVideoTitle) {
+                $sql .= ', video_title = :vid_title';
+            }
             $sql .= ', updated_at = CURRENT_TIMESTAMP WHERE campaign_id = :id';
 
             $this->query($sql);
@@ -420,6 +492,18 @@ class CampaignBroadcast extends Model
             }
             if ($hasTrackClicks) {
                 $this->bind(':tclicks', $trackClicksVal);
+            }
+            if ($hasPdfPath) {
+                $this->bind(':pdf_path', $pdfPath);
+            }
+            if ($hasPdfName) {
+                $this->bind(':pdf_name', $pdfName);
+            }
+            if ($hasVideoUrl) {
+                $this->bind(':vid_url', $videoUrl);
+            }
+            if ($hasVideoTitle) {
+                $this->bind(':vid_title', $videoTitle);
             }
             $this->bind(':id', $campaignId);
             $this->execute();
@@ -483,6 +567,22 @@ class CampaignBroadcast extends Model
             $insCols .= ', track_clicks';
             $insVals .= ', :tclicks';
         }
+        if ($hasPdfPath) {
+            $insCols .= ', pdf_attachment_path';
+            $insVals .= ', :pdf_path';
+        }
+        if ($hasPdfName) {
+            $insCols .= ', pdf_attachment_name';
+            $insVals .= ', :pdf_name';
+        }
+        if ($hasVideoUrl) {
+            $insCols .= ', video_url';
+            $insVals .= ', :vid_url';
+        }
+        if ($hasVideoTitle) {
+            $insCols .= ', video_title';
+            $insVals .= ', :vid_title';
+        }
 
         $insCols .= ', status, created_by';
         $insVals .= ', "draft", :uid';
@@ -538,6 +638,18 @@ class CampaignBroadcast extends Model
         }
         if ($hasTrackClicks) {
             $this->bind(':tclicks', $trackClicksVal);
+        }
+        if ($hasPdfPath) {
+            $this->bind(':pdf_path', $pdfPath);
+        }
+        if ($hasPdfName) {
+            $this->bind(':pdf_name', $pdfName);
+        }
+        if ($hasVideoUrl) {
+            $this->bind(':vid_url', $videoUrl);
+        }
+        if ($hasVideoTitle) {
+            $this->bind(':vid_title', $videoTitle);
         }
         $this->bind(':uid', $userId);
         $this->execute();
