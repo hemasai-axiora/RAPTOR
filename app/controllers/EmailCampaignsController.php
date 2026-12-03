@@ -270,6 +270,47 @@ class EmailCampaignsController extends Controller {
         $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
     }
 
+    /**
+     * AJAX preview returning failure reasons grouped by reason and exact eligible/skipped counts before retry.
+     */
+    public function analyticsRetryPreview() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        header('Content-Type: application/json');
+        $campaignId = (int)($_GET['campaign_id'] ?? 0);
+        $includeAlreadyRetried = !empty($_GET['include_already_retried']) && $_GET['include_already_retried'] !== '0';
+        echo json_encode(CampaignAnalyticsV3Service::getRetryFailedPreview($campaignId, $includeAlreadyRetried));
+        exit();
+    }
+
+    /**
+     * V3 Action: Retry failed recipients of the selected campaign via the normal paced queue.
+     */
+    public function analyticsRetryFailed() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+
+        $campaignId = (int)($_POST['campaign_id'] ?? 0);
+        $includeAlreadyRetried = !empty($_POST['include_already_retried']);
+        $confirmRepeatRetry = (strtoupper(trim((string)($_POST['confirm_repeat_retry'] ?? ''))) === 'YES');
+
+        $res = CampaignAnalyticsV3Service::retryFailedRecipients(
+            $campaignId,
+            (int)($_SESSION['user_id'] ?? 0),
+            $includeAlreadyRetried,
+            $confirmRepeatRetry
+        );
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Unable to retry failed emails.');
+        $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
+    }
+
     public function analyticsExport() {
         $campaignId = !empty($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : null;
         $csv = CampaignAnalyticsService::exportAnalyticsCsv($campaignId);

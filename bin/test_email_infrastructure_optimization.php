@@ -1633,6 +1633,146 @@ assertOpt(
     'Cancel enforces typed confirm, marks unsent queue/recipients cancelled without deleting rows, writes audit log, and leaves Camp B untouched'
 );
 
+echo "[27/27] Testing Phase 3 Item 3: Retry Failed Emails (Grouped Reasons, Suppression/Bounce/Complaint Skips, 1-Retry Limit, Zero Duplicates)...\n";
+require __DIR__ . '/../migrations/0095_campaign_recipient_retries.php';
+
+$retryListId = 9095;
+$db->exec("INSERT OR IGNORE INTO campaign_lists (list_id, name) VALUES ({$retryListId}, 'Item3 Retry List')");
+
+$retryCampId = $bModel->saveCampaign([
+    'name' => 'Retry Failed Check Camp D',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $retryListId,
+    'subject_a' => 'Retry Test Subject',
+    'html_content' => '<p>Retry mechanism verification email.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'completed', sent_count = 1 WHERE campaign_id = {$retryCampId}");
+
+// Helper to seed contacts, recipients, and queue entries for every classification case
+$seedRetryCase = static function (
+    int $cid,
+    string $email,
+    string $recipStatus,
+    string $qStatus,
+    ?string $lastError,
+    string $bounceType = 'none',
+    string $contactStatus = 'subscribed'
+) use ($db): int {
+    $db->prepare("INSERT INTO campaign_contacts (email, first_name, status, consent_type) VALUES (:e, 'Test', :cs, 'explicit_optin')")
+       ->execute([':e' => $email, ':cs' => $contactStatus]);
+    $contactId = (int)$db->lastInsertId();
+    $tok = bin2hex(random_bytes(16));
+    $db->prepare("INSERT INTO campaign_recipients (campaign_id, contact_id, email, status, bounce_type, bounce_reason, unsubscribe_token)
+                  VALUES (:cid, :ctid, :e, :rs, :bt, :br, :tok)")
+       ->execute([':cid' => $cid, ':ctid' => $contactId, ':e' => $email, ':rs' => $recipStatus, ':bt' => $bounceType, ':br' => $lastError, ':tok' => $tok]);
+    $rid = (int)$db->lastInsertId();
+    $db->prepare("INSERT INTO campaign_email_queue (campaign_id, recipient_id, status, priority, attempts, max_attempts, scheduled_at, last_error)
+                  VALUES (:cid, :rid, :qs, 10, 3, 3, datetime('now', '-10 minutes'), :err)")
+       ->execute([':cid' => $cid, ':rid' => $rid, ':qs' => $qStatus, ':err' => $lastError]);
+    return $rid;
+};
+
+// Seed 2 eligible failed recipients, 5 skipped failed recipients (suppression, hard bounce, complaint, duplicate sent queue, cancelled), and 1 delivered recipient
+$ridElig1 = $seedRetryCase($retryCampId, 'elig1_retry@example.test', 'failed', 'failed', 'SMTP 421 Temporary deferral');
+$ridElig2 = $seedRetryCase($retryCampId, 'elig2_retry@example.test', 'failed', 'failed', 'SMTP 421 Temporary deferral');
+$ridSupp  = $seedRetryCase($retryCampId, 'supp_retry@example.test', 'failed', 'failed', 'Provider timeout');
+$db->exec("INSERT OR IGNORE INTO campaign_suppressions (email, reason) VALUES ('supp_retry@example.test', 'unsubscribe')");
+$ridHard  = $seedRetryCase($retryCampId, 'hard_retry@example.test', 'failed', 'failed', '550 5.1.1 User unknown', 'hard', 'bounced');
+$ridComp  = $seedRetryCase($retryCampId, 'comp_retry@example.test', 'failed', 'failed', 'Feedback loop block', 'none', 'complained');
+$ridDupQ  = $seedRetryCase($retryCampId, 'dupq_retry@example.test', 'failed', 'sent', 'Stale recipient status');
+$ridCanc  = $seedRetryCase($retryCampId, 'canc_retry@example.test', 'failed', 'cancelled', 'User cancelled');
+$db->exec("INSERT INTO campaign_recipient_cancellations (recipient_id, campaign_id, cancelled_by) VALUES ({$ridCanc}, {$retryCampId}, 1)");
+$ridDeliv = $seedRetryCase($retryCampId, 'deliv_retry@example.test', 'delivered', 'sent', null);
+
+// Preview check: grouped failure reasons + exact eligible & skipped breakdowns
+$retryPrev = CampaignAnalyticsV3Service::getRetryFailedPreview($retryCampId, false, $db);
+assertOpt(
+    $retryPrev['success'] === true
+    && (int)$retryPrev['total_failed'] === 7
+    && (int)$retryPrev['eligible_count'] === 2
+    && (int)$retryPrev['skipped_total'] === 5
+    && (int)($retryPrev['skipped_breakdown']['global_suppression'] ?? 0) === 1
+    && (int)($retryPrev['skipped_breakdown']['hard_bounce'] ?? 0) === 1
+    && (int)($retryPrev['skipped_breakdown']['complained'] ?? 0) === 1
+    && (int)($retryPrev['skipped_breakdown']['already_queued_or_sent'] ?? 0) === 1
+    && (int)($retryPrev['skipped_breakdown']['cancelled'] ?? 0) === 1
+    && !empty($retryPrev['failure_reasons'])
+    && $retryPrev['failure_reasons'][0]['reason'] === 'SMTP 421 Temporary deferral'
+    && (int)$retryPrev['failure_reasons'][0]['count'] === 2,
+    'Retry preview groups failure reasons cleanly and skips suppressed, hard-bounced, complained, duplicate-queued, and cancelled recipients'
+);
+
+// Cancelled campaign rejects retry without changing data
+$cancelledRetryReject = CampaignAnalyticsV3Service::retryFailedRecipients($cancelTargetId, 1, false, false, $db);
+assertOpt($cancelledRetryReject['success'] === false, 'Cancelled campaign rejects retry failed operation cleanly');
+
+// Execute first retry: re-queues ONLY the 2 eligible recipients, zero inline dispatches, preserves delivered/skipped rows, writes audit log
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '+2 hours') WHERE campaign_id = {$campBId}");
+TestInfraMockAdapter::reset();
+$retryRun1 = CampaignAnalyticsV3Service::retryFailedRecipients($retryCampId, 1, false, false, $db);
+$inlineSentCount = count(TestInfraMockAdapter::getDispatchedMessages());
+$retryCampAfter = $bModel->getById($retryCampId);
+$qElig1Status = $db->query("SELECT status FROM campaign_email_queue WHERE recipient_id = {$ridElig1}")->fetchColumn();
+$qElig2Status = $db->query("SELECT status FROM campaign_email_queue WHERE recipient_id = {$ridElig2}")->fetchColumn();
+$qSuppStatus  = $db->query("SELECT status FROM campaign_email_queue WHERE recipient_id = {$ridSupp}")->fetchColumn();
+$qHardStatus  = $db->query("SELECT status FROM campaign_email_queue WHERE recipient_id = {$ridHard}")->fetchColumn();
+$qCompStatus  = $db->query("SELECT status FROM campaign_email_queue WHERE recipient_id = {$ridComp}")->fetchColumn();
+$auditRetried1 = CampaignAnalyticsV3Service::getAuditLogPage(['campaign_id' => $retryCampId, 'action' => 'retried'], 1, 10, $db);
+
+assertOpt(
+    $retryRun1['success'] === true
+    && (int)$retryRun1['affected_count'] === 2
+    && $inlineSentCount === 0
+    && $retryCampAfter->status === 'queued'
+    && $qElig1Status === 'pending' && $qElig2Status === 'pending'
+    && $qSuppStatus === 'failed' && $qHardStatus === 'failed' && $qCompStatus === 'failed'
+    && count($auditRetried1['rows']) === 1
+    && (int)$auditRetried1['rows'][0]['affected_count'] === 2,
+    'First retry queues only 2 eligible recipients into normal pending queue without inline sending, skips suppressed/bounced/complained, and logs audit entry'
+);
+
+// Dispatch re-queued items through normal worker pacing; confirm only elig1 & elig2 send and sibling Camp B stays intact
+$db->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes') WHERE state_id = 1");
+$db->exec("UPDATE campaign_domain_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+TestInfraMockAdapter::reset();
+$retryWorker1 = EmailQueueService::processBatch(1, 5, 'retry_worker_1');
+$db->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes') WHERE state_id = 1");
+$db->exec("UPDATE campaign_domain_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+$retryWorker2 = EmailQueueService::processBatch(1, 5, 'retry_worker_2');
+$delivSentCount = (int)$db->query("SELECT COUNT(*) FROM campaign_email_queue WHERE recipient_id = {$ridDeliv}")->fetchColumn();
+assertOpt(
+    ($retryWorker1['sent'] ?? 0) === 1
+    && ($retryWorker2['sent'] ?? 0) === 1
+    && $delivSentCount === 1,
+    'Normal queue worker dispatches both retried recipients under pacing rules with zero duplicates on already-delivered recipient'
+);
+
+// Simulate elig1 failing a second time -> verify 1-retry limit blocks default retry & requires explicit secondary confirmation
+$db->exec("UPDATE campaign_recipients SET status = 'failed', bounce_reason = 'Transient 451 again' WHERE recipient_id = {$ridElig1}");
+$db->exec("UPDATE campaign_email_queue SET status = 'failed', last_error = 'Transient 451 again' WHERE recipient_id = {$ridElig1}");
+
+$prev2Default = CampaignAnalyticsV3Service::getRetryFailedPreview($retryCampId, false, $db);
+$retry2Blocked = CampaignAnalyticsV3Service::retryFailedRecipients($retryCampId, 1, false, false, $db);
+$retry2Unconfirmed = CampaignAnalyticsV3Service::retryFailedRecipients($retryCampId, 1, true, false, $db);
+$retry2Confirmed = CampaignAnalyticsV3Service::retryFailedRecipients($retryCampId, 1, true, true, $db);
+$elig1RetryCount = (int)$db->query("SELECT retry_count FROM campaign_recipient_retries WHERE campaign_id = {$retryCampId} AND recipient_id = {$ridElig1}")->fetchColumn();
+
+assertOpt(
+    (int)$prev2Default['eligible_count'] === 0
+    && (int)($prev2Default['skipped_breakdown']['already_retried'] ?? 0) === 1
+    && $retry2Blocked['success'] === false
+    && $retry2Unconfirmed['success'] === false
+    && $retry2Confirmed['success'] === true
+    && (int)$retry2Confirmed['affected_count'] === 1
+    && $elig1RetryCount === 2,
+    '1-retry limit blocks repeat retries by default and without secondary confirmation, succeeds only when explicitly re-confirmed while still excluding suppressed/bounced/complained'
+);
+
 // Restore V3 flag OFF at end of tests
 $db->exec("UPDATE settings SET setting_value = '0' WHERE setting_key = 'analytics_v3_actions_enabled'");
 

@@ -86,7 +86,10 @@ $sesRep       = $sesRepPanel['data'] ?? [];
         <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-circle-info me-2"></i>Campaign Overview: <?php echo htmlspecialchars($details['name']); ?></h6>
         <div class="d-flex align-items-center gap-2 flex-wrap">
             <?php if (!empty($analytics_v3_enabled)): ?>
-                <?php $cStat = strtolower((string)($details['status'] ?? '')); ?>
+                <?php
+                    $cStat = strtolower((string)($details['status'] ?? ''));
+                    $v3FailedCnt = (int)($prog['failed'] ?? 0);
+                ?>
                 <?php if (in_array($cStat, ['sending', 'queued'], true)): ?>
                     <button type="button" class="btn btn-sm btn-outline-warning fw-semibold v3-open-action-btn"
                             data-action-type="pause"
@@ -100,6 +103,13 @@ $sesRep       = $sesRepPanel['data'] ?? [];
                             data-campaign-id="<?php echo (int)$details['campaign_id']; ?>"
                             data-campaign-name="<?php echo htmlspecialchars((string)$details['name']); ?>">
                         <i class="fa-solid fa-play me-1"></i>Resume Campaign
+                    </button>
+                <?php endif; ?>
+                <?php if ($v3FailedCnt > 0 && !in_array($cStat, ['draft', 'cancelled'], true)): ?>
+                    <button type="button" class="btn btn-sm btn-outline-primary fw-semibold v3-open-retry-btn"
+                            data-campaign-id="<?php echo (int)$details['campaign_id']; ?>"
+                            data-campaign-name="<?php echo htmlspecialchars((string)$details['name']); ?>">
+                        <i class="fa-solid fa-rotate-right me-1"></i>Retry Failed (<?php echo number_format($v3FailedCnt); ?>)
                     </button>
                 <?php endif; ?>
                 <?php if (in_array($cStat, ['draft', 'scheduled', 'queued', 'sending', 'paused'], true)): ?>
@@ -381,7 +391,15 @@ $sesRep       = $sesRepPanel['data'] ?? [];
 <div class="card border-0 shadow-sm mb-4" id="v2-recipients-section">
     <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
         <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-users-viewfinder me-2"></i>Recipient Engagement Drill-Down (<?php echo number_format((int)($recipData['total'] ?? 0)); ?>)</h6>
-        <div class="btn-group btn-group-sm no-print">
+        <div class="d-flex flex-wrap align-items-center gap-2 no-print">
+            <?php if (!empty($analytics_v3_enabled) && !empty($details) && (int)($prog['failed'] ?? 0) > 0 && !in_array(strtolower((string)($details['status'] ?? '')), ['draft', 'cancelled'], true)): ?>
+                <button type="button" class="btn btn-sm btn-outline-primary fw-semibold v3-open-retry-btn"
+                        data-campaign-id="<?php echo (int)$details['campaign_id']; ?>"
+                        data-campaign-name="<?php echo htmlspecialchars((string)$details['name']); ?>">
+                    <i class="fa-solid fa-rotate-right me-1"></i>Retry Failed (<?php echo number_format((int)$prog['failed']); ?>)
+                </button>
+            <?php endif; ?>
+            <div class="btn-group btn-group-sm">
             <?php
                 $curRF = (string)($recipData['filter'] ?? 'all');
                 foreach (['all' => 'All', 'opened' => 'Opened', 'clicked' => 'Clicked', 'bounced' => 'Bounced', 'failed' => 'Failed'] as $fk => $fLbl):
@@ -394,6 +412,7 @@ $sesRep       = $sesRepPanel['data'] ?? [];
             ?>
                 <a href="<?php echo $urlF; ?>" class="btn <?php echo ($curRF === $fk) ? 'btn-primary' : 'btn-outline-secondary'; ?>"><?php echo $fLbl; ?></a>
             <?php endforeach; ?>
+            </div>
         </div>
     </div>
     <div class="table-responsive">
@@ -520,6 +539,87 @@ $sesRep       = $sesRepPanel['data'] ?? [];
         </form>
     </div>
 </div>
+
+<!-- Item 3: Retry Failed Emails Modal (Grouped Failure Reasons + Suppression Exclusions + 1-Retry Guard) -->
+<div class="modal fade" id="v3RetryFailedModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <form method="POST" action="index.php?route=email_campaigns/analyticsRetryFailed">
+            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+            <input type="hidden" name="campaign_id" id="v3-retry-cid" value="">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold text-primary"><i class="fa-solid fa-rotate-right me-2"></i>Retry Failed Emails: <span id="v3-retry-cname"></span></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body small">
+                    <div id="v3-retry-loading" class="text-muted py-3 text-center">Loading failure reasons and suppression checks...</div>
+                    <div id="v3-retry-error" class="alert alert-danger py-2 d-none"></div>
+                    <div id="v3-retry-content" class="d-none">
+                        <h6 class="fw-bold text-dark mb-2">1. Failure Reasons (Grouped by Reason)</h6>
+                        <div class="table-responsive mb-3 border rounded" style="max-height: 190px;">
+                            <table class="table table-sm table-striped mb-0" style="font-size: 0.8rem;">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Failure Reason</th>
+                                        <th class="text-end">Total</th>
+                                        <th class="text-end">Eligible</th>
+                                        <th class="text-end">Skipped</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="v3-retry-reasons-body"></tbody>
+                            </table>
+                        </div>
+
+                        <h6 class="fw-bold text-dark mb-2">2. Safety Exclusions &amp; Records Affected</h6>
+                        <div class="row g-2 mb-3">
+                            <div class="col-md-4">
+                                <div class="p-2.5 bg-primary-subtle border border-primary-subtle rounded text-center">
+                                    <span class="text-muted d-block">Eligible to Re-Queue</span>
+                                    <strong class="fs-5 text-primary" id="v3-retry-eligible-cnt">0</strong>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="p-2.5 bg-light border rounded text-center">
+                                    <span class="text-muted d-block">Total Failed Rows</span>
+                                    <strong class="fs-5 text-dark" id="v3-retry-total-cnt">0</strong>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="p-2.5 bg-warning-subtle border border-warning-subtle rounded text-center">
+                                    <span class="text-muted d-block">Safely Skipped</span>
+                                    <strong class="fs-5 text-warning-emphasis" id="v3-retry-skipped-cnt">0</strong>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="v3-retry-skip-details" class="alert alert-secondary py-2 mb-3"></div>
+
+                        <div id="v3-retry-repeat-box" class="alert alert-warning py-2 mb-3 d-none">
+                            <div class="form-check mb-2">
+                                <input class="form-check-input" type="checkbox" name="include_already_retried" value="1" id="v3-retry-include-repeat">
+                                <label class="form-check-label fw-semibold" for="v3-retry-include-repeat">
+                                    Include <span id="v3-retry-already-cnt">0</span> recipient(s) that already used their 1-retry limit
+                                </label>
+                            </div>
+                            <div id="v3-retry-repeat-confirm-wrap" class="d-none">
+                                <label class="form-label fw-semibold mb-1">Confirm additional retry by typing <code>YES</code>:</label>
+                                <input type="text" name="confirm_repeat_retry" id="v3-retry-confirm-repeat-input" class="form-control form-control-sm" placeholder="Type YES" autocomplete="off">
+                            </div>
+                        </div>
+
+                        <div class="alert alert-info py-2 mb-0">
+                            <i class="fa-solid fa-gauge me-1"></i>Eligible recipients enter the normal queue and respect all per-domain pacing intervals, warm-up caps, SES quotas, and duplicate-send checks.
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
+                    <button type="submit" id="v3-retry-submit-btn" class="btn btn-sm btn-primary fw-semibold" disabled>Confirm Retry Failed Emails</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
 <?php endif; ?>
 
 <script>
@@ -557,6 +657,152 @@ document.addEventListener('DOMContentLoaded', function() {
                 .catch(function() { cntEl.textContent = '0'; });
         });
     });
+
+    // Item 3: Retry Failed Preview & 1-Retry Secondary Confirmation
+    const retryModalEl = document.getElementById('v3RetryFailedModal');
+    const retryIncChk = document.getElementById('v3-retry-include-repeat');
+    const retryConfirmWrap = document.getElementById('v3-retry-repeat-confirm-wrap');
+    const retryConfirmInput = document.getElementById('v3-retry-confirm-repeat-input');
+    const retrySubmitBtn = document.getElementById('v3-retry-submit-btn');
+    let retryState = { cid: '', eligible: 0, canRetry: false };
+
+    function updateRetrySubmitState() {
+        if (!retrySubmitBtn) return;
+        const repeatChecked = !!(retryIncChk && retryIncChk.checked);
+        const repeatConfirmed = !repeatChecked || ((retryConfirmInput ? retryConfirmInput.value.trim().toUpperCase() : '') === 'YES');
+        retrySubmitBtn.disabled = !(retryState.canRetry && retryState.eligible > 0 && repeatConfirmed);
+    }
+
+    function loadRetryPreview(cid, includeRepeat) {
+        const loadEl = document.getElementById('v3-retry-loading');
+        const errEl = document.getElementById('v3-retry-error');
+        const contentEl = document.getElementById('v3-retry-content');
+        if (loadEl) loadEl.classList.remove('d-none');
+        if (errEl) errEl.classList.add('d-none');
+        if (contentEl) contentEl.classList.add('d-none');
+        if (retrySubmitBtn) retrySubmitBtn.disabled = true;
+
+        const url = 'index.php?route=email_campaigns/analyticsRetryPreview&campaign_id='
+            + encodeURIComponent(cid) + (includeRepeat ? '&include_already_retried=1' : '');
+
+        fetch(url)
+            .then(r => r.json())
+            .then(res => {
+                if (loadEl) loadEl.classList.add('d-none');
+                if (!res || !res.success) {
+                    if (errEl) {
+                        errEl.textContent = (res && res.error) ? res.error : 'Unable to load failed recipients preview.';
+                        errEl.classList.remove('d-none');
+                    }
+                    return;
+                }
+                if (contentEl) contentEl.classList.remove('d-none');
+
+                retryState.eligible = Number(res.eligible_count || 0);
+                retryState.canRetry = Boolean(res.can_retry);
+
+                if (!res.can_retry && res.blocked_reason && errEl) {
+                    errEl.textContent = res.blocked_reason;
+                    errEl.classList.remove('d-none');
+                }
+
+                document.getElementById('v3-retry-eligible-cnt').textContent = String(res.eligible_count || 0);
+                document.getElementById('v3-retry-total-cnt').textContent = String(res.total_failed || 0);
+                document.getElementById('v3-retry-skipped-cnt').textContent = String(res.skipped_total || 0);
+
+                const tbody = document.getElementById('v3-retry-reasons-body');
+                tbody.textContent = '';
+                const groups = Array.isArray(res.failure_reasons) ? res.failure_reasons : [];
+                if (groups.length === 0) {
+                    const tr = document.createElement('tr');
+                    const td = document.createElement('td');
+                    td.colSpan = 4;
+                    td.className = 'text-center text-muted py-2';
+                    td.textContent = 'No failed recipients found for this campaign.';
+                    tr.appendChild(td);
+                    tbody.appendChild(tr);
+                } else {
+                    groups.forEach(function(g) {
+                        const tr = document.createElement('tr');
+                        const tdR = document.createElement('td');
+                        tdR.textContent = String(g.reason || 'Unknown failure reason');
+                        const tdT = document.createElement('td');
+                        tdT.className = 'text-end fw-semibold';
+                        tdT.textContent = String(g.count || 0);
+                        const tdE = document.createElement('td');
+                        tdE.className = 'text-end text-primary fw-semibold';
+                        tdE.textContent = String(g.eligible_count || 0);
+                        const tdS = document.createElement('td');
+                        tdS.className = 'text-end text-muted';
+                        tdS.textContent = String(g.skipped_count || 0);
+                        tr.append(tdR, tdT, tdE, tdS);
+                        tbody.appendChild(tr);
+                    });
+                }
+
+                const sk = res.skipped_breakdown || {};
+                const parts = [];
+                if (Number(sk.global_suppression || 0) > 0) parts.push('Global Suppression: ' + sk.global_suppression);
+                if (Number(sk.hard_bounce || 0) > 0) parts.push('Hard Bounced: ' + sk.hard_bounce);
+                if (Number(sk.complained || 0) > 0) parts.push('Complained: ' + sk.complained);
+                if (Number(sk.already_retried || 0) > 0) parts.push('Already Retried Once: ' + sk.already_retried);
+                if (Number(sk.already_queued_or_sent || 0) > 0) parts.push('Already Queued/Sent: ' + sk.already_queued_or_sent);
+                if (Number(sk.cancelled || 0) > 0) parts.push('Cancelled: ' + sk.cancelled);
+                const skipEl = document.getElementById('v3-retry-skip-details');
+                skipEl.textContent = parts.length > 0
+                    ? 'Skipped reasons: ' + parts.join(' | ')
+                    : 'Skipped reasons: None (all failed recipients are eligible).';
+
+                const repBox = document.getElementById('v3-retry-repeat-box');
+                const alreadyCnt = Number(sk.already_retried || 0);
+                if (alreadyCnt > 0 || includeRepeat) {
+                    if (alreadyCnt > 0) {
+                        document.getElementById('v3-retry-already-cnt').textContent = String(alreadyCnt);
+                    }
+                    repBox.classList.remove('d-none');
+                } else {
+                    repBox.classList.add('d-none');
+                }
+
+                updateRetrySubmitState();
+            })
+            .catch(function() {
+                if (loadEl) loadEl.classList.add('d-none');
+                if (errEl) {
+                    errEl.textContent = 'Network error while loading retry preview.';
+                    errEl.classList.remove('d-none');
+                }
+            });
+    }
+
+    document.querySelectorAll('.v3-open-retry-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            const cid = this.getAttribute('data-campaign-id');
+            const cname = this.getAttribute('data-campaign-name');
+            if (!retryModalEl || !window.bootstrap) return;
+            retryState = { cid: cid, eligible: 0, canRetry: false };
+            document.getElementById('v3-retry-cid').value = cid;
+            document.getElementById('v3-retry-cname').textContent = cname || '';
+            if (retryIncChk) retryIncChk.checked = false;
+            if (retryConfirmWrap) retryConfirmWrap.classList.add('d-none');
+            if (retryConfirmInput) retryConfirmInput.value = '';
+            new bootstrap.Modal(retryModalEl).show();
+            loadRetryPreview(cid, false);
+        });
+    });
+
+    if (retryIncChk) {
+        retryIncChk.addEventListener('change', function() {
+            const checked = Boolean(this.checked);
+            if (retryConfirmWrap) retryConfirmWrap.classList.toggle('d-none', !checked);
+            if (!checked && retryConfirmInput) retryConfirmInput.value = '';
+            if (retryState.cid) loadRetryPreview(retryState.cid, checked);
+            updateRetrySubmitState();
+        });
+    }
+    if (retryConfirmInput) {
+        retryConfirmInput.addEventListener('input', updateRetrySubmitState);
+    }
 
     // 4. Unique vs Total toggle
     document.querySelectorAll('.v2-metric-mode-btn').forEach(function(btn) {
