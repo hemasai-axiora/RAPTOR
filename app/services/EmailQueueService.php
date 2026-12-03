@@ -377,6 +377,9 @@ class EmailQueueService {
         if (!self::hasQueueColumn('assigned_domain')) {
             return false;
         }
+        if (MarketingSchedulerService::hasSenderDispatchStateTable($db)) {
+            return true;
+        }
         try {
             $hasRotCol = self::hasCampaignColumn('use_domain_rotation');
             $rotSelect = $hasRotCol ? 'MAX(COALESCE(c.use_domain_rotation, 0)) AS has_rot' : '0 AS has_rot';
