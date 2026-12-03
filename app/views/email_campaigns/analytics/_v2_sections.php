@@ -84,7 +84,33 @@ $sesRep       = $sesRepPanel['data'] ?? [];
 <div class="card border-0 shadow-sm mb-4">
     <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
         <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-circle-info me-2"></i>Campaign Overview: <?php echo htmlspecialchars($details['name']); ?></h6>
-        <div class="d-flex align-items-center gap-2">
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <?php if (!empty($analytics_v3_enabled)): ?>
+                <?php $cStat = strtolower((string)($details['status'] ?? '')); ?>
+                <?php if (in_array($cStat, ['sending', 'queued'], true)): ?>
+                    <button type="button" class="btn btn-sm btn-outline-warning fw-semibold v3-open-action-btn"
+                            data-action-type="pause"
+                            data-campaign-id="<?php echo (int)$details['campaign_id']; ?>"
+                            data-campaign-name="<?php echo htmlspecialchars((string)$details['name']); ?>">
+                        <i class="fa-solid fa-pause me-1"></i>Pause Campaign
+                    </button>
+                <?php elseif ($cStat === 'paused'): ?>
+                    <button type="button" class="btn btn-sm btn-outline-success fw-semibold v3-open-action-btn"
+                            data-action-type="resume"
+                            data-campaign-id="<?php echo (int)$details['campaign_id']; ?>"
+                            data-campaign-name="<?php echo htmlspecialchars((string)$details['name']); ?>">
+                        <i class="fa-solid fa-play me-1"></i>Resume Campaign
+                    </button>
+                <?php endif; ?>
+                <?php if (in_array($cStat, ['draft', 'scheduled', 'queued', 'sending', 'paused'], true)): ?>
+                    <button type="button" class="btn btn-sm btn-outline-danger fw-semibold v3-open-action-btn"
+                            data-action-type="cancel"
+                            data-campaign-id="<?php echo (int)$details['campaign_id']; ?>"
+                            data-campaign-name="<?php echo htmlspecialchars((string)$details['name']); ?>">
+                        <i class="fa-solid fa-ban me-1"></i>Cancel Campaign
+                    </button>
+                <?php endif; ?>
+            <?php endif; ?>
             <span class="badge bg-<?php echo $details['health']['badge']; ?>-subtle text-<?php echo $details['health']['badge']; ?> border border-<?php echo $details['health']['badge']; ?>-subtle px-3 py-1">
                 Health: <?php echo htmlspecialchars($details['health']['label']); ?>
             </span>
@@ -429,8 +455,109 @@ $sesRep       = $sesRepPanel['data'] ?? [];
     <?php endif; ?>
 </div>
 
+<?php if (!empty($analytics_v3_enabled) && !empty($details)): ?>
+<!-- V3 Confirmation Modals (Pause / Resume / Cancel with exact affected count & typed confirm) -->
+<div class="modal fade" id="v3PauseModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <form method="POST" action="index.php?route=email_campaigns/analyticsPauseCampaign">
+            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+            <input type="hidden" name="campaign_id" id="v3-pause-cid" value="">
+            <div class="modal-content">
+                <div class="modal-header"><h5 class="modal-title fw-bold text-warning">Pause Selected Campaign</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                <div class="modal-body small">
+                    <p>Confirm pausing <strong id="v3-pause-cname"></strong>? Queued items will stay intact without dispatching until resumed.</p>
+                    <div class="alert alert-warning py-2 mb-2">Records affected: <strong id="v3-pause-cnt">...</strong> pending queued emails</div>
+                    <label class="form-label fw-semibold">Reason (logged in audit history)</label>
+                    <input type="text" name="reason" class="form-control form-control-sm" value="Paused by administrator from Analytics" required>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Keep Sending</button>
+                    <button type="submit" class="btn btn-sm btn-warning fw-semibold">Confirm Pause</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="modal fade" id="v3ResumeModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <form method="POST" action="index.php?route=email_campaigns/analyticsResumeCampaign">
+            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+            <input type="hidden" name="campaign_id" id="v3-resume-cid" value="">
+            <div class="modal-content">
+                <div class="modal-header"><h5 class="modal-title fw-bold text-success">Resume Selected Campaign</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                <div class="modal-body small">
+                    <p>Confirm resuming <strong id="v3-resume-cname"></strong>? Only unsent pending recipients will continue via the normal scheduler.</p>
+                    <div class="alert alert-info py-2 mb-0">Records affected: <strong id="v3-resume-cnt">...</strong> pending unsent emails</div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-sm btn-success fw-semibold">Confirm Resume</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="modal fade" id="v3CancelModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <form method="POST" action="index.php?route=email_campaigns/analyticsCancelCampaign">
+            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+            <input type="hidden" name="campaign_id" id="v3-cancel-cid" value="">
+            <div class="modal-content">
+                <div class="modal-header"><h5 class="modal-title fw-bold text-danger">Cancel Selected Campaign</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                <div class="modal-body small">
+                    <p>Confirm cancelling <strong id="v3-cancel-cname"></strong>? Unsent emails will be marked cancelled and never sent. Historical rows are preserved.</p>
+                    <div class="alert alert-danger py-2 mb-2">Records affected: <strong id="v3-cancel-cnt">...</strong> unsent recipients</div>
+                    <label class="form-label fw-semibold">Type <code>CANCEL</code> or the exact campaign name to confirm:</label>
+                    <input type="text" name="typed_confirm" id="v3-cancel-typed" class="form-control form-control-sm" placeholder="Type CANCEL" required autocomplete="off">
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Back</button>
+                    <button type="submit" class="btn btn-sm btn-danger fw-semibold">Confirm Cancel</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+<?php endif; ?>
+
 <script>
 document.addEventListener('DOMContentLoaded', function() {
+    document.querySelectorAll('.v3-open-action-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            const act = this.getAttribute('data-action-type');
+            const cid = this.getAttribute('data-campaign-id');
+            const cname = this.getAttribute('data-campaign-name');
+            const modalMap = { pause: 'v3PauseModal', resume: 'v3ResumeModal', cancel: 'v3CancelModal' };
+            const mEl = document.getElementById(modalMap[act]);
+            if (!mEl || !window.bootstrap) return;
+
+            document.getElementById('v3-' + act + '-cid').value = cid;
+            document.getElementById('v3-' + act + '-cname').textContent = cname;
+            const cntEl = document.getElementById('v3-' + act + '-cnt');
+            cntEl.textContent = 'Checking...';
+            if (act === 'cancel') {
+                const ti = document.getElementById('v3-cancel-typed');
+                if (ti) ti.value = '';
+            }
+            new bootstrap.Modal(mEl).show();
+
+            fetch('index.php?route=email_campaigns/analyticsActionPreview&campaign_id=' + encodeURIComponent(cid))
+                .then(r => r.json())
+                .then(res => {
+                    if (res && res.success) {
+                        cntEl.textContent = act === 'cancel'
+                            ? String(res.unsent_recipient_count || 0)
+                            : String(res.pending_queue_count || 0);
+                    } else {
+                        cntEl.textContent = '0';
+                    }
+                })
+                .catch(function() { cntEl.textContent = '0'; });
+        });
+    });
+
     // 4. Unique vs Total toggle
     document.querySelectorAll('.v2-metric-mode-btn').forEach(function(btn) {
         btn.addEventListener('click', function() {

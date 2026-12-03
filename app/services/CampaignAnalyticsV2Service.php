@@ -543,12 +543,28 @@ class CampaignAnalyticsV2Service {
         $total = (int)$cntStmt->fetchColumn();
         $totalPages = max(1, (int)ceil($total / $perPage));
 
+        $hasCancelTable = false;
+        try {
+            $drv = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+            $hasCancelTable = ($drv === 'sqlite')
+                ? (bool)$db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_recipient_cancellations'")->fetch()
+                : (bool)$db->query("SHOW TABLES LIKE 'campaign_recipient_cancellations'")->fetch();
+        } catch (Throwable $e) {}
+
+        $statusExpr = $hasCancelTable
+            ? "CASE WHEN crc.recipient_id IS NOT NULL THEN 'cancelled' ELSE r.status END AS status"
+            : "r.status";
+        $crcJoin = $hasCancelTable
+            ? "LEFT JOIN campaign_recipient_cancellations crc ON crc.recipient_id = r.recipient_id"
+            : "";
+
         $sql = "SELECT r.recipient_id, r.campaign_id, r.contact_id, r.email, r.subject_variant,
-                       r.status, r.sent_at, r.delivered_at, r.opened_at, r.open_count,
+                       {$statusExpr}, r.sent_at, r.delivered_at, r.opened_at, r.open_count,
                        r.clicked_at, r.click_count, r.bounce_type, r.bounce_reason,
                        cnt.first_name, cnt.last_name, cnt.company_name
                 FROM campaign_recipients r
                 LEFT JOIN campaign_contacts cnt ON r.contact_id = cnt.contact_id
+                {$crcJoin}
                 {$whereSql}
                 ORDER BY r.recipient_id DESC
                 LIMIT {$perPage} OFFSET {$offset}";

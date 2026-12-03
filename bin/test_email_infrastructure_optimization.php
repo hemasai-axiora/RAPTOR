@@ -1497,6 +1497,145 @@ assertOpt(
     'CampaignAudit records normalized actions into campaign_audit_log and supports campaign/action/user/date filtering'
 );
 
+echo "[26/26] Testing Phase 3 Item 2: V3 Pause / Resume / Cancel (Flag Gate, Isolation, Typed Confirm, Zero-Duplicate Resume)...\n";
+require __DIR__ . '/../migrations/0094_campaign_recipient_cancellations.php';
+
+// Confirm flag OFF keeps V3 disabled cleanly
+assertOpt(CampaignAnalyticsV3Service::isV3Enabled($db) === false, 'V3 flag starts OFF before enabling for tests');
+
+// Enable V3 flag for controlled action verification
+$db->exec("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('analytics_v3_actions_enabled', '1')");
+assertOpt(CampaignAnalyticsV3Service::isV3Enabled($db) === true, 'V3 flag enables cleanly when setting updated');
+
+// Wrong / non-existent campaign fails cleanly
+$badCampRes = CampaignAnalyticsV3Service::pauseSelectedCampaign(999999, 1, 'No campaign', $db);
+assertOpt($badCampRes['success'] === false, 'Pause on non-existent campaign ID fails cleanly');
+
+// Completed campaign cannot be paused, resumed, or cancelled
+$completedId = $bModel->saveCampaign([
+    'name' => 'Completed Guard Campaign',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'news@optin.axiora.test',
+    'list_id' => $optinListId,
+    'subject_a' => 'Completed Test',
+    'html_content' => '<p>Done campaign</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'completed' WHERE campaign_id = {$completedId}");
+assertOpt(
+    CampaignAnalyticsV3Service::pauseSelectedCampaign($completedId, 1, 'Try pause', $db)['success'] === false
+    && CampaignAnalyticsV3Service::resumeSelectedCampaign($completedId, 1, $db)['success'] === false
+    && CampaignAnalyticsV3Service::cancelSelectedCampaign($completedId, 1, 'CANCEL', $db)['success'] === false,
+    'Completed campaign rejects Pause, Resume, and Cancel without modifying data'
+);
+
+// Create isolated Campaign A (3 recipients) and untouched sibling Campaign B (simulating active Campaign 153)
+$db->exec("DELETE FROM campaign_email_queue");
+$db->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes') WHERE state_id = 1");
+$db->exec("UPDATE campaign_domain_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+
+$campBId = $bModel->saveCampaign([
+    'name' => 'Sibling Active Protected 153',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'news@optin.axiora.test',
+    'list_id' => $optinListId,
+    'subject_a' => 'Protected Sibling',
+    'html_content' => '<p>Sibling stays untouched.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$bModel->launchCampaign($campBId, 1);
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '+2 hours') WHERE campaign_id = {$campBId}");
+
+$campAId = $bModel->saveCampaign([
+    'name' => 'Staging Pause Resume Cancel Camp A',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $optinListId,
+    'subject_a' => 'V3 Control Test A',
+    'html_content' => '<p>Testing pause resume cancel cleanly.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$bModel->launchCampaign($campAId, 1);
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '-5 seconds') WHERE campaign_id = {$campAId}");
+
+// Dispatch 1 of 2 emails for Camp A
+TestInfraMockAdapter::reset();
+$tick1 = EmailQueueService::processBatch(1, 5, 'v3_test_worker_1');
+$sentEmailFirst = $db->query("SELECT r.email FROM campaign_email_queue q JOIN campaign_recipients r ON q.recipient_id = r.recipient_id WHERE q.campaign_id = {$campAId} AND q.status = 'sent' LIMIT 1")->fetchColumn();
+assertOpt(($tick1['sent'] ?? 0) === 1 && !empty($sentEmailFirst), 'Staging Camp A dispatches first recipient cleanly');
+
+// Pause Camp A -> verify affected count=1, double-click pause fails, Camp B untouched, worker skips paused Camp A
+$pauseResA = CampaignAnalyticsV3Service::pauseSelectedCampaign($campAId, 1, 'Operator check pause', $db);
+$pauseDouble = CampaignAnalyticsV3Service::pauseSelectedCampaign($campAId, 1, 'Double click', $db);
+$campBAfterPause = $bModel->getById($campBId);
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+TestInfraMockAdapter::reset();
+$tickPaused = EmailQueueService::processBatch(5, 5, 'v3_test_worker_paused');
+assertOpt(
+    $pauseResA['success'] === true && (int)$pauseResA['affected_count'] === 1
+    && $pauseDouble['success'] === false
+    && in_array($campBAfterPause->status, ['queued', 'sending'], true)
+    && ($tickPaused['sent'] ?? 0) === 0,
+    'Pause stops Camp A dispatching, blocks double-click pause, and leaves sibling Camp B untouched'
+);
+
+// Resume Camp A -> double-click resume rejected -> worker finishes ONLY remaining unsent recipient (zero duplicates!)
+$resumeResA = CampaignAnalyticsV3Service::resumeSelectedCampaign($campAId, 1, $db);
+$resumeDouble = CampaignAnalyticsV3Service::resumeSelectedCampaign($campAId, 1, $db);
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '-5 seconds') WHERE campaign_id = {$campAId} AND status = 'pending'");
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+TestInfraMockAdapter::reset();
+$tick2 = EmailQueueService::processBatch(5, 5, 'v3_test_worker_resumed');
+$sentCountFirstRecipient = (int)$db->query("SELECT COUNT(*) FROM campaign_email_queue q JOIN campaign_recipients r ON q.recipient_id = r.recipient_id WHERE q.campaign_id = {$campAId} AND r.email = " . $db->quote((string)$sentEmailFirst))->fetchColumn();
+$sentTotalA = (int)$db->query("SELECT COUNT(*) FROM campaign_email_queue WHERE campaign_id = {$campAId} AND status = 'sent'")->fetchColumn();
+assertOpt(
+    $resumeResA['success'] === true
+    && $resumeDouble['success'] === false
+    && ($tick2['sent'] ?? 0) === 1
+    && $sentCountFirstRecipient === 1
+    && $sentTotalA === 2,
+    'Resume dispatches remaining recipient without re-sending first recipient (zero duplicates)'
+);
+
+// Cancel typed confirmation check + preserves rows & marks unsent recipients cancelled
+$cancelTargetId = $bModel->saveCampaign([
+    'name' => 'Cancel Check Camp C',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $optinListId,
+    'subject_a' => 'Cancel Subject',
+    'html_content' => '<p>Cancel test body.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$bModel->launchCampaign($cancelTargetId, 1);
+$cancelWrong = CampaignAnalyticsV3Service::cancelSelectedCampaign($cancelTargetId, 1, 'WRONG', $db);
+$cancelOk = CampaignAnalyticsV3Service::cancelSelectedCampaign($cancelTargetId, 1, 'CANCEL', $db);
+$cancelDouble = CampaignAnalyticsV3Service::cancelSelectedCampaign($cancelTargetId, 1, 'CANCEL', $db);
+$qCancelCount = (int)$db->query("SELECT COUNT(*) FROM campaign_email_queue WHERE campaign_id = {$cancelTargetId} AND status = 'cancelled'")->fetchColumn();
+$crcCount = (int)$db->query("SELECT COUNT(*) FROM campaign_recipient_cancellations WHERE campaign_id = {$cancelTargetId}")->fetchColumn();
+$campBAfterCancel = $bModel->getById($campBId);
+$auditPauseCancel = CampaignAnalyticsV3Service::getAuditLogPage(['campaign_id' => $cancelTargetId, 'action' => 'cancelled'], 1, 10, $db);
+
+assertOpt(
+    $cancelWrong['success'] === false
+    && $cancelOk['success'] === true
+    && $cancelDouble['success'] === false
+    && $qCancelCount === 2
+    && $crcCount === 2
+    && in_array($campBAfterCancel->status, ['queued', 'sending'], true)
+    && count($auditPauseCancel['rows']) === 1
+    && (int)$auditPauseCancel['rows'][0]['affected_count'] === 2,
+    'Cancel enforces typed confirm, marks unsent queue/recipients cancelled without deleting rows, writes audit log, and leaves Camp B untouched'
+);
+
+// Restore V3 flag OFF at end of tests
+$db->exec("UPDATE settings SET setting_value = '0' WHERE setting_key = 'analytics_v3_actions_enabled'");
+
 echo "\n====================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";

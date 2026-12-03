@@ -182,6 +182,94 @@ class EmailCampaignsController extends Controller {
         $this->viewWithLayout('email_campaigns/analytics/audit_log', 'main', $data);
     }
 
+    /**
+     * Guard helper: returns 404 immediately when `analytics_v3_actions_enabled` is OFF.
+     */
+    private function requireV3ActionsFlagOr404(): void {
+        if (!class_exists('CampaignAnalyticsV3Service') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAnalyticsV3Service.php')) {
+            require_once APPROOT . '/services/CampaignAnalyticsV3Service.php';
+        }
+        if (!class_exists('CampaignAnalyticsV3Service') || !CampaignAnalyticsV3Service::isV3Enabled()) {
+            http_response_code(404);
+            echo 'Analytics V3 actions are disabled.';
+            exit();
+        }
+    }
+
+    /**
+     * AJAX preview returning exact affected queued/unsent counts before Pause/Resume/Cancel confirmation.
+     */
+    public function analyticsActionPreview() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        header('Content-Type: application/json');
+        $campaignId = (int)($_GET['campaign_id'] ?? 0);
+        echo json_encode(CampaignAnalyticsV3Service::getCampaignActionImpact($campaignId));
+        exit();
+    }
+
+    /**
+     * V3 Action: Pause selected campaign only (`queued`/`sending` -> `paused`).
+     */
+    public function analyticsPauseCampaign() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+
+        $campaignId = (int)($_POST['campaign_id'] ?? 0);
+        $reason = trim((string)($_POST['reason'] ?? 'Paused from Analytics dashboard'));
+        $res = CampaignAnalyticsV3Service::pauseSelectedCampaign($campaignId, (int)($_SESSION['user_id'] ?? 0), $reason);
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Unable to pause campaign.');
+        $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
+    }
+
+    /**
+     * V3 Action: Resume selected paused campaign only (`paused` -> `queued`).
+     */
+    public function analyticsResumeCampaign() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+
+        $campaignId = (int)($_POST['campaign_id'] ?? 0);
+        $res = CampaignAnalyticsV3Service::resumeSelectedCampaign($campaignId, (int)($_SESSION['user_id'] ?? 0));
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Unable to resume campaign.');
+        $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
+    }
+
+    /**
+     * V3 Action: Cancel selected campaign only (typed confirmation required, zero row deletions).
+     */
+    public function analyticsCancelCampaign() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+
+        $campaignId = (int)($_POST['campaign_id'] ?? 0);
+        $typedConfirm = (string)($_POST['typed_confirm'] ?? '');
+        $res = CampaignAnalyticsV3Service::cancelSelectedCampaign($campaignId, (int)($_SESSION['user_id'] ?? 0), $typedConfirm);
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Unable to cancel campaign.');
+        $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
+    }
+
     public function analyticsExport() {
         $campaignId = !empty($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : null;
         $csv = CampaignAnalyticsService::exportAnalyticsCsv($campaignId);
