@@ -1003,6 +1003,35 @@ assertOpt(
     'Parallel dispatches increment only the active senders counters cleanly'
 );
 
+echo "[19/19] Testing Custom Template Verbatim Preservation & Visual Editor Non-Destructive Guard...\n";
+$createPhpSrc = file_get_contents(__DIR__ . '/../app/views/email_campaigns/campaigns/create.php');
+assertOpt(
+    str_contains($createPhpSrc, "html.indexOf('data-raptor-ve=\"1\"') === -1")
+    && str_contains($createPhpSrc, '<table role="presentation" data-raptor-ve="1"'),
+    'Visual Editor parser strictly skips custom HTML templates lacking data-raptor-ve="1"'
+);
+$customPaidHtml = '<!DOCTYPE html><html lang="en"><body><table role="presentation" width="100%"><tr><td align="center"><table role="presentation" width="640"><tr><td style="background-color:#14284b;padding:34px 32px;"><h1 style="color:#ffffff;">Startup &amp; Business Workshop</h1></td></tr><tr><td style="background-color:#fdfbf4;"><p>Dear Aspiring Founder</p></td></tr></table></td></tr></table></body></html>';
+$customCampId = $bModel->saveCampaign([
+    'name' => 'Paid Customers Exact Layout',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'grows@axioraglobalsolutions.in',
+    'list_id' => $optinListId,
+    'subject_a' => 'Startup & Business Workshop — From Idea Validation to Scale',
+    'html_content' => $customPaidHtml,
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+    'track_opens' => 1,
+    'track_clicks' => 1,
+], 1);
+$savedCustomCamp = $bModel->getById($customCampId);
+assertOpt(
+    $savedCustomCamp
+    && str_contains($savedCustomCamp->html_content, 'background-color:#14284b')
+    && str_contains($savedCustomCamp->html_content, 'background-color:#fdfbf4')
+    && !str_contains($savedCustomCamp->html_content, '#f0f7ff'),
+    'Custom styled template saved and preserved verbatim with original colors and structure'
+);
+
 echo "\n====================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";

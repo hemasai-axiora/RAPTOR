@@ -1108,12 +1108,8 @@ ${bodyContent}
             const formatted = convertRawTextToEmailHtml(raw);
             htmlArea.value = formatted;
             updateCampPreview();
-            if (typeof veParseHtmlToBlocks === 'function') {
-                const parsed = veParseHtmlToBlocks(formatted);
-                if (parsed && parsed.length && window.emailBlocks) {
-                    window.emailBlocks = parsed;
-                    if (typeof veRenderCanvas === 'function') veRenderCanvas();
-                }
+            if (typeof window.veResetBlocks === 'function') {
+                window.veResetBlocks([], false);
             }
             // Switch to HTML tab to show user
             const htmlTabBtn = document.getElementById('c-html-tab');
@@ -1153,16 +1149,16 @@ ${bodyContent}
 
             updateCampPreview();
 
-            // Seed visual canvas if block-based, or reset cleanly so stale blocks don't overwrite personal templates
+            // Only seed visual canvas for templates built with Raptor Visual Editor; preserve all custom HTML templates intact
             let parsed = [];
-            if (typeof window.veParseHtmlToBlocks === 'function') {
+            if (html.indexOf('data-raptor-ve="1"') !== -1 && typeof window.veParseHtmlToBlocks === 'function') {
                 parsed = window.veParseHtmlToBlocks(html) || [];
             }
             if (typeof window.veResetBlocks === 'function') {
-                window.veResetBlocks(parsed);
+                window.veResetBlocks(parsed, false);
             }
 
-            // Switch to HTML Source tab for clean personal templates so content is immediately visible
+            // Switch to HTML Source tab for custom/personal templates so exact HTML is preserved and visible
             if (!parsed || parsed.length === 0) {
                 const htmlTabBtn = document.getElementById('c-html-tab');
                 if (htmlTabBtn && window.bootstrap && bootstrap.Tab) {
@@ -1834,7 +1830,7 @@ ${bodyContent}
                 '<body style="margin:0;padding:0;background:#f4f4f5;font-family:Arial,Helvetica,sans-serif;">\n' +
                 '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f4f5;">\n' +
                 '<tbody><tr><td align="center" style="padding:16px 8px;">\n' +
-                '<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.08);">\n' +
+                '<table role="presentation" data-raptor-ve="1" width="600" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.08);">\n' +
                 '<tbody>\n' + rows + '</tbody>\n</table>\n' +
                 '</td></tr></tbody>\n</table>\n</body>\n</html>';
         }
@@ -1920,14 +1916,22 @@ ${bodyContent}
         }
 
         // ── Canvas Rendering ──────────────────────────────────────────────────
-        function veRenderCanvas() {
+        function veRenderCanvas(syncToSource) {
+            if (typeof syncToSource === 'undefined') syncToSource = true;
             const canvas   = document.getElementById('canvas-blocks');
             const emptyHint = document.getElementById('canvas-empty-hint');
             if (!canvas) return;
 
             if (emailBlocks.length === 0) {
                 canvas.innerHTML = '';
-                if (emptyHint) emptyHint.style.display = 'block';
+                if (emptyHint) {
+                    const area = document.getElementById('camp_html');
+                    const hasCustomHtml = area && area.value && area.value.trim().length > 0;
+                    emptyHint.innerHTML = hasCustomHtml
+                        ? '<i class="fa-solid fa-code fa-2x mb-3 text-success opacity-75"></i><div class="small fw-semibold text-dark">Custom HTML template is loaded intact.</div><div class="small text-muted mt-1">View/edit in the <strong>HTML Source</strong> tab or preview on the right.<br>Adding blocks here replaces HTML Source with block builder output.</div>'
+                        : '<i class="fa-solid fa-wand-magic-sparkles fa-2x mb-3 opacity-25"></i><div class="small">Click a block on the left to add it to your email canvas.</div>';
+                    emptyHint.style.display = 'block';
+                }
                 return;
             }
             if (emptyHint) emptyHint.style.display = 'none';
@@ -1971,7 +1975,9 @@ ${bodyContent}
             });
 
             wireCanvasEvents();
-            syncHtmlFromBlocks();
+            if (syncToSource) {
+                syncHtmlFromBlocks();
+            }
         }
 
         // ── Block canvas preview ──────────────────────────────────────────────
@@ -2190,33 +2196,35 @@ ${bodyContent}
             });
         }
 
-        // ── Tab switch: HTML → Visual: parse HTML → blocks (best effort) ──────
+        // ── Tab switch: HTML → Visual: parse VE HTML cleanly without overwriting custom templates ──────
         const visualTabBtn = document.getElementById('tab-visual-btn');
         if (visualTabBtn) {
             visualTabBtn.addEventListener('click', function() {
                 if (emailBlocks.length === 0) {
-                    // try to seed from current HTML
                     const area = document.getElementById('camp_html');
                     if (area && area.value && area.value.trim()) {
                         const parsed = veParseHtmlToBlocks(area.value);
                         if (parsed && parsed.length) {
                             emailBlocks = parsed;
-                            veRenderCanvas();
                         }
                     }
+                    veRenderCanvas(false);
                 }
             });
         }
 
         // ── Best-effort HTML parser ───────────────────────────────────────────
         function veParseHtmlToBlocks(html) {
-            // We detect known Raptor-generated block markers via inline-style signatures
+            // Only convert HTML created by Raptor Visual Editor; never strip or reconstruct custom user/loaded templates
+            if (!html || html.indexOf('data-raptor-ve="1"') === -1) {
+                return [];
+            }
             const blocks = [];
             try {
                 const parser = new DOMParser();
                 const doc    = parser.parseFromString(html, 'text/html');
 
-                doc.querySelectorAll('table[role="presentation"] > tbody > tr > td[style]').forEach(function(td) {
+                doc.querySelectorAll('table[data-raptor-ve="1"] > tbody > tr > td[style]').forEach(function(td) {
                     const style = td.getAttribute('style') || '';
                     const text  = (td.textContent || '').trim();
 
@@ -2294,23 +2302,33 @@ ${bodyContent}
         // Expose helpers for btn-load-tpl handler
         window.veParseHtmlToBlocks = veParseHtmlToBlocks;
         window.veRenderCanvas = veRenderCanvas;
-        window.veResetBlocks = function(newBlocks) {
+        window.veResetBlocks = function(newBlocks, syncToSource) {
             emailBlocks = Array.isArray(newBlocks) ? newBlocks : [];
             veEditingId = null;
-            veRenderCanvas();
+            veRenderCanvas(syncToSource === true);
         };
         window.emailBlocks = emailBlocks; // keep reference
 
-        // ── Init: if editing an existing campaign, seed from stored HTML ───────
+        // ── Init: if editing an existing campaign, preserve custom HTML verbatim ─
         (function initVisualEditor() {
             const area = document.getElementById('camp_html');
+            let isVeTemplate = false;
             if (area && area.value && area.value.trim()) {
                 const parsed = veParseHtmlToBlocks(area.value);
                 if (parsed && parsed.length) {
                     emailBlocks = parsed;
+                    isVeTemplate = true;
+                } else {
+                    const htmlTabBtn = document.getElementById('c-html-tab');
+                    if (htmlTabBtn && window.bootstrap && bootstrap.Tab) {
+                        new bootstrap.Tab(htmlTabBtn).show();
+                    }
                 }
             }
-            veRenderCanvas();
+            veRenderCanvas(false);
+            if (!isVeTemplate && typeof updateCampPreview === 'function') {
+                updateCampPreview();
+            }
         })();
 
     })(); // end IIFE visual editor
