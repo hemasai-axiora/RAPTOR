@@ -632,9 +632,97 @@ class CampaignAnalyticsV2Service {
     }
 
     /**
-     * 8. Domain Authentication & Blocklist Check (SPF, DKIM, DMARC + DNSBL, cached 1 hour).
+     * Variant of remember() allowing TTL selection from the computed value (e.g., 420s for unavailable DNSBL vs 3600s).
      */
-    public static function getDomainAuthAndBlocklist(string $domain, ?PDO $pdo = null, ?callable $dnsLookup = null): array {
+    private static function rememberDynamic(string $cacheKey, callable $loader, callable $ttlSelector, ?PDO $pdo = null): mixed {
+        $now = time();
+        if (isset(self::$requestCache[$cacheKey]) && self::$requestCache[$cacheKey]['exp'] > $now) {
+            return self::$requestCache[$cacheKey]['val'];
+        }
+
+        $db = null;
+        try {
+            $db = $pdo ?: Database::getInstance()->getConnection();
+            $stmt = $db->prepare("SELECT payload_json, expires_at FROM analytics_cache WHERE cache_key = :k LIMIT 1");
+            $stmt->execute([':k' => $cacheKey]);
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            if ($row && !empty($row['expires_at'])) {
+                $expTs = strtotime((string)$row['expires_at'] . ' UTC') ?: strtotime((string)$row['expires_at']);
+                if ($expTs > $now) {
+                    $decoded = json_decode((string)$row['payload_json'], true);
+                    if (is_array($decoded) && array_key_exists('v', $decoded)) {
+                        self::$requestCache[$cacheKey] = ['val' => $decoded['v'], 'exp' => $expTs];
+                        return $decoded['v'];
+                    }
+                }
+            }
+        } catch (Throwable $e) {}
+
+        $value = $loader();
+        $ttl = max(5, (int)$ttlSelector($value));
+        $expTime = $now + $ttl;
+        self::$requestCache[$cacheKey] = ['val' => $value, 'exp' => $expTime];
+
+        if ($db) {
+            try {
+                $expStr = gmdate('Y-m-d H:i:s', $expTime);
+                $json = json_encode(['v' => $value], JSON_UNESCAPED_UNICODE);
+                $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+                if ($driver === 'sqlite') {
+                    $up = $db->prepare("INSERT OR REPLACE INTO analytics_cache (cache_key, payload_json, expires_at, updated_at) VALUES (:k, :p, :e, datetime('now'))");
+                } else {
+                    $up = $db->prepare("INSERT INTO analytics_cache (cache_key, payload_json, expires_at) VALUES (:k, :p, :e)
+                                        ON DUPLICATE KEY UPDATE payload_json = VALUES(payload_json), expires_at = VALUES(expires_at)");
+                }
+                $up->execute([':k' => $cacheKey, ':p' => $json, ':e' => $expStr]);
+            } catch (Throwable $e) {}
+        }
+
+        return $value;
+    }
+
+    /**
+     * Classify raw Spamhaus DBL A-record IPv4 replies strictly:
+     * - 127.255.255.x (public resolver error / query refusal) -> 'unavailable' (NEVER 'listed')
+     * - 127.0.1.x (real Spamhaus DBL listing) -> 'listed'
+     * - empty -> 'clean'
+     */
+    public static function classifySpamhausResult(array $records): array {
+        $realHits = [];
+        $hasErrorReply = false;
+
+        foreach ($records as $rec) {
+            $ip = is_array($rec) ? trim((string)($rec['ip'] ?? '')) : trim((string)$rec);
+            if ($ip === '') {
+                continue;
+            }
+            if (str_starts_with($ip, '127.255.255.')) {
+                $hasErrorReply = true;
+                continue;
+            }
+            if (preg_match('/^127\.0\.(1|25[0-4]|\d{1,3})\.\d{1,3}$/', $ip)) {
+                $realHits[] = $ip;
+            }
+        }
+
+        if (!empty($realHits)) {
+            return ['status' => 'listed', 'hits' => array_values(array_unique($realHits)), 'ttl' => 3600];
+        }
+        if ($hasErrorReply) {
+            return ['status' => 'unavailable', 'hits' => [], 'ttl' => 420];
+        }
+        return ['status' => 'clean', 'hits' => [], 'ttl' => 3600];
+    }
+
+    /**
+     * 8. Domain Authentication & Blocklist Check (SPF, DKIM, DMARC cached 1h; DNSBL cached 1h valid or 7m when unavailable).
+     */
+    public static function getDomainAuthAndBlocklist(
+        string $domain,
+        ?PDO $pdo = null,
+        ?callable $dnsLookup = null,
+        ?callable $dnsblLookup = null
+    ): array {
         $cleanDomain = strtolower(trim($domain));
         $db = $pdo ?: Database::getInstance()->getConnection();
 
@@ -651,11 +739,11 @@ class CampaignAnalyticsV2Service {
                 'dmarc' => 'unavailable',
                 'blocklist_status' => 'unavailable',
                 'blocklist_hits' => [],
-                'cached_for_seconds' => 3600,
+                'cached_for_seconds' => 420,
             ];
         }
 
-        return self::remember("v2_dns_auth_{$cleanDomain}", 3600, function () use ($cleanDomain, $db, $dnsLookup): array {
+        $dnsAuth = self::remember("v2_dns_auth_records_{$cleanDomain}", 3600, function () use ($cleanDomain, $db, $dnsLookup): array {
             $selector = 'raptor';
             try {
                 $dStmt = $db->prepare("SELECT dkim_selector, spf_status, dkim_status, dmarc_status FROM campaign_domains WHERE domain_name = :d LIMIT 1");
@@ -710,33 +798,59 @@ class CampaignAnalyticsV2Service {
                 $dmarc = 'unavailable';
             }
 
-            // Domain blocklist check (DBL lookup; non-blocking with safe unavailable fallback in offline/sandbox envs)
-            $blocklistStatus = 'clean';
-            $blocklistHits = [];
-            try {
-                if (function_exists('checkdnsrr')) {
-                    if (@checkdnsrr("{$cleanDomain}.dbl.spamhaus.org.", 'A')) {
-                        $blocklistStatus = 'listed';
-                        $blocklistHits[] = 'dbl.spamhaus.org';
-                    }
-                } else {
-                    $blocklistStatus = 'unavailable';
-                }
-            } catch (Throwable $e) {
-                $blocklistStatus = 'unavailable';
-            }
-
             return [
-                'domain' => $cleanDomain,
                 'selector' => $selector,
                 'spf' => $spf,
                 'dkim' => $dkim,
                 'dmarc' => $dmarc,
-                'blocklist_status' => $blocklistStatus,
-                'blocklist_hits' => $blocklistHits,
                 'checked_at_utc' => gmdate('Y-m-d H:i:s'),
             ];
         }, $db);
+
+        // Domain blocklist lookup (Spamhaus DBL A-record IP check; 127.255.255.x / timeout / error -> 'unavailable' cached 7m)
+        $blInfo = self::rememberDynamic("v2_dnsbl_{$cleanDomain}", function () use ($cleanDomain, $dnsblLookup): array {
+            $dblHost = "{$cleanDomain}.dbl.spamhaus.org";
+            try {
+                if ($dnsblLookup !== null) {
+                    $raw = $dnsblLookup($dblHost);
+                } elseif (function_exists('dns_get_record')) {
+                    $prevHandler = set_error_handler(static function (): bool {
+                        return true;
+                    });
+                    try {
+                        $raw = dns_get_record($dblHost, DNS_A);
+                    } finally {
+                        restore_error_handler();
+                    }
+                    if ($raw === false) {
+                        return ['status' => 'unavailable', 'hits' => [], 'ttl' => 420];
+                    }
+                } else {
+                    return ['status' => 'unavailable', 'hits' => [], 'ttl' => 420];
+                }
+
+                if (!is_array($raw)) {
+                    return ['status' => 'unavailable', 'hits' => [], 'ttl' => 420];
+                }
+
+                return self::classifySpamhausResult($raw);
+            } catch (Throwable $e) {
+                error_log("[CampaignAnalyticsV2Service::dnsbl] Blocklist check unavailable for {$cleanDomain}: " . $e->getMessage());
+                return ['status' => 'unavailable', 'hits' => [], 'ttl' => 420];
+            }
+        }, static fn(array $v): int => (int)($v['ttl'] ?? 3600), $db);
+
+        return [
+            'domain' => $cleanDomain,
+            'selector' => $dnsAuth['selector'] ?? 'raptor',
+            'spf' => $dnsAuth['spf'] ?? 'unavailable',
+            'dkim' => $dnsAuth['dkim'] ?? 'unavailable',
+            'dmarc' => $dnsAuth['dmarc'] ?? 'unavailable',
+            'blocklist_status' => $blInfo['status'] ?? 'unavailable',
+            'blocklist_hits' => $blInfo['hits'] ?? [],
+            'blocklist_cache_ttl' => (int)($blInfo['ttl'] ?? 420),
+            'checked_at_utc' => $dnsAuth['checked_at_utc'] ?? gmdate('Y-m-d H:i:s'),
+        ];
     }
 
     /**

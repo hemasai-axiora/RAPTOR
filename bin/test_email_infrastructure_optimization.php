@@ -1390,17 +1390,78 @@ assertOpt(
 
 // Domain auth check with mock DNS resolver + 1h caching
 CampaignAnalyticsV2Service::clearMemoryCache();
-$authRes = CampaignAnalyticsV2Service::getDomainAuthAndBlocklist('axioraglobalsolutions.in', $db, function (string $host, int $type = 0): array {
-    if ($host === 'axioraglobalsolutions.in') return [['txt' => 'v=spf1 include:amazonses.com ~all']];
+$txtMock = function (string $host, int $type = 0): array {
     if (str_contains($host, '_domainkey')) return [['txt' => 'v=DKIM1; k=rsa; p=MIIBIjANBgkqhki']];
     if (str_starts_with($host, '_dmarc.')) return [['txt' => 'v=DMARC1; p=quarantine;']];
-    return [];
+    return [['txt' => 'v=spf1 include:amazonses.com ~all']];
+};
+// Case A: Not listed
+$blNotListed = CampaignAnalyticsV2Service::getDomainAuthAndBlocklist('clean-domain.test', $db, $txtMock, fn(string $h): array => []);
+assertOpt(
+    ($blNotListed['spf'] ?? '') === 'valid'
+    && ($blNotListed['dkim'] ?? '') === 'valid'
+    && ($blNotListed['dmarc'] ?? '') === 'valid'
+    && ($blNotListed['blocklist_status'] ?? '') === 'clean'
+    && ($blNotListed['blocklist_cache_ttl'] ?? 0) === 3600,
+    'Analytics V2 validates SPF/DKIM/DMARC and reports Not listed (clean) when DNSBL returns empty'
+);
+
+// Case B: Real Spamhaus DBL listing code (127.0.1.2)
+$blListed = CampaignAnalyticsV2Service::getDomainAuthAndBlocklist('listed-domain.test', $db, $txtMock, fn(string $h): array => [['ip' => '127.0.1.2']]);
+assertOpt(
+    ($blListed['blocklist_status'] ?? '') === 'listed'
+    && in_array('127.0.1.2', $blListed['blocklist_hits'] ?? [], true),
+    'Spamhaus real listing IP (127.0.1.2) reports Listed'
+);
+
+// Case C: Spamhaus public resolver error code (127.255.255.254) -> Check unavailable + short cache (5-10m)
+$errCallCount = 0;
+$blErrorCode = CampaignAnalyticsV2Service::getDomainAuthAndBlocklist('errcode-domain.test', $db, $txtMock, function (string $h) use (&$errCallCount): array {
+    $errCallCount++;
+    return [['ip' => '127.255.255.254']];
+});
+$blErrorCached = CampaignAnalyticsV2Service::getDomainAuthAndBlocklist('errcode-domain.test', $db, $txtMock, function (string $h) use (&$errCallCount): array {
+    $errCallCount++;
+    return [['ip' => '127.0.1.2']];
 });
 assertOpt(
-    ($authRes['spf'] ?? '') === 'valid'
-    && ($authRes['dkim'] ?? '') === 'valid'
-    && ($authRes['dmarc'] ?? '') === 'valid',
-    'Analytics V2 validates SPF, DKIM, and DMARC and caches result in analytics_cache'
+    ($blErrorCode['blocklist_status'] ?? '') === 'unavailable'
+    && ($blErrorCode['blocklist_cache_ttl'] ?? 0) >= 300 && ($blErrorCode['blocklist_cache_ttl'] ?? 0) <= 600
+    && ($blErrorCached['blocklist_status'] ?? '') === 'unavailable'
+    && $errCallCount === 1,
+    'Spamhaus 127.255.255.x resolver refusal maps to Check unavailable (never Listed) and caches 5-10m'
+);
+
+// Case D: DNSBL timeout / exception -> Check unavailable + cached
+$blTimeout = CampaignAnalyticsV2Service::getDomainAuthAndBlocklist('timeout-domain.test', $db, $txtMock, function (string $h): array {
+    throw new RuntimeException('DNS query timed out');
+});
+assertOpt(
+    ($blTimeout['blocklist_status'] ?? '') === 'unavailable'
+    && ($blTimeout['blocklist_cache_ttl'] ?? 0) >= 300 && ($blTimeout['blocklist_cache_ttl'] ?? 0) <= 600,
+    'DNSBL lookup timeout/exception maps cleanly to Check unavailable (never Listed)'
+);
+
+// Duplicate Send Event Deduplication: local SMTP Send row followed by incoming SNS Send notification
+$dupMsgBareId = '01000193dedup-' . bin2hex(random_bytes(3));
+$dupSmtpMsgId = "<{$dupMsgBareId}@us-east-1.amazonses.com>";
+$db->prepare("INSERT INTO ses_event_logs (event_type, campaign_id, queue_channel, domain_name, recipient_email, provider_message_id, ses_configuration_set)
+              VALUES ('Send', :cid, 'marketing_optin', 'optin.axiora.test', 'dedup.user@example.com', :pmid, 'marketing-optin')")
+   ->execute([':cid' => $phase1CampId, ':pmid' => $dupSmtpMsgId]);
+
+$dupSnsRes = SesEventService::processSesEvent([
+    'eventType' => 'Send',
+    'mail' => [
+        'messageId' => $dupMsgBareId,
+        'source' => 'news@optin.axiora.test',
+        'destination' => ['dedup.user@example.com'],
+        'tags' => ['campaign_id' => [(string)$phase1CampId], 'category' => ['marketing_optin']]
+    ]
+]);
+$sendRowCount = (int)$db->query("SELECT COUNT(*) FROM ses_event_logs WHERE event_type = 'Send' AND recipient_email = 'dedup.user@example.com'")->fetchColumn();
+assertOpt(
+    ($dupSnsRes['skipped_duplicates'] ?? 0) === 1 && $sendRowCount === 1,
+    'Incoming SNS Send event matching existing local Send messageId is ignored so Sent is counted exactly once'
 );
 
 $csvLinkExport = CampaignAnalyticsV2Service::exportSectionCsv('links', $phase1CampId, [], $db);

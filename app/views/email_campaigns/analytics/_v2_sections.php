@@ -297,9 +297,14 @@ $sesRep       = $sesRepPanel['data'] ?? [];
                         <?php
                             $bl = (string)($domAuth['blocklist_status'] ?? 'unavailable');
                             $blCls = ($bl === 'clean') ? 'success' : (($bl === 'listed') ? 'danger' : 'secondary');
+                            $blLabel = match ($bl) {
+                                'clean' => 'Not listed',
+                                'listed' => 'Listed',
+                                default => 'Check unavailable',
+                            };
                         ?>
                         <span class="badge bg-<?php echo $blCls; ?>-subtle text-<?php echo $blCls; ?> border border-<?php echo $blCls; ?>-subtle px-2.5 py-1.5">
-                            Blocklist: <?php echo htmlspecialchars(strtoupper($bl)); ?>
+                            Blocklist: <?php echo htmlspecialchars($blLabel); ?>
                         </span>
                     </div>
                 </div>
