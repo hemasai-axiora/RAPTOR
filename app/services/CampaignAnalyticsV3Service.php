@@ -747,6 +747,621 @@ class CampaignAnalyticsV3Service {
     }
 
     /**
+     * Item 4a: Preview eligible non-openers for the selected campaign without modifying any data.
+     */
+    public static function getResendNonOpenersPreview(int $campaignId, ?PDO $pdo = null): array {
+        if ($campaignId <= 0) {
+            return ['success' => false, 'error' => 'Invalid campaign ID.'];
+        }
+        try {
+            $db = $pdo ?: Database::getInstance()->getConnection();
+            $cls = self::classifyNonOpenerRecipients($db, $campaignId);
+            if (empty($cls['success'])) {
+                return $cls;
+            }
+            return [
+                'success'                   => true,
+                'campaign_id'               => $cls['campaign_id'],
+                'name'                      => $cls['name'],
+                'status'                    => $cls['status'],
+                'original_subject'          => $cls['original_subject'],
+                'can_resend'                => $cls['can_resend'],
+                'blocked_reason'            => $cls['blocked_reason'],
+                'accuracy_warning'          => 'Apple Mail Privacy Protection (MPP) and security scanners prefetch pixels, which can mark opens inaccurately.',
+                'total_original_recipients' => $cls['total_original_recipients'],
+                'total_delivered'           => $cls['total_delivered'],
+                'total_opened'              => $cls['total_opened'],
+                'total_non_openers'         => $cls['total_non_openers'],
+                'total_eligible'            => count($cls['eligible']),
+                'total_excluded'            => $cls['total_excluded'],
+                'excluded_breakdown'        => $cls['excluded_breakdown'],
+                'not_delivered_sent_only'   => $cls['not_delivered_sent_only'],
+                'eligible_recipients'       => $cls['eligible'],
+            ];
+        } catch (Throwable $e) {
+            return ['success' => false, 'error' => 'Unable to load non-openers preview: ' . $e->getMessage()];
+        }
+    }
+
+    /**
+     * Item 4b: Create a NEW Draft campaign targeting only admin-selected eligible non-openers.
+     * Never modifies the original campaign, never touches Global Suppression, and NEVER dispatches inline.
+     */
+    public static function createNonOpenerResendDraft(
+        int $campaignId,
+        string $newSubject,
+        array $selectedRecipientIds = [],
+        ?string $newCampaignName = null,
+        ?int $userId = null,
+        ?PDO $pdo = null
+    ): array {
+        if ($campaignId <= 0) {
+            return ['success' => false, 'error' => 'Invalid campaign ID.', 'affected_count' => 0];
+        }
+
+        $cleanSubject = trim($newSubject);
+        if ($cleanSubject === '') {
+            return ['success' => false, 'error' => 'A new subject line is required.', 'affected_count' => 0];
+        }
+
+        $selectedLookup = [];
+        foreach ($selectedRecipientIds as $rawRid) {
+            $idVal = (int)$rawRid;
+            if ($idVal > 0) {
+                $selectedLookup[$idVal] = true;
+            }
+        }
+        if (empty($selectedLookup)) {
+            return ['success' => false, 'error' => 'Select at least one eligible non-opener recipient before creating the resend draft.', 'affected_count' => 0];
+        }
+
+        $db = $pdo ?: Database::getInstance()->getConnection();
+
+        try {
+            $cls = self::classifyNonOpenerRecipients($db, $campaignId);
+            if (empty($cls['success'])) {
+                return array_merge($cls, ['affected_count' => 0]);
+            }
+            if (empty($cls['can_resend'])) {
+                return [
+                    'success'        => false,
+                    'error'          => $cls['blocked_reason'] ?: 'Resend to non-openers is not permitted for this campaign state.',
+                    'affected_count' => 0,
+                ];
+            }
+
+            $origCamp = $cls['campaign_row'];
+            if (mb_strtolower($cleanSubject) === mb_strtolower(trim((string)($origCamp->subject_a ?? '')))) {
+                return [
+                    'success'        => false,
+                    'error'          => 'The new subject line must differ from the original campaign subject.',
+                    'affected_count' => 0,
+                ];
+            }
+
+            $eligibleByRid = [];
+            foreach ($cls['eligible'] as $el) {
+                $eligibleByRid[(int)$el['recipient_id']] = $el;
+            }
+
+            $chosen = [];
+            $seenEmails = [];
+            foreach (array_keys($selectedLookup) as $selRid) {
+                if (!isset($eligibleByRid[$selRid])) {
+                    continue;
+                }
+                $item = $eligibleByRid[$selRid];
+                if ((int)$item['contact_id'] <= 0 || isset($seenEmails[$item['email']])) {
+                    continue;
+                }
+                $seenEmails[$item['email']] = true;
+                $chosen[] = $item;
+            }
+
+            if (empty($chosen)) {
+                return [
+                    'success'        => false,
+                    'error'          => 'None of the selected recipients remain eligible (they may be opened, suppressed, unsubscribed, bounced, complained, or already resent).',
+                    'affected_count' => 0,
+                ];
+            }
+
+            if (!class_exists('CampaignBroadcast')) {
+                return ['success' => false, 'error' => 'CampaignBroadcast model unavailable.', 'affected_count' => 0];
+            }
+
+            $cleanName = trim((string)$newCampaignName);
+            if ($cleanName === '') {
+                $cleanName = 'Resend (Non-Openers): ' . substr((string)$origCamp->name, 0, 115);
+            } else {
+                $cleanName = substr($cleanName, 0, 150);
+            }
+
+            $hasResendRecipTbl = self::tableExists($db, 'campaign_resend_recipients');
+            $hasResendCampTbl = self::tableExists($db, 'campaign_resend_campaigns');
+            $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+
+            $db->beginTransaction();
+
+            // Re-verify inside transaction that no concurrent resend claimed any selected recipient
+            if ($hasResendRecipTbl) {
+                $dupChk = $db->prepare("SELECT 1 FROM campaign_resend_recipients crr
+                                        LEFT JOIN campaigns_broadcast cb ON cb.campaign_id = crr.target_campaign_id
+                                        WHERE crr.source_campaign_id = :scid
+                                          AND (crr.source_recipient_id = :srid OR LOWER(TRIM(crr.email)) = :email)
+                                          AND crr.status != 'cancelled'
+                                          AND COALESCE(cb.status, 'draft') != 'cancelled'
+                                        LIMIT 1");
+                foreach ($chosen as $cItem) {
+                    $dupChk->execute([
+                        ':scid'  => $campaignId,
+                        ':srid'  => (int)$cItem['recipient_id'],
+                        ':email' => $cItem['email'],
+                    ]);
+                    if ($dupChk->fetchColumn()) {
+                        $db->rollBack();
+                        return [
+                            'success'        => false,
+                            'error'          => 'One or more selected recipients were already included in another resend campaign. Refresh the preview and try again.',
+                            'affected_count' => 0,
+                        ];
+                    }
+                }
+            }
+
+            // Determine list category inherited from source campaign
+            $sourceCategory = !empty($origCamp->campaign_category)
+                ? (string)$origCamp->campaign_category
+                : ((($origCamp->communication_intent ?? '') === 'personal_style') ? 'cold_outreach' : 'marketing_optin');
+            $listCategory = ($sourceCategory === 'cold_outreach') ? 'cold_outreach' : 'marketing_optin';
+
+            // 1. Create dedicated target list containing ONLY selected non-openers (existing lists/contacts stay untouched)
+            $listName = substr('Resend Non-Openers #' . $campaignId . ' (' . gmdate('Y-m-d H:i') . ' UTC)', 0, 150);
+            $listDesc = "Snapshot list for Resend-to-Non-Openers from campaign #{$campaignId}.";
+            $hasListCatCol = self::tableHasColumn($db, 'campaign_lists', 'list_category');
+            if ($hasListCatCol) {
+                $lStmt = $db->prepare("INSERT INTO campaign_lists (name, description, is_internal, optin_mode, list_category, created_by)
+                                       VALUES (:name, :desc, 1, 'single', :cat, :uid)");
+                $lStmt->execute([
+                    ':name' => $listName,
+                    ':desc' => $listDesc,
+                    ':cat'  => $listCategory,
+                    ':uid'  => $userId,
+                ]);
+            } else {
+                $lStmt = $db->prepare("INSERT INTO campaign_lists (name, description, is_internal, optin_mode, created_by)
+                                       VALUES (:name, :desc, 1, 'single', :uid)");
+                $lStmt->execute([
+                    ':name' => $listName,
+                    ':desc' => $listDesc,
+                    ':uid'  => $userId,
+                ]);
+            }
+            $resendListId = (int)$db->lastInsertId();
+
+            $lcSql = ($driver === 'sqlite')
+                ? "INSERT OR IGNORE INTO campaign_list_contacts (list_id, contact_id, status) VALUES (:lid, :cid, 'active')"
+                : "INSERT IGNORE INTO campaign_list_contacts (list_id, contact_id, status) VALUES (:lid, :cid, 'active')";
+            $lcStmt = $db->prepare($lcSql);
+            foreach ($chosen as $cItem) {
+                $lcStmt->execute([':lid' => $resendListId, ':cid' => (int)$cItem['contact_id']]);
+            }
+
+            // 2. Create NEW Draft campaign preserving sender/pool/throttling/compliance settings
+            $bModel = new CampaignBroadcast();
+            $copyPayload = [
+                'name'                      => $cleanName,
+                'subject_a'                 => $cleanSubject,
+                'subject_b'                 => '',
+                'ab_split_percent'          => 0,
+                'preheader'                 => (string)($origCamp->preheader ?? ''),
+                'from_name'                 => (string)$origCamp->from_name,
+                'from_email'                => (string)$origCamp->from_email,
+                'reply_to'                  => (string)($origCamp->reply_to ?? ''),
+                'list_id'                   => $resendListId,
+                'segment_id'                => null,
+                'template_id'               => !empty($origCamp->template_id) ? (int)$origCamp->template_id : null,
+                'communication_intent'      => (string)($origCamp->communication_intent ?? 'promotional'),
+                'campaign_category'         => $sourceCategory,
+                'html_content'              => (string)$origCamp->html_content,
+                'plain_text_content'        => (string)($origCamp->plain_text_content ?? ''),
+                'is_warmup_enabled'         => isset($origCamp->is_warmup_enabled) ? (int)$origCamp->is_warmup_enabled : 1,
+                'send_interval_seconds'     => isset($origCamp->send_interval_seconds) ? (int)$origCamp->send_interval_seconds : 120,
+                'use_domain_rotation'       => !empty($origCamp->use_domain_rotation) ? 1 : 0,
+                'sender_pool_json'          => $origCamp->sender_pool_json ?? null,
+                'daily_send_limit'          => !empty($origCamp->daily_send_limit) ? (int)$origCamp->daily_send_limit : null,
+                'bounce_pause_threshold'    => isset($origCamp->bounce_pause_threshold) ? (float)$origCamp->bounce_pause_threshold : 2.0,
+                'complaint_pause_threshold' => isset($origCamp->complaint_pause_threshold) ? (float)$origCamp->complaint_pause_threshold : 0.1,
+                'track_opens'               => isset($origCamp->track_opens) ? (int)$origCamp->track_opens : 1,
+                'track_clicks'              => isset($origCamp->track_clicks) ? (int)$origCamp->track_clicks : 1,
+                'pdf_attachment_path'       => $origCamp->pdf_attachment_path ?? null,
+                'pdf_attachment_name'       => $origCamp->pdf_attachment_name ?? null,
+                'video_url'                 => $origCamp->video_url ?? null,
+                'video_title'               => $origCamp->video_title ?? null,
+            ];
+
+            $newCampaignId = $bModel->saveCampaign($copyPayload, $userId);
+            $chosenCount = count($chosen);
+
+            // Set draft status & target count explicitly (zero queue rows yet; user reviews and launches manually)
+            $db->prepare("UPDATE campaigns_broadcast SET status = 'draft', total_recipients = :tot WHERE campaign_id = :cid")
+               ->execute([':tot' => $chosenCount, ':cid' => $newCampaignId]);
+
+            // 3. Record resend lineage & recipient reservations to block duplicate resends
+            if ($hasResendCampTbl) {
+                $rcStmt = $db->prepare("INSERT INTO campaign_resend_campaigns
+                                        (source_campaign_id, target_campaign_id, resend_list_id, new_subject, selected_count, created_by)
+                                        VALUES (:scid, :tcid, :lid, :subj, :cnt, :uid)");
+                $rcStmt->execute([
+                    ':scid' => $campaignId,
+                    ':tcid' => $newCampaignId,
+                    ':lid'  => $resendListId,
+                    ':subj' => $cleanSubject,
+                    ':cnt'  => $chosenCount,
+                    ':uid'  => $userId,
+                ]);
+            }
+
+            if ($hasResendRecipTbl) {
+                $rrSql = ($driver === 'sqlite')
+                    ? "INSERT OR IGNORE INTO campaign_resend_recipients (source_campaign_id, target_campaign_id, source_recipient_id, contact_id, email, status, created_by)
+                       VALUES (:scid, :tcid, :srid, :ctid, :email, 'reserved', :uid)"
+                    : "INSERT IGNORE INTO campaign_resend_recipients (source_campaign_id, target_campaign_id, source_recipient_id, contact_id, email, status, created_by)
+                       VALUES (:scid, :tcid, :srid, :ctid, :email, 'reserved', :uid)";
+                $rrStmt = $db->prepare($rrSql);
+                foreach ($chosen as $cItem) {
+                    $rrStmt->execute([
+                        ':scid'  => $campaignId,
+                        ':tcid'  => $newCampaignId,
+                        ':srid'  => (int)$cItem['recipient_id'],
+                        ':ctid'  => (int)$cItem['contact_id'],
+                        ':email' => $cItem['email'],
+                        ':uid'   => $userId,
+                    ]);
+                }
+            }
+
+            $db->commit();
+
+            if (class_exists('CampaignAudit')) {
+                CampaignAudit::recordAction($userId, 'resent', $campaignId, 'campaign', $newCampaignId, $chosenCount, [
+                    'source_campaign_id' => $campaignId,
+                    'target_campaign_id' => $newCampaignId,
+                    'resend_list_id'     => $resendListId,
+                    'original_subject'   => (string)($origCamp->subject_a ?? ''),
+                    'new_subject'        => $cleanSubject,
+                    'selected_count'     => $chosenCount,
+                    'excluded_total'     => $cls['total_excluded'],
+                    'excluded_breakdown' => $cls['excluded_breakdown'],
+                ]);
+            }
+
+            return [
+                'success'            => true,
+                'source_campaign_id' => $campaignId,
+                'new_campaign_id'    => $newCampaignId,
+                'resend_list_id'     => $resendListId,
+                'new_subject'        => $cleanSubject,
+                'affected_count'     => $chosenCount,
+                'message'            => "Created Draft campaign #{$newCampaignId} ('{$cleanName}') targeting {$chosenCount} non-opener recipient(s). Review and launch it from Email Broadcasts when ready.",
+            ];
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            return ['success' => false, 'error' => 'Failed to create non-opener resend draft: ' . $e->getMessage(), 'affected_count' => 0];
+        }
+    }
+
+    /**
+     * Classify all original recipients of a campaign into delivered, opened, eligible non-openers,
+     * and excluded non-openers (unsubscribed, complained, hard-bounced, suppressed, bot opens, already resent).
+     */
+    private static function classifyNonOpenerRecipients(PDO $db, int $campaignId): array {
+        $stmt = $db->prepare("SELECT * FROM campaigns_broadcast WHERE campaign_id = :cid LIMIT 1");
+        $stmt->execute([':cid' => $campaignId]);
+        $camp = $stmt->fetch(PDO::FETCH_OBJ);
+        if (!$camp) {
+            return ['success' => false, 'error' => 'Campaign not found.'];
+        }
+
+        $campStatus = strtolower((string)$camp->status);
+        $canResend = !in_array($campStatus, ['draft', 'cancelled'], true);
+        $blockedReason = $canResend ? null : "Cannot resend to non-openers when original campaign status is '{$camp->status}'.";
+
+        $recStmt = $db->prepare("SELECT r.recipient_id, r.contact_id, r.email,
+                                        LOWER(COALESCE(r.status, '')) AS recipient_status,
+                                        r.open_count, r.opened_at, r.delivered_at, r.sent_at, r.bounce_type,
+                                        COALESCE(cnt.first_name, '') AS first_name,
+                                        COALESCE(cnt.last_name, '') AS last_name,
+                                        LOWER(COALESCE(cnt.status, '')) AS contact_status
+                                 FROM campaign_recipients r
+                                 LEFT JOIN campaign_contacts cnt ON r.contact_id = cnt.contact_id
+                                 WHERE r.campaign_id = :cid
+                                 ORDER BY r.recipient_id ASC
+                                 LIMIT 10000");
+        $recStmt->execute([':cid' => $campaignId]);
+        $rows = $recStmt->fetchAll(PDO::FETCH_OBJ) ?: [];
+
+        $excludedBreakdown = [
+            'already_resent'     => 0,
+            'unsubscribed'       => 0,
+            'complained'         => 0,
+            'hard_bounced'       => 0,
+            'global_suppression' => 0,
+            'likely_bot_open'    => 0,
+        ];
+
+        if (empty($rows)) {
+            return [
+                'success'                   => true,
+                'campaign_id'               => (int)$camp->campaign_id,
+                'name'                      => (string)$camp->name,
+                'status'                    => (string)$camp->status,
+                'original_subject'          => (string)($camp->subject_a ?? ''),
+                'campaign_row'              => $camp,
+                'can_resend'                => false,
+                'blocked_reason'            => $blockedReason ?: 'This campaign has no recipients yet.',
+                'total_original_recipients' => 0,
+                'total_delivered'           => 0,
+                'total_opened'              => 0,
+                'total_non_openers'         => 0,
+                'total_excluded'            => 0,
+                'excluded_breakdown'        => $excludedBreakdown,
+                'not_delivered_sent_only'   => 0,
+                'eligible'                  => [],
+            ];
+        }
+
+        $rids = [];
+        $emailsMap = [];
+        $recipTimeRef = [];
+        foreach ($rows as $row) {
+            $rid = (int)$row->recipient_id;
+            $rids[] = $rid;
+            $em = strtolower(trim((string)$row->email));
+            if ($em !== '') {
+                $emailsMap[$em] = true;
+            }
+            $recipTimeRef[$rid] = !empty($row->delivered_at) ? (string)$row->delivered_at : (string)($row->sent_at ?? '');
+        }
+        $uniqueEmails = array_keys($emailsMap);
+
+        // Batch-load suppression, SES events, tracking events, cancellations & prior resends
+        $suppressedReasonMap = [];
+        if (!empty($uniqueEmails) && self::tableExists($db, 'campaign_suppressions')) {
+            foreach (array_chunk($uniqueEmails, 400) as $emChunk) {
+                $ph = implode(',', array_fill(0, count($emChunk), '?'));
+                $sStmt = $db->prepare("SELECT LOWER(TRIM(email)) AS em, reason FROM campaign_suppressions WHERE LOWER(TRIM(email)) IN ({$ph})");
+                $sStmt->execute($emChunk);
+                foreach ($sStmt->fetchAll(PDO::FETCH_OBJ) ?: [] as $sr) {
+                    $suppressedReasonMap[(string)$sr->em] = strtolower((string)$sr->reason);
+                }
+            }
+        }
+
+        $sesDeliveredEmailMap = [];
+        $sesHardBounceMap = [];
+        $sesComplaintMap = [];
+        if (!empty($uniqueEmails) && self::tableExists($db, 'ses_event_logs')) {
+            foreach (array_chunk($uniqueEmails, 400) as $emChunk) {
+                $ph = implode(',', array_fill(0, count($emChunk), '?'));
+                $seStmt = $db->prepare("SELECT campaign_id, LOWER(TRIM(recipient_email)) AS em, event_type
+                                        FROM ses_event_logs
+                                        WHERE LOWER(TRIM(recipient_email)) IN ({$ph})
+                                          AND event_type IN ('Delivery', 'HardBounce', 'Complaint')");
+                $seStmt->execute($emChunk);
+                foreach ($seStmt->fetchAll(PDO::FETCH_OBJ) ?: [] as $ser) {
+                    if ($ser->event_type === 'Delivery' && (int)$ser->campaign_id === $campaignId) {
+                        $sesDeliveredEmailMap[(string)$ser->em] = true;
+                    } elseif ($ser->event_type === 'HardBounce') {
+                        $sesHardBounceMap[(string)$ser->em] = true;
+                    } elseif ($ser->event_type === 'Complaint') {
+                        $sesComplaintMap[(string)$ser->em] = true;
+                    }
+                }
+            }
+        }
+
+        $evDeliveredMap = [];
+        $evHumanOpenMap = [];
+        $evBotOpenMap = [];
+        $evHardBounceMap = [];
+        $evComplaintMap = [];
+        $evUnsubMap = [];
+        if (self::tableExists($db, 'campaign_email_events')) {
+            foreach (array_chunk($rids, 400) as $ridChunk) {
+                $ph = implode(',', array_fill(0, count($ridChunk), '?'));
+                $evStmt = $db->prepare("SELECT recipient_id, event_type, user_agent, created_at
+                                        FROM campaign_email_events
+                                        WHERE recipient_id IN ({$ph})
+                                          AND event_type IN ('delivered', 'open', 'hard_bounce', 'complaint', 'unsubscribe')");
+                $evStmt->execute($ridChunk);
+                foreach ($evStmt->fetchAll(PDO::FETCH_OBJ) ?: [] as $evr) {
+                    $erid = (int)$evr->recipient_id;
+                    if ($evr->event_type === 'delivered') {
+                        $evDeliveredMap[$erid] = true;
+                    } elseif ($evr->event_type === 'open') {
+                        $ua = (string)($evr->user_agent ?? '');
+                        $isScanner = class_exists('CampaignAnalyticsV2Service') && CampaignAnalyticsV2Service::isLikelyScannerUserAgent($ua);
+                        if (!$isScanner && !empty($evr->created_at) && !empty($recipTimeRef[$erid])) {
+                            $evTs = strtotime((string)$evr->created_at . ' UTC') ?: strtotime((string)$evr->created_at);
+                            $refTs = strtotime($recipTimeRef[$erid] . ' UTC') ?: strtotime($recipTimeRef[$erid]);
+                            if ($evTs && $refTs && ($evTs - $refTs) >= 0 && ($evTs - $refTs) <= 3) {
+                                $isScanner = true;
+                            }
+                        }
+                        if ($isScanner) {
+                            $evBotOpenMap[$erid] = true;
+                        } else {
+                            $evHumanOpenMap[$erid] = true;
+                        }
+                    } elseif ($evr->event_type === 'hard_bounce') {
+                        $evHardBounceMap[$erid] = true;
+                    } elseif ($evr->event_type === 'complaint') {
+                        $evComplaintMap[$erid] = true;
+                    } elseif ($evr->event_type === 'unsubscribe') {
+                        $evUnsubMap[$erid] = true;
+                    }
+                }
+            }
+        }
+
+        $cancelledMap = [];
+        if (self::tableExists($db, 'campaign_recipient_cancellations')) {
+            foreach (array_chunk($rids, 400) as $ridChunk) {
+                $ph = implode(',', array_fill(0, count($ridChunk), '?'));
+                $cStmt = $db->prepare("SELECT recipient_id FROM campaign_recipient_cancellations WHERE campaign_id = ? AND recipient_id IN ({$ph})");
+                $cStmt->execute(array_merge([$campaignId], $ridChunk));
+                foreach ($cStmt->fetchAll(PDO::FETCH_COLUMN) ?: [] as $crid) {
+                    $cancelledMap[(int)$crid] = true;
+                }
+            }
+        }
+
+        $alreadyResentRidMap = [];
+        $alreadyResentEmailMap = [];
+        if (self::tableExists($db, 'campaign_resend_recipients')) {
+            $rrStmt = $db->prepare("SELECT crr.source_recipient_id, LOWER(TRIM(crr.email)) AS em
+                                    FROM campaign_resend_recipients crr
+                                    LEFT JOIN campaigns_broadcast cb ON cb.campaign_id = crr.target_campaign_id
+                                    WHERE crr.source_campaign_id = :scid
+                                      AND crr.status != 'cancelled'
+                                      AND COALESCE(cb.status, 'draft') != 'cancelled'");
+            $rrStmt->execute([':scid' => $campaignId]);
+            foreach ($rrStmt->fetchAll(PDO::FETCH_OBJ) ?: [] as $rr) {
+                $alreadyResentRidMap[(int)$rr->source_recipient_id] = true;
+                if ($rr->em !== '') {
+                    $alreadyResentEmailMap[(string)$rr->em] = true;
+                }
+            }
+        }
+
+        if (self::tableExists($db, 'campaign_resend_campaigns')) {
+            $childStmt = $db->prepare("SELECT LOWER(TRIM(r2.email)) AS em
+                                       FROM campaign_resend_campaigns crc
+                                       JOIN campaign_recipients r2 ON r2.campaign_id = crc.target_campaign_id
+                                       WHERE crc.source_campaign_id = :scid
+                                         AND r2.status IN ('queued', 'sent', 'delivered')");
+            $childStmt->execute([':scid' => $campaignId]);
+            foreach ($childStmt->fetchAll(PDO::FETCH_COLUMN) ?: [] as $cem) {
+                if ($cem !== '') {
+                    $alreadyResentEmailMap[(string)$cem] = true;
+                }
+            }
+        }
+
+        $totalDelivered = 0;
+        $totalOpened = 0;
+        $totalNonOpeners = 0;
+        $notDeliveredSentOnly = 0;
+        $eligible = [];
+
+        foreach ($rows as $row) {
+            $rid = (int)$row->recipient_id;
+            $em = strtolower(trim((string)$row->email));
+            $rStatus = (string)$row->recipient_status;
+
+            if (isset($cancelledMap[$rid])) {
+                continue;
+            }
+
+            $isDelivered = ($rStatus === 'delivered' || !empty($row->delivered_at) || isset($sesDeliveredEmailMap[$em]) || isset($evDeliveredMap[$rid]));
+            if (!$isDelivered) {
+                if ($rStatus === 'sent') {
+                    $notDeliveredSentOnly++;
+                }
+                continue;
+            }
+
+            $totalDelivered++;
+
+            $isBotOpen = isset($evBotOpenMap[$rid]);
+            $hasOpen = isset($evHumanOpenMap[$rid])
+                || (!$isBotOpen && ((int)($row->open_count ?? 0) > 0 || !empty($row->opened_at)));
+
+            if ($hasOpen) {
+                $totalOpened++;
+                continue;
+            }
+
+            $totalNonOpeners++;
+
+            $suppReason = $suppressedReasonMap[$em] ?? null;
+            $isAlreadyResent = isset($alreadyResentRidMap[$rid]) || isset($alreadyResentEmailMap[$em]);
+            $isComplained = ($rStatus === 'complained' || $row->contact_status === 'complained' || isset($sesComplaintMap[$em]) || isset($evComplaintMap[$rid]) || $suppReason === 'spam_complaint');
+            $isUnsubscribed = ($row->contact_status === 'unsubscribed' || isset($evUnsubMap[$rid]) || $suppReason === 'unsubscribe');
+            $isHardBounced = (strtolower((string)$row->bounce_type) === 'hard' || $rStatus === 'bounced' || $row->contact_status === 'bounced' || isset($sesHardBounceMap[$em]) || isset($evHardBounceMap[$rid]) || $suppReason === 'hard_bounce');
+            $isSuppressed = ($suppReason !== null);
+
+            if ($isAlreadyResent) {
+                $excludedBreakdown['already_resent']++;
+            } elseif ($isComplained) {
+                $excludedBreakdown['complained']++;
+            } elseif ($isUnsubscribed) {
+                $excludedBreakdown['unsubscribed']++;
+            } elseif ($isHardBounced) {
+                $excludedBreakdown['hard_bounced']++;
+            } elseif ($isSuppressed) {
+                $excludedBreakdown['global_suppression']++;
+            } elseif ($isBotOpen) {
+                $excludedBreakdown['likely_bot_open']++;
+            } else {
+                $eligible[] = [
+                    'recipient_id' => $rid,
+                    'contact_id'   => (int)($row->contact_id ?? 0),
+                    'email'        => $em,
+                    'first_name'   => (string)($row->first_name ?? ''),
+                    'last_name'    => (string)($row->last_name ?? ''),
+                ];
+            }
+        }
+
+        return [
+            'success'                   => true,
+            'campaign_id'               => (int)$camp->campaign_id,
+            'name'                      => (string)$camp->name,
+            'status'                    => (string)$camp->status,
+            'original_subject'          => (string)($camp->subject_a ?? ''),
+            'campaign_row'              => $camp,
+            'can_resend'                => $canResend,
+            'blocked_reason'            => $blockedReason,
+            'total_original_recipients' => count($rows),
+            'total_delivered'           => $totalDelivered,
+            'total_opened'              => $totalOpened,
+            'total_non_openers'         => $totalNonOpeners,
+            'total_excluded'            => array_sum($excludedBreakdown),
+            'excluded_breakdown'        => $excludedBreakdown,
+            'not_delivered_sent_only'   => $notDeliveredSentOnly,
+            'eligible'                  => $eligible,
+        ];
+    }
+
+    /**
+     * Check whether a table contains a specific column across SQLite and MySQL.
+     */
+    private static function tableHasColumn(PDO $db, string $table, string $column): bool {
+        try {
+            $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+            if ($driver === 'sqlite') {
+                $s = $db->prepare("PRAGMA table_info({$table})");
+                $s->execute();
+                foreach ($s->fetchAll(PDO::FETCH_OBJ) ?: [] as $col) {
+                    if (strcasecmp((string)$col->name, $column) === 0) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            $s = $db->prepare("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = :t AND column_name = :c LIMIT 1");
+            $s->execute([':t' => $table, ':c' => $column]);
+            return (bool)$s->fetchColumn();
+        } catch (Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
      * Check whether an additive table exists on the active PDO driver without side effects.
      */
     private static function tableExists(PDO $db, string $table): bool {

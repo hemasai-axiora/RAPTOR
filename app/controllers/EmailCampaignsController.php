@@ -311,6 +311,57 @@ class EmailCampaignsController extends Controller {
         $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
     }
 
+    /**
+     * AJAX preview returning delivered/opened/non-opener counts, exclusions breakdown, and selectable eligible list.
+     */
+    public function analyticsResendNonOpenersPreview() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        header('Content-Type: application/json');
+        $campaignId = (int)($_GET['campaign_id'] ?? 0);
+        echo json_encode(CampaignAnalyticsV3Service::getResendNonOpenersPreview($campaignId));
+        exit();
+    }
+
+    /**
+     * V3 Action: Create a new Draft campaign targeting admin-selected non-openers (no inline sending).
+     */
+    public function analyticsResendNonOpeners() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+
+        $campaignId = (int)($_POST['campaign_id'] ?? 0);
+        if (empty($_POST['confirm_resend']) || (string)$_POST['confirm_resend'] !== '1') {
+            $_SESSION['flash_error'] = 'Resend confirmation is required before creating a draft campaign.';
+            $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
+            return;
+        }
+
+        $newSubject = (string)($_POST['new_subject'] ?? '');
+        $newName = isset($_POST['new_campaign_name']) ? (string)$_POST['new_campaign_name'] : null;
+        $rawSelected = $_POST['selected_recipient_ids'] ?? [];
+        if (is_string($rawSelected)) {
+            $rawSelected = array_filter(explode(',', $rawSelected));
+        }
+
+        $res = CampaignAnalyticsV3Service::createNonOpenerResendDraft(
+            $campaignId,
+            $newSubject,
+            is_array($rawSelected) ? $rawSelected : [],
+            $newName,
+            (int)($_SESSION['user_id'] ?? 0)
+        );
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Unable to create non-opener resend draft.');
+        $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
+    }
+
     public function analyticsExport() {
         $campaignId = !empty($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : null;
         $csv = CampaignAnalyticsService::exportAnalyticsCsv($campaignId);

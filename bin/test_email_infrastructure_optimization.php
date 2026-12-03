@@ -1773,6 +1773,172 @@ assertOpt(
     '1-retry limit blocks repeat retries by default and without secondary confirmation, succeeds only when explicitly re-confirmed while still excluding suppressed/bounced/complained'
 );
 
+echo "[28/28] Testing Phase 3 Item 4: Resend to Non-Openers (Preview Counts, Exclusions, Differing Subject, Draft Copy, Duplicate Guard, Normal Queue)...\n";
+require __DIR__ . '/../migrations/0096_campaign_resend_non_openers.php';
+
+$origNonOpenListId = 9096;
+$db->exec("INSERT OR IGNORE INTO campaign_lists (list_id, name, list_category) VALUES ({$origNonOpenListId}, 'Item4 Orig NonOpener List', 'marketing_optin')");
+
+$origCampId = $bModel->saveCampaign([
+    'name' => 'Orig NonOpener Source Camp',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $origNonOpenListId,
+    'subject_a' => 'Original Workshop Invitation',
+    'html_content' => '<p>Hello {{first_name}}, join our workshop. <a href="{{unsubscribe_url}}">Unsubscribe</a> | Axiora Global Solutions, Cyber City, Hyderabad, India</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'completed', total_recipients = 10, sent_count = 10, delivered_count = 9, open_count = 1 WHERE campaign_id = {$origCampId}");
+
+$seedNonOpenerCase = static function (
+    int $cid,
+    int $lid,
+    string $email,
+    string $rStatus,
+    int $openCnt = 0,
+    ?string $deliveredAt = null,
+    ?string $openedAt = null,
+    string $bounceType = 'none',
+    string $contactStatus = 'subscribed'
+) use ($db): int {
+    $db->prepare("INSERT INTO campaign_contacts (email, first_name, last_name, status, consent_type, verification_status)
+                  VALUES (:e, 'Lead', 'User', :cs, 'explicit_optin', 'valid')")
+       ->execute([':e' => $email, ':cs' => $contactStatus]);
+    $contactId = (int)$db->lastInsertId();
+    $db->prepare("INSERT OR IGNORE INTO campaign_list_contacts (list_id, contact_id, status) VALUES (:lid, :ctid, 'active')")
+       ->execute([':lid' => $lid, ':ctid' => $contactId]);
+    $tok = bin2hex(random_bytes(16));
+    $db->prepare("INSERT INTO campaign_recipients (campaign_id, contact_id, email, status, open_count, opened_at, delivered_at, sent_at, bounce_type, unsubscribe_token)
+                  VALUES (:cid, :ctid, :e, :rs, :oc, :oa, :da, datetime('now', '-2 hours'), :bt, :tok)")
+       ->execute([
+           ':cid' => $cid, ':ctid' => $contactId, ':e' => $email, ':rs' => $rStatus,
+           ':oc' => $openCnt, ':oa' => $openedAt, ':da' => $deliveredAt, ':bt' => $bounceType, ':tok' => $tok
+       ]);
+    return (int)$db->lastInsertId();
+};
+
+$nowUtc = gmdate('Y-m-d H:i:s', time() - 3600);
+$roElig1 = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_elig1@example.test', 'delivered', 0, $nowUtc);
+$roElig2 = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_elig2@example.test', 'delivered', 0, $nowUtc);
+$roElig3 = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_elig3@example.test', 'delivered', 0, $nowUtc);
+$roOpen1 = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_opened@example.test', 'delivered', 1, $nowUtc, $nowUtc);
+$roUnsub = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_unsub@example.test', 'delivered', 0, $nowUtc, null, 'none', 'unsubscribed');
+$roComp  = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_comp@example.test', 'complained', 0, $nowUtc, null, 'none', 'complained');
+$roHard  = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_hard@example.test', 'bounced', 0, $nowUtc, null, 'hard', 'bounced');
+$roSupp  = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_supp@example.test', 'delivered', 0, $nowUtc);
+$db->exec("INSERT OR IGNORE INTO campaign_suppressions (email, reason) VALUES ('no_supp@example.test', 'admin_manual')");
+$roBot   = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_bot@example.test', 'delivered', 0, $nowUtc);
+$db->prepare("INSERT INTO campaign_email_events (campaign_id, recipient_id, event_type, user_agent) VALUES (:cid, :rid, 'open', 'Proofpoint URL Defense Scanner')")
+   ->execute([':cid' => $origCampId, ':rid' => $roBot]);
+// Note: roBot has an 'open' row in campaign_email_events; also test pure bot event detection cleanly AND sent-only unconfirmed exclusion:
+$roSentOnly = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_sentonly@example.test', 'sent', 0, null);
+
+// Preview check: note $roBot had open event in campaign_email_events so total_opened counts both roOpen1 + roBot OR wait:
+// Wait: let's verify exact counts returned by getResendNonOpenersPreview()!
+$rsPrev1 = CampaignAnalyticsV3Service::getResendNonOpenersPreview($origCampId, $db);
+assertOpt(
+    $rsPrev1['success'] === true
+    && (int)$rsPrev1['total_original_recipients'] === 10
+    && (int)$rsPrev1['total_delivered'] === 9
+    && (int)$rsPrev1['total_opened'] === 1
+    && (int)$rsPrev1['total_non_openers'] === 8
+    && (int)$rsPrev1['total_eligible'] === 3
+    && (int)$rsPrev1['total_excluded'] === 5
+    && (int)$rsPrev1['not_delivered_sent_only'] === 1
+    && (int)($rsPrev1['excluded_breakdown']['unsubscribed'] ?? 0) === 1
+    && (int)($rsPrev1['excluded_breakdown']['complained'] ?? 0) === 1
+    && (int)($rsPrev1['excluded_breakdown']['hard_bounced'] ?? 0) === 1
+    && (int)($rsPrev1['excluded_breakdown']['global_suppression'] ?? 0) === 1
+    && (int)($rsPrev1['excluded_breakdown']['likely_bot_open'] ?? 0) === 1
+    && stripos((string)($rsPrev1['accuracy_warning'] ?? ''), 'Apple') !== false,
+    'Non-opener preview reconciles Original, Delivered, Opened, Non-Openers, Eligible, and Excluded counts with Apple MPP warning'
+);
+
+// Validation checks: same subject, blank subject, empty selection, and excluded recipient IDs rejected without side effects
+$sameSubjErr = CampaignAnalyticsV3Service::createNonOpenerResendDraft($origCampId, 'original workshop invitation', [$roElig1], null, 1, $db);
+$blankSubjErr = CampaignAnalyticsV3Service::createNonOpenerResendDraft($origCampId, '   ', [$roElig1], null, 1, $db);
+$emptySelErr = CampaignAnalyticsV3Service::createNonOpenerResendDraft($origCampId, 'Distinct Subject 2', [], null, 1, $db);
+$exclOnlyErr = CampaignAnalyticsV3Service::createNonOpenerResendDraft($origCampId, 'Distinct Subject 2', [$roSupp, $roHard, $roComp, $roUnsub, $roOpen1], null, 1, $db);
+assertOpt(
+    $sameSubjErr['success'] === false
+    && $blankSubjErr['success'] === false
+    && $emptySelErr['success'] === false
+    && $exclOnlyErr['success'] === false,
+    'Resend draft creation rejects identical/blank subjects, empty selections, and excluded recipients without writing drafts'
+);
+
+// Admin selects ONLY roElig1 & roElig2 (plus tampered roSupp which server drops), leaving roElig3 unselected
+$origBefore = $bModel->getById($origCampId);
+TestInfraMockAdapter::reset();
+$rsCreate = CampaignAnalyticsV3Service::createNonOpenerResendDraft(
+    $origCampId,
+    'Second Look: Workshop Recording & Q&A',
+    [$roElig1, $roElig2, $roSupp],
+    'Resend NonOpeners Batch 1',
+    1,
+    $db
+);
+$newResendId = (int)($rsCreate['new_campaign_id'] ?? 0);
+$newResendCamp = $newResendId > 0 ? $bModel->getById($newResendId) : null;
+$origAfter = $bModel->getById($origCampId);
+$origListCount = (int)$db->query("SELECT COUNT(*) FROM campaign_list_contacts WHERE list_id = {$origNonOpenListId}")->fetchColumn();
+$newListCount = $newResendCamp ? (int)$db->query("SELECT COUNT(*) FROM campaign_list_contacts WHERE list_id = " . (int)$newResendCamp->list_id)->fetchColumn() : 0;
+$auditResent = CampaignAnalyticsV3Service::getAuditLogPage(['campaign_id' => $origCampId, 'action' => 'resent'], 1, 10, $db);
+
+assertOpt(
+    $rsCreate['success'] === true
+    && (int)$rsCreate['affected_count'] === 2
+    && count(TestInfraMockAdapter::getDispatchedMessages()) === 0
+    && $newResendCamp !== null
+    && $newResendCamp->status === 'draft'
+    && $newResendCamp->subject_a === 'Second Look: Workshop Recording & Q&A'
+    && (int)$newResendCamp->total_recipients === 2
+    && $newListCount === 2
+    && $origAfter->status === $origBefore->status
+    && $origAfter->subject_a === $origBefore->subject_a
+    && $origListCount === 10
+    && count($auditResent['rows']) === 1
+    && (int)$auditResent['rows'][0]['affected_count'] === 2
+    && (int)$auditResent['rows'][0]['entity_id'] === $newResendId,
+    'Resend creates new Draft campaign + snapshot list for selected eligible non-openers only, triggers zero inline sends, leaves original untouched, and writes audit log'
+);
+
+// Duplicate resend guard: roElig1 & roElig2 are now excluded as already_resent; only roElig3 remains eligible
+$rsPrev2 = CampaignAnalyticsV3Service::getResendNonOpenersPreview($origCampId, $db);
+$dupResendTry = CampaignAnalyticsV3Service::createNonOpenerResendDraft($origCampId, 'Another Subject Attempt', [$roElig1, $roElig2], null, 1, $db);
+assertOpt(
+    (int)$rsPrev2['total_eligible'] === 1
+    && (int)($rsPrev2['excluded_breakdown']['already_resent'] ?? 0) === 2
+    && $dupResendTry['success'] === false,
+    'Duplicate resend prevention excludes already-resent recipients in preview and blocks re-creating resends for them'
+);
+
+// Launch newly created Draft via normal launchCampaign() + processBatch(): dispatches ONLY selected 2 non-openers under normal pacing/quotas
+$launchResend = $bModel->launchCampaign($newResendId, 1);
+$resendQueuedRows = (int)$db->query("SELECT COUNT(*) FROM campaign_email_queue WHERE campaign_id = {$newResendId} AND status = 'pending'")->fetchColumn();
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '-5 seconds') WHERE campaign_id = {$newResendId}");
+$db->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes') WHERE state_id = 1");
+$db->exec("UPDATE campaign_domain_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+TestInfraMockAdapter::reset();
+$rsTick1 = EmailQueueService::processBatch(1, 5, 'resend_worker_1');
+$db->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes') WHERE state_id = 1");
+$db->exec("UPDATE campaign_domain_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+$rsTick2 = EmailQueueService::processBatch(1, 5, 'resend_worker_2');
+$dispatchedTos = array_column(TestInfraMockAdapter::getDispatchedMessages(), 'to');
+sort($dispatchedTos);
+
+assertOpt(
+    !empty($launchResend['success'])
+    && $resendQueuedRows === 2
+    && ($rsTick1['sent'] ?? 0) === 1
+    && ($rsTick2['sent'] ?? 0) === 1
+    && $dispatchedTos === ['no_elig1@example.test', 'no_elig2@example.test'],
+    'Launching the Resend Draft queues ONLY selected non-openers and normal worker pacing dispatches them cleanly'
+);
+
 // Restore V3 flag OFF at end of tests
 $db->exec("UPDATE settings SET setting_value = '0' WHERE setting_key = 'analytics_v3_actions_enabled'");
 

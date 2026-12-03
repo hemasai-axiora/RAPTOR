@@ -112,6 +112,13 @@ $sesRep       = $sesRepPanel['data'] ?? [];
                         <i class="fa-solid fa-rotate-right me-1"></i>Retry Failed (<?php echo number_format($v3FailedCnt); ?>)
                     </button>
                 <?php endif; ?>
+                <?php if (!in_array($cStat, ['draft', 'cancelled'], true)): ?>
+                    <button type="button" class="btn btn-sm btn-outline-info fw-semibold v3-open-resend-btn"
+                            data-campaign-id="<?php echo (int)$details['campaign_id']; ?>"
+                            data-campaign-name="<?php echo htmlspecialchars((string)$details['name']); ?>">
+                        <i class="fa-solid fa-paper-plane me-1"></i>Resend to Non-Openers
+                    </button>
+                <?php endif; ?>
                 <?php if (in_array($cStat, ['draft', 'scheduled', 'queued', 'sending', 'paused'], true)): ?>
                     <button type="button" class="btn btn-sm btn-outline-danger fw-semibold v3-open-action-btn"
                             data-action-type="cancel"
@@ -620,6 +627,132 @@ $sesRep       = $sesRepPanel['data'] ?? [];
         </form>
     </div>
 </div>
+
+<!-- Item 4: Resend to Non-Openers Modal (Preview Metrics, Recipient Selection, Differing Subject & Confirmation Screen) -->
+<div class="modal fade" id="v3ResendNonOpenersModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl">
+        <form method="POST" action="index.php?route=email_campaigns/analyticsResendNonOpeners" id="v3-resend-form">
+            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+            <input type="hidden" name="campaign_id" id="v3-resend-cid" value="">
+            <input type="hidden" name="confirm_resend" id="v3-resend-confirm-input" value="0">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold text-info-emphasis"><i class="fa-solid fa-paper-plane me-2"></i>Resend to Non-Openers: <span id="v3-resend-cname"></span></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body small">
+                    <div id="v3-resend-loading" class="text-muted py-4 text-center">Loading non-openers eligibility &amp; suppression checks...</div>
+                    <div id="v3-resend-error" class="alert alert-danger py-2 d-none"></div>
+
+                    <div id="v3-resend-content" class="d-none">
+                        <div class="alert alert-warning py-2 mb-3">
+                            <i class="fa-solid fa-triangle-exclamation me-1"></i>
+                            <strong>Accuracy Notice:</strong> <span id="v3-resend-mpp-warning">Apple Mail Privacy Protection (MPP) and corporate email scanners can make non-opener detection less accurate.</span>
+                        </div>
+
+                        <div id="v3-resend-step1">
+                            <!-- 6 Required Preview Counters -->
+                            <div class="row g-2 mb-3 text-center">
+                                <div class="col-6 col-md-2">
+                                    <div class="p-2 bg-light border rounded">
+                                        <span class="text-muted d-block">Original</span>
+                                        <strong class="fs-6" id="v3-rs-orig">0</strong>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-md-2">
+                                    <div class="p-2 bg-light border rounded">
+                                        <span class="text-muted d-block">Delivered</span>
+                                        <strong class="fs-6 text-success" id="v3-rs-deliv">0</strong>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-md-2">
+                                    <div class="p-2 bg-light border rounded">
+                                        <span class="text-muted d-block">Opened</span>
+                                        <strong class="fs-6 text-primary" id="v3-rs-open">0</strong>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-md-2">
+                                    <div class="p-2 bg-light border rounded">
+                                        <span class="text-muted d-block">Non-Openers</span>
+                                        <strong class="fs-6 text-dark" id="v3-rs-nonopen">0</strong>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-md-2">
+                                    <div class="p-2 bg-info-subtle border border-info-subtle rounded">
+                                        <span class="text-muted d-block">Eligible</span>
+                                        <strong class="fs-6 text-info-emphasis" id="v3-rs-elig">0</strong>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-md-2">
+                                    <div class="p-2 bg-warning-subtle border border-warning-subtle rounded">
+                                        <span class="text-muted d-block">Excluded</span>
+                                        <strong class="fs-6 text-warning-emphasis" id="v3-rs-excl">0</strong>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div id="v3-rs-excl-detail" class="alert alert-secondary py-2 mb-3"></div>
+                            <div id="v3-rs-deliv-tip" class="alert alert-info py-2 mb-3 d-none"></div>
+
+                            <div class="row g-3 mb-3">
+                                <div class="col-md-6">
+                                    <label class="form-label fw-semibold" for="v3-rs-new-subject">New Subject Line (required &amp; must differ from original) <span class="text-danger">*</span></label>
+                                    <input type="text" name="new_subject" id="v3-rs-new-subject" class="form-control form-control-sm" placeholder="Enter a fresh subject line..." required>
+                                    <div class="form-text">Original subject: <span class="fw-semibold" id="v3-rs-orig-subject"></span></div>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label fw-semibold" for="v3-rs-new-name">New Draft Campaign Name</label>
+                                    <input type="text" name="new_campaign_name" id="v3-rs-new-name" class="form-control form-control-sm" placeholder="Resend (Non-Openers): ...">
+                                </div>
+                            </div>
+
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                                <h6 class="fw-bold mb-0">Select Eligible Recipients (<span id="v3-rs-selected-cnt">0</span> selected)</h6>
+                                <div class="d-flex align-items-center gap-2">
+                                    <input type="text" id="v3-rs-search" class="form-control form-control-sm" placeholder="Filter by email..." style="max-width: 210px;">
+                                    <button type="button" class="btn btn-xs btn-outline-primary py-1 px-2" id="v3-rs-select-all">Select All</button>
+                                    <button type="button" class="btn btn-xs btn-outline-secondary py-1 px-2" id="v3-rs-select-none">Clear</button>
+                                </div>
+                            </div>
+                            <div class="table-responsive border rounded" style="max-height: 220px;">
+                                <table class="table table-sm table-hover mb-0" style="font-size: 0.8rem;">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th style="width: 34px;">Pick</th>
+                                            <th>Email</th>
+                                            <th>Contact Name</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="v3-rs-recip-body"></tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- Step 2: Explicit Confirmation Screen before creating Draft -->
+                        <div id="v3-resend-step2" class="d-none">
+                            <div class="alert alert-info py-2.5 mb-3">
+                                <h6 class="fw-bold mb-1">Confirm Non-Opener Resend Draft</h6>
+                                <p class="mb-1">Original campaign stays untouched. This creates a <strong>new Draft campaign</strong> (you review and launch it manually) with a snapshot list containing only the selected recipients:</p>
+                                <ul class="mb-0 ps-3">
+                                    <li>Selected Eligible Recipients: <strong id="v3-rs-conf-cnt">0</strong></li>
+                                    <li>New Draft Name: <strong id="v3-rs-conf-name"></strong></li>
+                                    <li>New Subject: <strong id="v3-rs-conf-subj"></strong> (differs from original)</li>
+                                    <li>Queue Safety: Uses normal email queue &amp; cron scheduling, respecting AWS SES quotas, warm-up caps, Global Suppression, and pacing (zero inline bulk sending).</li>
+                                </ul>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
+                    <button type="button" id="v3-rs-back-btn" class="btn btn-sm btn-outline-secondary d-none">Back to Edit</button>
+                    <button type="button" id="v3-rs-review-btn" class="btn btn-sm btn-info fw-semibold text-white" disabled>Review &amp; Confirm Resend</button>
+                    <button type="submit" id="v3-rs-submit-btn" class="btn btn-sm btn-primary fw-semibold d-none">Confirm &amp; Create Resend Draft</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
 <?php endif; ?>
 
 <script>
@@ -802,6 +935,213 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     if (retryConfirmInput) {
         retryConfirmInput.addEventListener('input', updateRetrySubmitState);
+    }
+
+    // Item 4: Resend to Non-Openers Modal Logic
+    const resendModalEl = document.getElementById('v3ResendNonOpenersModal');
+    const rsStep1 = document.getElementById('v3-resend-step1');
+    const rsStep2 = document.getElementById('v3-resend-step2');
+    const rsReviewBtn = document.getElementById('v3-rs-review-btn');
+    const rsBackBtn = document.getElementById('v3-rs-back-btn');
+    const rsSubmitBtn = document.getElementById('v3-rs-submit-btn');
+    const rsNewSubj = document.getElementById('v3-rs-new-subject');
+    const rsNewName = document.getElementById('v3-rs-new-name');
+    const rsSearch = document.getElementById('v3-rs-search');
+    const rsConfirmInput = document.getElementById('v3-resend-confirm-input');
+    let rsState = { origSubject: '', canResend: false };
+
+    function getCheckedResendCount() {
+        return document.querySelectorAll('.v3-rs-recip-chk:checked').length;
+    }
+
+    function updateResendReviewState() {
+        const selCnt = getCheckedResendCount();
+        const cntEl = document.getElementById('v3-rs-selected-cnt');
+        if (cntEl) cntEl.textContent = String(selCnt);
+
+        const subj = rsNewSubj ? rsNewSubj.value.trim() : '';
+        const diffSubj = subj !== '' && subj.toLowerCase() !== rsState.origSubject.trim().toLowerCase();
+        if (rsReviewBtn) {
+            rsReviewBtn.disabled = !(rsState.canResend && selCnt > 0 && diffSubj);
+        }
+    }
+
+    function showResendStep(stepNum) {
+        if (!rsStep1 || !rsStep2) return;
+        const isStep2 = (stepNum === 2);
+        rsStep1.classList.toggle('d-none', isStep2);
+        rsStep2.classList.toggle('d-none', !isStep2);
+        if (rsReviewBtn) rsReviewBtn.classList.toggle('d-none', isStep2);
+        if (rsBackBtn) rsBackBtn.classList.toggle('d-none', !isStep2);
+        if (rsSubmitBtn) rsSubmitBtn.classList.toggle('d-none', !isStep2);
+        if (rsConfirmInput) rsConfirmInput.value = isStep2 ? '1' : '0';
+    }
+
+    document.querySelectorAll('.v3-open-resend-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            const cid = this.getAttribute('data-campaign-id');
+            const cname = this.getAttribute('data-campaign-name') || '';
+            if (!resendModalEl || !window.bootstrap) return;
+
+            rsState = { origSubject: '', canResend: false };
+            document.getElementById('v3-resend-cid').value = cid;
+            document.getElementById('v3-resend-cname').textContent = cname;
+            if (rsNewSubj) rsNewSubj.value = '';
+            if (rsNewName) rsNewName.value = 'Resend (Non-Openers): ' + cname;
+            if (rsSearch) rsSearch.value = '';
+            showResendStep(1);
+
+            const loadEl = document.getElementById('v3-resend-loading');
+            const errEl = document.getElementById('v3-resend-error');
+            const contentEl = document.getElementById('v3-resend-content');
+            if (loadEl) loadEl.classList.remove('d-none');
+            if (errEl) errEl.classList.add('d-none');
+            if (contentEl) contentEl.classList.add('d-none');
+            if (rsReviewBtn) rsReviewBtn.disabled = true;
+
+            new bootstrap.Modal(resendModalEl).show();
+
+            fetch('index.php?route=email_campaigns/analyticsResendNonOpenersPreview&campaign_id=' + encodeURIComponent(cid))
+                .then(r => r.json())
+                .then(res => {
+                    if (loadEl) loadEl.classList.add('d-none');
+                    if (!res || !res.success) {
+                        if (errEl) {
+                            errEl.textContent = (res && res.error) ? res.error : 'Unable to load non-openers preview.';
+                            errEl.classList.remove('d-none');
+                        }
+                        return;
+                    }
+                    if (contentEl) contentEl.classList.remove('d-none');
+
+                    rsState.origSubject = String(res.original_subject || '');
+                    rsState.canResend = Boolean(res.can_resend);
+
+                    if (!res.can_resend && res.blocked_reason && errEl) {
+                        errEl.textContent = res.blocked_reason;
+                        errEl.classList.remove('d-none');
+                    }
+
+                    document.getElementById('v3-rs-orig').textContent = String(res.total_original_recipients || 0);
+                    document.getElementById('v3-rs-deliv').textContent = String(res.total_delivered || 0);
+                    document.getElementById('v3-rs-open').textContent = String(res.total_opened || 0);
+                    document.getElementById('v3-rs-nonopen').textContent = String(res.total_non_openers || 0);
+                    document.getElementById('v3-rs-elig').textContent = String(res.total_eligible || 0);
+                    document.getElementById('v3-rs-excl').textContent = String(res.total_excluded || 0);
+                    document.getElementById('v3-rs-orig-subject').textContent = rsState.origSubject || '(none)';
+
+                    const eb = res.excluded_breakdown || {};
+                    const eParts = [];
+                    if (Number(eb.already_resent || 0) > 0) eParts.push('Already Resent: ' + eb.already_resent);
+                    if (Number(eb.unsubscribed || 0) > 0) eParts.push('Unsubscribed: ' + eb.unsubscribed);
+                    if (Number(eb.complained || 0) > 0) eParts.push('Complained: ' + eb.complained);
+                    if (Number(eb.hard_bounced || 0) > 0) eParts.push('Hard-Bounced: ' + eb.hard_bounced);
+                    if (Number(eb.global_suppression || 0) > 0) eParts.push('Global Suppression: ' + eb.global_suppression);
+                    if (Number(eb.likely_bot_open || 0) > 0) eParts.push('Likely Bot Open: ' + eb.likely_bot_open);
+                    document.getElementById('v3-rs-excl-detail').textContent = eParts.length > 0
+                        ? 'Excluded non-openers breakdown: ' + eParts.join(' | ')
+                        : 'Excluded non-openers breakdown: None.';
+
+                    const tipEl = document.getElementById('v3-rs-deliv-tip');
+                    if (Number(res.total_delivered || 0) === 0 && Number(res.not_delivered_sent_only || 0) > 0) {
+                        tipEl.textContent = 'Note: ' + res.not_delivered_sent_only + ' sent email(s) are awaiting confirmed Delivery telemetry; only confirmed delivered non-openers are eligible.';
+                        tipEl.classList.remove('d-none');
+                    } else {
+                        tipEl.classList.add('d-none');
+                    }
+
+                    const tbody = document.getElementById('v3-rs-recip-body');
+                    tbody.textContent = '';
+                    const recips = Array.isArray(res.eligible_recipients) ? res.eligible_recipients : [];
+                    if (recips.length === 0) {
+                        const tr = document.createElement('tr');
+                        const td = document.createElement('td');
+                        td.colSpan = 3;
+                        td.className = 'text-center text-muted py-3';
+                        td.textContent = 'No eligible non-openers available for resend.';
+                        tr.appendChild(td);
+                        tbody.appendChild(tr);
+                    } else {
+                        recips.forEach(function(rec) {
+                            const tr = document.createElement('tr');
+                            tr.setAttribute('data-email', String(rec.email || '').toLowerCase());
+                            const tdC = document.createElement('td');
+                            const chk = document.createElement('input');
+                            chk.type = 'checkbox';
+                            chk.name = 'selected_recipient_ids[]';
+                            chk.value = String(rec.recipient_id);
+                            chk.className = 'form-check-input v3-rs-recip-chk';
+                            chk.checked = true;
+                            chk.addEventListener('change', updateResendReviewState);
+                            tdC.appendChild(chk);
+
+                            const tdE = document.createElement('td');
+                            tdE.className = 'font-monospace';
+                            tdE.textContent = String(rec.email || '');
+
+                            const tdN = document.createElement('td');
+                            tdN.textContent = (String(rec.first_name || '') + ' ' + String(rec.last_name || '')).trim() || '—';
+
+                            tr.append(tdC, tdE, tdN);
+                            tbody.appendChild(tr);
+                        });
+                    }
+                    updateResendReviewState();
+                })
+                .catch(function() {
+                    if (loadEl) loadEl.classList.add('d-none');
+                    if (errEl) {
+                        errEl.textContent = 'Network error while loading non-openers preview.';
+                        errEl.classList.remove('d-none');
+                    }
+                });
+        });
+    });
+
+    if (rsNewSubj) rsNewSubj.addEventListener('input', updateResendReviewState);
+    if (rsSearch) {
+        rsSearch.addEventListener('input', function() {
+            const q = this.value.trim().toLowerCase();
+            document.querySelectorAll('#v3-rs-recip-body tr[data-email]').forEach(function(tr) {
+                const em = tr.getAttribute('data-email') || '';
+                tr.style.display = (q === '' || em.indexOf(q) !== -1) ? '' : 'none';
+            });
+        });
+    }
+    const rsSelAll = document.getElementById('v3-rs-select-all');
+    const rsSelNone = document.getElementById('v3-rs-select-none');
+    if (rsSelAll) {
+        rsSelAll.addEventListener('click', function() {
+            document.querySelectorAll('.v3-rs-recip-chk').forEach(function(c) { c.checked = true; });
+            updateResendReviewState();
+        });
+    }
+    if (rsSelNone) {
+        rsSelNone.addEventListener('click', function() {
+            document.querySelectorAll('.v3-rs-recip-chk').forEach(function(c) { c.checked = false; });
+            updateResendReviewState();
+        });
+    }
+    if (rsReviewBtn) {
+        rsReviewBtn.addEventListener('click', function() {
+            const errEl = document.getElementById('v3-resend-error');
+            const subj = rsNewSubj ? rsNewSubj.value.trim() : '';
+            if (subj === '' || subj.toLowerCase() === rsState.origSubject.trim().toLowerCase()) {
+                if (errEl) {
+                    errEl.textContent = 'Please provide a new subject line that differs from the original campaign subject.';
+                    errEl.classList.remove('d-none');
+                }
+                return;
+            }
+            if (errEl) errEl.classList.add('d-none');
+            document.getElementById('v3-rs-conf-cnt').textContent = String(getCheckedResendCount());
+            document.getElementById('v3-rs-conf-name').textContent = rsNewName ? rsNewName.value.trim() : '';
+            document.getElementById('v3-rs-conf-subj').textContent = subj;
+            showResendStep(2);
+        });
+    }
+    if (rsBackBtn) {
+        rsBackBtn.addEventListener('click', function() { showResendStep(1); });
     }
 
     // 4. Unique vs Total toggle
