@@ -535,6 +535,16 @@ $stats = $stats ?? [
                                             <i class="fa-solid fa-eye me-2 text-primary"></i>View Queue &amp; Next Mail
                                         </button>
                                     </li>
+                                    <?php if (!empty($analytics_v3_enabled)): ?>
+                                        <li>
+                                            <button type="button"
+                                                    class="dropdown-item small v3-open-dup-list-btn"
+                                                    data-campaign-id="<?php echo (int)$c->campaign_id; ?>"
+                                                    data-campaign-name="<?php echo htmlspecialchars((string)$c->name); ?>">
+                                                <i class="fa-solid fa-copy me-2 text-secondary"></i>Duplicate Campaign
+                                            </button>
+                                        </li>
+                                    <?php endif; ?>
                                     <?php if ($c->status === 'draft' || $c->status === 'failed' || ($c->status === 'completed' && $sent === 0)): ?>
                                         <li>
                                             <form method="POST" action="index.php?route=email_campaigns/campaignLaunch" onsubmit="return confirm('Start campaign broadcast for <?php echo htmlspecialchars(addslashes($c->name)); ?> now with strict 120s dispatch interval?');">
@@ -1015,6 +1025,18 @@ document.addEventListener('DOMContentLoaded', function() {
                 btn.getAttribute('data-campaign-id'),
                 btn.getAttribute('data-campaign-name')
             );
+            return;
+        }
+        const dupBtn = e.target.closest('.v3-open-dup-list-btn');
+        if (dupBtn) {
+            const dModal = document.getElementById('v3BroadcastDupModal');
+            if (!dModal || !window.bootstrap) return;
+            const cid = dupBtn.getAttribute('data-campaign-id') || '';
+            const cname = dupBtn.getAttribute('data-campaign-name') || '';
+            document.getElementById('v3-bdup-cid').value = cid;
+            document.getElementById('v3-bdup-orig').textContent = cname;
+            document.getElementById('v3-bdup-name').value = (cname.slice(0, 145) + ' Copy').trim();
+            new bootstrap.Modal(dModal).show();
         }
     });
 
@@ -1031,3 +1053,29 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 </script>
+<?php if (!empty($analytics_v3_enabled)): ?>
+<div class="modal fade" id="v3BroadcastDupModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <form method="POST" action="index.php?route=email_campaigns/analyticsDuplicateCampaign">
+            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
+            <input type="hidden" name="campaign_id" id="v3-bdup-cid" value="">
+            <input type="hidden" name="return_to" value="campaigns">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold text-primary"><i class="fa-solid fa-copy me-2"></i>Duplicate Campaign</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body small">
+                    <p>Create a fresh <strong>Draft</strong> copy of <strong id="v3-bdup-orig"></strong>. Content, sender/pool config, throttling, tracking, compliance, and list/segment settings are copied. Zero recipient records, queue items, stats, or schedules are copied.</p>
+                    <label class="form-label fw-semibold" for="v3-bdup-name">New Draft Campaign Name <span class="text-danger">*</span></label>
+                    <input type="text" name="new_name" id="v3-bdup-name" class="form-control form-control-sm" required maxlength="150">
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-sm btn-primary fw-semibold">Create Draft Copy &amp; Edit</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+<?php endif; ?>

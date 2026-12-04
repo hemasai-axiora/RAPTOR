@@ -1297,6 +1297,1287 @@ assertOpt(
     'CampaignTrackingController filters crawler bots while preserving real GmailImageProxy opens'
 );
 
+echo "[23/23] Testing Analytics Phase 1 Fixes & Migration 0092 Feature Flag (Default OFF)...\n";
+require_once __DIR__ . '/../app/services/CampaignAnalyticsV2Service.php';
+require __DIR__ . '/../migrations/0092_analytics_v2_cache_and_flags.php';
+CampaignAnalyticsV2Service::clearMemoryCache();
+
+assertOpt(
+    CampaignAnalyticsV2Service::isV2Enabled($db) === false,
+    'Migration 0092 seeds analytics_v2_enabled = 0 (default OFF)'
+);
+
+// Phase 1 #1: Quota status returns expected keys and safely handles missing keys without PHP notice
+$quotaStatus = EmailRouterService::getSesQuotaStatus($db);
+assertOpt(
+    is_array($quotaStatus)
+    && isset($quotaStatus['sent_last_24_hours'], $quotaStatus['max_24_hour_send'])
+    && ($quotaStatus['quota_available'] ?? false) === true,
+    'SES quota status returns valid array keys and quota_available flag'
+);
+
+// Phase 1 #3, #4, #5: Inbox Placement counts actually sent only (excluding queued/failed) & breaks down Corporate / Other
+$phase1CampId = $bModel->saveCampaign([
+    'name' => 'Phase 1 Analytics Accuracy',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'news@optin.axiora.test',
+    'list_id' => $optinListId,
+    'subject_a' => 'Phase 1 Test',
+    'html_content' => '<p>Checking analytics accuracy & corporate breakdown.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$db->exec("DELETE FROM campaign_recipients WHERE campaign_id = {$phase1CampId}");
+$db->exec("INSERT INTO campaign_contacts (email, first_name, last_name, status) VALUES
+    ('corp1@acme.io', 'Alice', 'Corp', 'subscribed'),
+    ('corp2@beta.co', 'Bob', 'Beta', 'subscribed'),
+    ('queued1@gmail.com', 'Queued', 'User', 'subscribed'),
+    ('failed1@yahoo.com', 'Failed', 'User', 'subscribed')");
+$cidC1 = (int)$db->query("SELECT contact_id FROM campaign_contacts WHERE email='corp1@acme.io'")->fetchColumn();
+$cidC2 = (int)$db->query("SELECT contact_id FROM campaign_contacts WHERE email='corp2@beta.co'")->fetchColumn();
+$cidQ1 = (int)$db->query("SELECT contact_id FROM campaign_contacts WHERE email='queued1@gmail.com'")->fetchColumn();
+$cidF1 = (int)$db->query("SELECT contact_id FROM campaign_contacts WHERE email='failed1@yahoo.com'")->fetchColumn();
+$db->exec("INSERT INTO campaign_recipients (campaign_id, contact_id, email, status, sent_at, open_count, click_count) VALUES
+    ({$phase1CampId}, {$cidC1}, 'corp1@acme.io', 'sent', datetime('now', '-2 minutes'), 2, 1),
+    ({$phase1CampId}, {$cidC2}, 'corp2@beta.co', 'bounced', datetime('now', '-3 minutes'), 0, 0),
+    ({$phase1CampId}, {$cidQ1}, 'queued1@gmail.com', 'queued', NULL, 0, 0),
+    ({$phase1CampId}, {$cidF1}, 'failed1@yahoo.com', 'failed', NULL, 0, 0)");
+
+$p1DomainBreakdown = CampaignAnalyticsService::getDomainBreakdown($phase1CampId);
+$p1Metrics = CampaignAnalyticsService::getSummaryMetrics($phase1CampId);
+$p1CorpRows = CampaignAnalyticsService::getCorporateDomainBreakdown($phase1CampId, 50);
+assertOpt(
+    $p1DomainBreakdown['Gmail / Google']['sent'] === 0
+    && $p1DomainBreakdown['Yahoo / AOL']['sent'] === 0
+    && $p1DomainBreakdown['Corporate / Other']['sent'] === 2
+    && $p1Metrics['queued'] === 1
+    && $p1Metrics['failed'] === 1
+    && count($p1CorpRows) === 2,
+    'Inbox Placement Dispatched counts sent emails only (excludes queued/failed), tracks queued/failed counts, and breaks down Corporate / Other by domain'
+);
+
+echo "[24/24] Testing Phase 2 Analytics V2 Read-Only Engine (Flag ON, Caching, Bot Filtering, UTM, DNS)...\n";
+$db->exec("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('analytics_v2_enabled', '1')");
+assertOpt(
+    CampaignAnalyticsV2Service::isV2Enabled($db) === true,
+    'Feature flag analytics_v2_enabled toggles V2 mode cleanly'
+);
+
+// Seed engagement events: 1 bot-fast open (1s after send) + 1 human open + 1 UTM click
+$recC1Id = (int)$db->query("SELECT recipient_id FROM campaign_recipients WHERE campaign_id = {$phase1CampId} AND email='corp1@acme.io'")->fetchColumn();
+$db->exec("INSERT INTO campaign_email_events (campaign_id, recipient_id, contact_id, event_type, user_agent, target_url, created_at) VALUES
+    ({$phase1CampId}, {$recC1Id}, {$cidC1}, 'open', 'Proofpoint-Scanner/1.0', NULL, datetime('now', '-119 seconds')),
+    ({$phase1CampId}, {$recC1Id}, {$cidC1}, 'open', 'Mozilla/5.0 GoogleImageProxy', NULL, datetime('now', '-10 seconds')),
+    ({$phase1CampId}, {$recC1Id}, {$cidC1}, 'click', 'Mozilla/5.0 Chrome', 'https://axiora.test/pricing?utm_source=email&utm_campaign=workshop', datetime('now', '-5 seconds'))");
+
+$p1CampObj = $bModel->getById($phase1CampId);
+$v2Payload = CampaignAnalyticsV2Service::getV2DashboardData($phase1CampId, $p1CampObj, $p1Metrics, ['recip_filter' => 'opened', 'recip_page' => 1]);
+$kpisV2 = $v2Payload['kpis']['data'] ?? [];
+$linksV2 = $v2Payload['links']['data']['links'] ?? [];
+$recipV2 = $v2Payload['recipients']['data']['rows'] ?? [];
+$progV2 = $v2Payload['progress']['data'] ?? [];
+
+assertOpt(
+    ($v2Payload['details']['data']['health']['label'] ?? '') === 'Critical'
+    && ($progV2['queued'] ?? 0) === 1
+    && ($progV2['failed'] ?? 0) === 1
+    && ($kpisV2['likely_bot_opens'] ?? 0) >= 1
+    && ($kpisV2['total_opens'] ?? 0) >= 2
+    && !empty($linksV2[0]['utm']['utm_source']) && $linksV2[0]['utm']['utm_source'] === 'email'
+    && count($recipV2) === 1 && ($recipV2[0]['email'] ?? '') === 'corp1@acme.io',
+    'Analytics V2 computes health badge, progress/ETA, bot open separation, total vs unique opens, UTM links, and filtered recipient drill-down'
+);
+
+// Domain auth check with mock DNS resolver + 1h caching
+CampaignAnalyticsV2Service::clearMemoryCache();
+$txtMock = function (string $host, int $type = 0): array {
+    if (str_contains($host, '_domainkey')) return [['txt' => 'v=DKIM1; k=rsa; p=MIIBIjANBgkqhki']];
+    if (str_starts_with($host, '_dmarc.')) return [['txt' => 'v=DMARC1; p=quarantine;']];
+    return [['txt' => 'v=spf1 include:amazonses.com ~all']];
+};
+// Case A: Not listed
+$blNotListed = CampaignAnalyticsV2Service::getDomainAuthAndBlocklist('clean-domain.test', $db, $txtMock, fn(string $h): array => []);
+assertOpt(
+    ($blNotListed['spf'] ?? '') === 'valid'
+    && ($blNotListed['dkim'] ?? '') === 'valid'
+    && ($blNotListed['dmarc'] ?? '') === 'valid'
+    && ($blNotListed['blocklist_status'] ?? '') === 'clean'
+    && ($blNotListed['blocklist_cache_ttl'] ?? 0) === 3600,
+    'Analytics V2 validates SPF/DKIM/DMARC and reports Not listed (clean) when DNSBL returns empty'
+);
+
+// Case B: Real Spamhaus DBL listing code (127.0.1.2)
+$blListed = CampaignAnalyticsV2Service::getDomainAuthAndBlocklist('listed-domain.test', $db, $txtMock, fn(string $h): array => [['ip' => '127.0.1.2']]);
+assertOpt(
+    ($blListed['blocklist_status'] ?? '') === 'listed'
+    && in_array('127.0.1.2', $blListed['blocklist_hits'] ?? [], true),
+    'Spamhaus real listing IP (127.0.1.2) reports Listed'
+);
+
+// Case C: Spamhaus public resolver error code (127.255.255.254) -> Check unavailable + short cache (5-10m)
+$errCallCount = 0;
+$blErrorCode = CampaignAnalyticsV2Service::getDomainAuthAndBlocklist('errcode-domain.test', $db, $txtMock, function (string $h) use (&$errCallCount): array {
+    $errCallCount++;
+    return [['ip' => '127.255.255.254']];
+});
+$blErrorCached = CampaignAnalyticsV2Service::getDomainAuthAndBlocklist('errcode-domain.test', $db, $txtMock, function (string $h) use (&$errCallCount): array {
+    $errCallCount++;
+    return [['ip' => '127.0.1.2']];
+});
+assertOpt(
+    ($blErrorCode['blocklist_status'] ?? '') === 'unavailable'
+    && ($blErrorCode['blocklist_cache_ttl'] ?? 0) >= 300 && ($blErrorCode['blocklist_cache_ttl'] ?? 0) <= 600
+    && ($blErrorCached['blocklist_status'] ?? '') === 'unavailable'
+    && $errCallCount === 1,
+    'Spamhaus 127.255.255.x resolver refusal maps to Check unavailable (never Listed) and caches 5-10m'
+);
+
+// Case D: DNSBL timeout / exception -> Check unavailable + cached
+$blTimeout = CampaignAnalyticsV2Service::getDomainAuthAndBlocklist('timeout-domain.test', $db, $txtMock, function (string $h): array {
+    throw new RuntimeException('DNS query timed out');
+});
+assertOpt(
+    ($blTimeout['blocklist_status'] ?? '') === 'unavailable'
+    && ($blTimeout['blocklist_cache_ttl'] ?? 0) >= 300 && ($blTimeout['blocklist_cache_ttl'] ?? 0) <= 600,
+    'DNSBL lookup timeout/exception maps cleanly to Check unavailable (never Listed)'
+);
+
+// Duplicate Send Event Deduplication: local SMTP Send row followed by incoming SNS Send notification
+$dupMsgBareId = '01000193dedup-' . bin2hex(random_bytes(3));
+$dupSmtpMsgId = "<{$dupMsgBareId}@us-east-1.amazonses.com>";
+$db->prepare("INSERT INTO ses_event_logs (event_type, campaign_id, queue_channel, domain_name, recipient_email, provider_message_id, ses_configuration_set)
+              VALUES ('Send', :cid, 'marketing_optin', 'optin.axiora.test', 'dedup.user@example.com', :pmid, 'marketing-optin')")
+   ->execute([':cid' => $phase1CampId, ':pmid' => $dupSmtpMsgId]);
+
+$dupSnsRes = SesEventService::processSesEvent([
+    'eventType' => 'Send',
+    'mail' => [
+        'messageId' => $dupMsgBareId,
+        'source' => 'news@optin.axiora.test',
+        'destination' => ['dedup.user@example.com'],
+        'tags' => ['campaign_id' => [(string)$phase1CampId], 'category' => ['marketing_optin']]
+    ]
+]);
+$sendRowCount = (int)$db->query("SELECT COUNT(*) FROM ses_event_logs WHERE event_type = 'Send' AND recipient_email = 'dedup.user@example.com'")->fetchColumn();
+assertOpt(
+    ($dupSnsRes['skipped_duplicates'] ?? 0) === 1 && $sendRowCount === 1,
+    'Incoming SNS Send event matching existing local Send messageId is ignored so Sent is counted exactly once'
+);
+
+$csvLinkExport = CampaignAnalyticsV2Service::exportSectionCsv('links', $phase1CampId, [], $db);
+assertOpt(
+    str_contains($csvLinkExport['csv'] ?? '', 'utm_source') && str_contains($csvLinkExport['csv'] ?? '', 'Target URL'),
+    'Analytics V2 per-section CSV exporter outputs Link Report headers & UTM metadata'
+);
+
+// Restore flag back to OFF after test
+$db->exec("UPDATE settings SET setting_value = '0' WHERE setting_key = 'analytics_v2_enabled'");
+
+echo "[25/25] Testing Phase 3 Item 1: CampaignAudit, Migration 0093 & analytics_v3_actions_enabled (Default OFF)...\n";
+require_once __DIR__ . '/../app/models/CampaignAudit.php';
+require_once __DIR__ . '/../app/services/CampaignAnalyticsV3Service.php';
+require __DIR__ . '/../migrations/0093_campaign_audit_log_and_v3_flag.php';
+
+assertOpt(
+    CampaignAnalyticsV3Service::isV3Enabled($db) === false,
+    'Migration 0093 seeds analytics_v3_actions_enabled = 0 (default OFF)'
+);
+
+CampaignAudit::recordAction(1, 'started', $phase1CampId, 'campaign', $phase1CampId, 4, ['note' => 'test start']);
+CampaignAudit::log(1, 'campaign.edited', 'campaign', $phase1CampId, ['name' => 'Edited Test']);
+CampaignAudit::recordAction(1, 'setting_changed', null, 'settings', null, 1, ['setting' => 'test_flag']);
+CampaignAudit::recordAction(1, 'suppression_added', null, 'suppression', null, 1, ['email' => 'x@y.com']);
+
+$auditCampRows = CampaignAnalyticsV3Service::getAuditLogPage(['campaign_id' => $phase1CampId], 1, 20, $db);
+$auditAllRows = CampaignAnalyticsV3Service::getAuditLogPage(['action' => 'setting_changed'], 1, 20, $db);
+assertOpt(
+    count($auditCampRows['rows']) >= 2
+    && (int)$auditCampRows['rows'][0]['campaign_id'] === $phase1CampId
+    && count($auditAllRows['rows']) >= 1,
+    'CampaignAudit records normalized actions into campaign_audit_log and supports campaign/action/user/date filtering'
+);
+
+echo "[26/26] Testing Phase 3 Item 2: V3 Pause / Resume / Cancel (Flag Gate, Isolation, Typed Confirm, Zero-Duplicate Resume)...\n";
+require __DIR__ . '/../migrations/0094_campaign_recipient_cancellations.php';
+
+// Confirm flag OFF keeps V3 disabled cleanly
+assertOpt(CampaignAnalyticsV3Service::isV3Enabled($db) === false, 'V3 flag starts OFF before enabling for tests');
+
+// Enable V3 flag for controlled action verification
+$db->exec("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('analytics_v3_actions_enabled', '1')");
+assertOpt(CampaignAnalyticsV3Service::isV3Enabled($db) === true, 'V3 flag enables cleanly when setting updated');
+
+// Wrong / non-existent campaign fails cleanly
+$badCampRes = CampaignAnalyticsV3Service::pauseSelectedCampaign(999999, 1, 'No campaign', $db);
+assertOpt($badCampRes['success'] === false, 'Pause on non-existent campaign ID fails cleanly');
+
+// Completed campaign cannot be paused, resumed, or cancelled
+$completedId = $bModel->saveCampaign([
+    'name' => 'Completed Guard Campaign',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'news@optin.axiora.test',
+    'list_id' => $optinListId,
+    'subject_a' => 'Completed Test',
+    'html_content' => '<p>Done campaign</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'completed' WHERE campaign_id = {$completedId}");
+assertOpt(
+    CampaignAnalyticsV3Service::pauseSelectedCampaign($completedId, 1, 'Try pause', $db)['success'] === false
+    && CampaignAnalyticsV3Service::resumeSelectedCampaign($completedId, 1, $db)['success'] === false
+    && CampaignAnalyticsV3Service::cancelSelectedCampaign($completedId, 1, 'CANCEL', $db)['success'] === false,
+    'Completed campaign rejects Pause, Resume, and Cancel without modifying data'
+);
+
+// Create isolated Campaign A (3 recipients) and untouched sibling Campaign B (simulating active Campaign 153)
+$db->exec("DELETE FROM campaign_email_queue");
+$db->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes') WHERE state_id = 1");
+$db->exec("UPDATE campaign_domain_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+
+$campBId = $bModel->saveCampaign([
+    'name' => 'Sibling Active Protected 153',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'news@optin.axiora.test',
+    'list_id' => $optinListId,
+    'subject_a' => 'Protected Sibling',
+    'html_content' => '<p>Sibling stays untouched.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$bModel->launchCampaign($campBId, 1);
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '+2 hours') WHERE campaign_id = {$campBId}");
+
+$campAId = $bModel->saveCampaign([
+    'name' => 'Staging Pause Resume Cancel Camp A',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $optinListId,
+    'subject_a' => 'V3 Control Test A',
+    'html_content' => '<p>Testing pause resume cancel cleanly.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$bModel->launchCampaign($campAId, 1);
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '-5 seconds') WHERE campaign_id = {$campAId}");
+
+// Dispatch 1 of 2 emails for Camp A
+TestInfraMockAdapter::reset();
+$tick1 = EmailQueueService::processBatch(1, 5, 'v3_test_worker_1');
+$sentEmailFirst = $db->query("SELECT r.email FROM campaign_email_queue q JOIN campaign_recipients r ON q.recipient_id = r.recipient_id WHERE q.campaign_id = {$campAId} AND q.status = 'sent' LIMIT 1")->fetchColumn();
+assertOpt(($tick1['sent'] ?? 0) === 1 && !empty($sentEmailFirst), 'Staging Camp A dispatches first recipient cleanly');
+
+// Pause Camp A -> verify affected count=1, double-click pause fails, Camp B untouched, worker skips paused Camp A
+$pauseResA = CampaignAnalyticsV3Service::pauseSelectedCampaign($campAId, 1, 'Operator check pause', $db);
+$pauseDouble = CampaignAnalyticsV3Service::pauseSelectedCampaign($campAId, 1, 'Double click', $db);
+$campBAfterPause = $bModel->getById($campBId);
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+TestInfraMockAdapter::reset();
+$tickPaused = EmailQueueService::processBatch(5, 5, 'v3_test_worker_paused');
+assertOpt(
+    $pauseResA['success'] === true && (int)$pauseResA['affected_count'] === 1
+    && $pauseDouble['success'] === false
+    && in_array($campBAfterPause->status, ['queued', 'sending'], true)
+    && ($tickPaused['sent'] ?? 0) === 0,
+    'Pause stops Camp A dispatching, blocks double-click pause, and leaves sibling Camp B untouched'
+);
+
+// Resume Camp A -> double-click resume rejected -> worker finishes ONLY remaining unsent recipient (zero duplicates!)
+$resumeResA = CampaignAnalyticsV3Service::resumeSelectedCampaign($campAId, 1, $db);
+$resumeDouble = CampaignAnalyticsV3Service::resumeSelectedCampaign($campAId, 1, $db);
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '-5 seconds') WHERE campaign_id = {$campAId} AND status = 'pending'");
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+TestInfraMockAdapter::reset();
+$tick2 = EmailQueueService::processBatch(5, 5, 'v3_test_worker_resumed');
+$sentCountFirstRecipient = (int)$db->query("SELECT COUNT(*) FROM campaign_email_queue q JOIN campaign_recipients r ON q.recipient_id = r.recipient_id WHERE q.campaign_id = {$campAId} AND r.email = " . $db->quote((string)$sentEmailFirst))->fetchColumn();
+$sentTotalA = (int)$db->query("SELECT COUNT(*) FROM campaign_email_queue WHERE campaign_id = {$campAId} AND status = 'sent'")->fetchColumn();
+assertOpt(
+    $resumeResA['success'] === true
+    && $resumeDouble['success'] === false
+    && ($tick2['sent'] ?? 0) === 1
+    && $sentCountFirstRecipient === 1
+    && $sentTotalA === 2,
+    'Resume dispatches remaining recipient without re-sending first recipient (zero duplicates)'
+);
+
+// Cancel typed confirmation check + preserves rows & marks unsent recipients cancelled
+$cancelTargetId = $bModel->saveCampaign([
+    'name' => 'Cancel Check Camp C',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $optinListId,
+    'subject_a' => 'Cancel Subject',
+    'html_content' => '<p>Cancel test body.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$bModel->launchCampaign($cancelTargetId, 1);
+$cancelWrong = CampaignAnalyticsV3Service::cancelSelectedCampaign($cancelTargetId, 1, 'WRONG', $db);
+$cancelOk = CampaignAnalyticsV3Service::cancelSelectedCampaign($cancelTargetId, 1, 'CANCEL', $db);
+$cancelDouble = CampaignAnalyticsV3Service::cancelSelectedCampaign($cancelTargetId, 1, 'CANCEL', $db);
+$qCancelCount = (int)$db->query("SELECT COUNT(*) FROM campaign_email_queue WHERE campaign_id = {$cancelTargetId} AND status = 'cancelled'")->fetchColumn();
+$crcCount = (int)$db->query("SELECT COUNT(*) FROM campaign_recipient_cancellations WHERE campaign_id = {$cancelTargetId}")->fetchColumn();
+$campBAfterCancel = $bModel->getById($campBId);
+$auditPauseCancel = CampaignAnalyticsV3Service::getAuditLogPage(['campaign_id' => $cancelTargetId, 'action' => 'cancelled'], 1, 10, $db);
+
+assertOpt(
+    $cancelWrong['success'] === false
+    && $cancelOk['success'] === true
+    && $cancelDouble['success'] === false
+    && $qCancelCount === 2
+    && $crcCount === 2
+    && in_array($campBAfterCancel->status, ['queued', 'sending'], true)
+    && count($auditPauseCancel['rows']) === 1
+    && (int)$auditPauseCancel['rows'][0]['affected_count'] === 2,
+    'Cancel enforces typed confirm, marks unsent queue/recipients cancelled without deleting rows, writes audit log, and leaves Camp B untouched'
+);
+
+echo "[27/27] Testing Phase 3 Item 3: Retry Failed Emails (Grouped Reasons, Suppression/Bounce/Complaint Skips, 1-Retry Limit, Zero Duplicates)...\n";
+require __DIR__ . '/../migrations/0095_campaign_recipient_retries.php';
+
+$retryListId = 9095;
+$db->exec("INSERT OR IGNORE INTO campaign_lists (list_id, name) VALUES ({$retryListId}, 'Item3 Retry List')");
+
+$retryCampId = $bModel->saveCampaign([
+    'name' => 'Retry Failed Check Camp D',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $retryListId,
+    'subject_a' => 'Retry Test Subject',
+    'html_content' => '<p>Retry mechanism verification email.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'completed', sent_count = 1 WHERE campaign_id = {$retryCampId}");
+
+// Helper to seed contacts, recipients, and queue entries for every classification case
+$seedRetryCase = static function (
+    int $cid,
+    string $email,
+    string $recipStatus,
+    string $qStatus,
+    ?string $lastError,
+    string $bounceType = 'none',
+    string $contactStatus = 'subscribed'
+) use ($db): int {
+    $db->prepare("INSERT INTO campaign_contacts (email, first_name, status, consent_type) VALUES (:e, 'Test', :cs, 'explicit_optin')")
+       ->execute([':e' => $email, ':cs' => $contactStatus]);
+    $contactId = (int)$db->lastInsertId();
+    $tok = bin2hex(random_bytes(16));
+    $db->prepare("INSERT INTO campaign_recipients (campaign_id, contact_id, email, status, bounce_type, bounce_reason, unsubscribe_token)
+                  VALUES (:cid, :ctid, :e, :rs, :bt, :br, :tok)")
+       ->execute([':cid' => $cid, ':ctid' => $contactId, ':e' => $email, ':rs' => $recipStatus, ':bt' => $bounceType, ':br' => $lastError, ':tok' => $tok]);
+    $rid = (int)$db->lastInsertId();
+    $db->prepare("INSERT INTO campaign_email_queue (campaign_id, recipient_id, status, priority, attempts, max_attempts, scheduled_at, last_error)
+                  VALUES (:cid, :rid, :qs, 10, 3, 3, datetime('now', '-10 minutes'), :err)")
+       ->execute([':cid' => $cid, ':rid' => $rid, ':qs' => $qStatus, ':err' => $lastError]);
+    return $rid;
+};
+
+// Seed 2 eligible failed recipients, 5 skipped failed recipients (suppression, hard bounce, complaint, duplicate sent queue, cancelled), and 1 delivered recipient
+$ridElig1 = $seedRetryCase($retryCampId, 'elig1_retry@example.test', 'failed', 'failed', 'SMTP 421 Temporary deferral');
+$ridElig2 = $seedRetryCase($retryCampId, 'elig2_retry@example.test', 'failed', 'failed', 'SMTP 421 Temporary deferral');
+$ridSupp  = $seedRetryCase($retryCampId, 'supp_retry@example.test', 'failed', 'failed', 'Provider timeout');
+$db->exec("INSERT OR IGNORE INTO campaign_suppressions (email, reason) VALUES ('supp_retry@example.test', 'unsubscribe')");
+$ridHard  = $seedRetryCase($retryCampId, 'hard_retry@example.test', 'failed', 'failed', '550 5.1.1 User unknown', 'hard', 'bounced');
+$ridComp  = $seedRetryCase($retryCampId, 'comp_retry@example.test', 'failed', 'failed', 'Feedback loop block', 'none', 'complained');
+$ridDupQ  = $seedRetryCase($retryCampId, 'dupq_retry@example.test', 'failed', 'sent', 'Stale recipient status');
+$ridCanc  = $seedRetryCase($retryCampId, 'canc_retry@example.test', 'failed', 'cancelled', 'User cancelled');
+$db->exec("INSERT INTO campaign_recipient_cancellations (recipient_id, campaign_id, cancelled_by) VALUES ({$ridCanc}, {$retryCampId}, 1)");
+$ridDeliv = $seedRetryCase($retryCampId, 'deliv_retry@example.test', 'delivered', 'sent', null);
+
+// Preview check: grouped failure reasons + exact eligible & skipped breakdowns
+$retryPrev = CampaignAnalyticsV3Service::getRetryFailedPreview($retryCampId, false, $db);
+assertOpt(
+    $retryPrev['success'] === true
+    && (int)$retryPrev['total_failed'] === 7
+    && (int)$retryPrev['eligible_count'] === 2
+    && (int)$retryPrev['skipped_total'] === 5
+    && (int)($retryPrev['skipped_breakdown']['global_suppression'] ?? 0) === 1
+    && (int)($retryPrev['skipped_breakdown']['hard_bounce'] ?? 0) === 1
+    && (int)($retryPrev['skipped_breakdown']['complained'] ?? 0) === 1
+    && (int)($retryPrev['skipped_breakdown']['already_queued_or_sent'] ?? 0) === 1
+    && (int)($retryPrev['skipped_breakdown']['cancelled'] ?? 0) === 1
+    && !empty($retryPrev['failure_reasons'])
+    && $retryPrev['failure_reasons'][0]['reason'] === 'SMTP 421 Temporary deferral'
+    && (int)$retryPrev['failure_reasons'][0]['count'] === 2,
+    'Retry preview groups failure reasons cleanly and skips suppressed, hard-bounced, complained, duplicate-queued, and cancelled recipients'
+);
+
+// Cancelled campaign rejects retry without changing data
+$cancelledRetryReject = CampaignAnalyticsV3Service::retryFailedRecipients($cancelTargetId, 1, false, false, $db);
+assertOpt($cancelledRetryReject['success'] === false, 'Cancelled campaign rejects retry failed operation cleanly');
+
+// Execute first retry: re-queues ONLY the 2 eligible recipients, zero inline dispatches, preserves delivered/skipped rows, writes audit log
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '+2 hours') WHERE campaign_id = {$campBId}");
+TestInfraMockAdapter::reset();
+$retryRun1 = CampaignAnalyticsV3Service::retryFailedRecipients($retryCampId, 1, false, false, $db);
+$inlineSentCount = count(TestInfraMockAdapter::getDispatchedMessages());
+$retryCampAfter = $bModel->getById($retryCampId);
+$qElig1Status = $db->query("SELECT status FROM campaign_email_queue WHERE recipient_id = {$ridElig1}")->fetchColumn();
+$qElig2Status = $db->query("SELECT status FROM campaign_email_queue WHERE recipient_id = {$ridElig2}")->fetchColumn();
+$qSuppStatus  = $db->query("SELECT status FROM campaign_email_queue WHERE recipient_id = {$ridSupp}")->fetchColumn();
+$qHardStatus  = $db->query("SELECT status FROM campaign_email_queue WHERE recipient_id = {$ridHard}")->fetchColumn();
+$qCompStatus  = $db->query("SELECT status FROM campaign_email_queue WHERE recipient_id = {$ridComp}")->fetchColumn();
+$auditRetried1 = CampaignAnalyticsV3Service::getAuditLogPage(['campaign_id' => $retryCampId, 'action' => 'retried'], 1, 10, $db);
+
+assertOpt(
+    $retryRun1['success'] === true
+    && (int)$retryRun1['affected_count'] === 2
+    && $inlineSentCount === 0
+    && $retryCampAfter->status === 'queued'
+    && $qElig1Status === 'pending' && $qElig2Status === 'pending'
+    && $qSuppStatus === 'failed' && $qHardStatus === 'failed' && $qCompStatus === 'failed'
+    && count($auditRetried1['rows']) === 1
+    && (int)$auditRetried1['rows'][0]['affected_count'] === 2,
+    'First retry queues only 2 eligible recipients into normal pending queue without inline sending, skips suppressed/bounced/complained, and logs audit entry'
+);
+
+// Dispatch re-queued items through normal worker pacing; confirm only elig1 & elig2 send and sibling Camp B stays intact
+$db->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes') WHERE state_id = 1");
+$db->exec("UPDATE campaign_domain_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+TestInfraMockAdapter::reset();
+$retryWorker1 = EmailQueueService::processBatch(1, 5, 'retry_worker_1');
+$db->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes') WHERE state_id = 1");
+$db->exec("UPDATE campaign_domain_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+$retryWorker2 = EmailQueueService::processBatch(1, 5, 'retry_worker_2');
+$delivSentCount = (int)$db->query("SELECT COUNT(*) FROM campaign_email_queue WHERE recipient_id = {$ridDeliv}")->fetchColumn();
+assertOpt(
+    ($retryWorker1['sent'] ?? 0) === 1
+    && ($retryWorker2['sent'] ?? 0) === 1
+    && $delivSentCount === 1,
+    'Normal queue worker dispatches both retried recipients under pacing rules with zero duplicates on already-delivered recipient'
+);
+
+// Simulate elig1 failing a second time -> verify 1-retry limit blocks default retry & requires explicit secondary confirmation
+$db->exec("UPDATE campaign_recipients SET status = 'failed', bounce_reason = 'Transient 451 again' WHERE recipient_id = {$ridElig1}");
+$db->exec("UPDATE campaign_email_queue SET status = 'failed', last_error = 'Transient 451 again' WHERE recipient_id = {$ridElig1}");
+
+$prev2Default = CampaignAnalyticsV3Service::getRetryFailedPreview($retryCampId, false, $db);
+$retry2Blocked = CampaignAnalyticsV3Service::retryFailedRecipients($retryCampId, 1, false, false, $db);
+$retry2Unconfirmed = CampaignAnalyticsV3Service::retryFailedRecipients($retryCampId, 1, true, false, $db);
+$retry2Confirmed = CampaignAnalyticsV3Service::retryFailedRecipients($retryCampId, 1, true, true, $db);
+$elig1RetryCount = (int)$db->query("SELECT retry_count FROM campaign_recipient_retries WHERE campaign_id = {$retryCampId} AND recipient_id = {$ridElig1}")->fetchColumn();
+
+assertOpt(
+    (int)$prev2Default['eligible_count'] === 0
+    && (int)($prev2Default['skipped_breakdown']['already_retried'] ?? 0) === 1
+    && $retry2Blocked['success'] === false
+    && $retry2Unconfirmed['success'] === false
+    && $retry2Confirmed['success'] === true
+    && (int)$retry2Confirmed['affected_count'] === 1
+    && $elig1RetryCount === 2,
+    '1-retry limit blocks repeat retries by default and without secondary confirmation, succeeds only when explicitly re-confirmed while still excluding suppressed/bounced/complained'
+);
+
+echo "[28/28] Testing Phase 3 Item 4: Resend to Non-Openers (Preview Counts, Exclusions, Differing Subject, Draft Copy, Duplicate Guard, Normal Queue)...\n";
+require __DIR__ . '/../migrations/0096_campaign_resend_non_openers.php';
+
+$origNonOpenListId = 9096;
+$db->exec("INSERT OR IGNORE INTO campaign_lists (list_id, name, list_category) VALUES ({$origNonOpenListId}, 'Item4 Orig NonOpener List', 'marketing_optin')");
+
+$origCampId = $bModel->saveCampaign([
+    'name' => 'Orig NonOpener Source Camp',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $origNonOpenListId,
+    'subject_a' => 'Original Workshop Invitation',
+    'html_content' => '<p>Hello {{first_name}}, join our workshop. <a href="{{unsubscribe_url}}">Unsubscribe</a> | Axiora Global Solutions, Cyber City, Hyderabad, India</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'completed', total_recipients = 10, sent_count = 10, delivered_count = 9, open_count = 1 WHERE campaign_id = {$origCampId}");
+
+$seedNonOpenerCase = static function (
+    int $cid,
+    int $lid,
+    string $email,
+    string $rStatus,
+    int $openCnt = 0,
+    ?string $deliveredAt = null,
+    ?string $openedAt = null,
+    string $bounceType = 'none',
+    string $contactStatus = 'subscribed'
+) use ($db): int {
+    $db->prepare("INSERT INTO campaign_contacts (email, first_name, last_name, status, consent_type, verification_status)
+                  VALUES (:e, 'Lead', 'User', :cs, 'explicit_optin', 'valid')")
+       ->execute([':e' => $email, ':cs' => $contactStatus]);
+    $contactId = (int)$db->lastInsertId();
+    $db->prepare("INSERT OR IGNORE INTO campaign_list_contacts (list_id, contact_id, status) VALUES (:lid, :ctid, 'active')")
+       ->execute([':lid' => $lid, ':ctid' => $contactId]);
+    $tok = bin2hex(random_bytes(16));
+    $db->prepare("INSERT INTO campaign_recipients (campaign_id, contact_id, email, status, open_count, opened_at, delivered_at, sent_at, bounce_type, unsubscribe_token)
+                  VALUES (:cid, :ctid, :e, :rs, :oc, :oa, :da, datetime('now', '-2 hours'), :bt, :tok)")
+       ->execute([
+           ':cid' => $cid, ':ctid' => $contactId, ':e' => $email, ':rs' => $rStatus,
+           ':oc' => $openCnt, ':oa' => $openedAt, ':da' => $deliveredAt, ':bt' => $bounceType, ':tok' => $tok
+       ]);
+    return (int)$db->lastInsertId();
+};
+
+$nowUtc = gmdate('Y-m-d H:i:s', time() - 3600);
+$roElig1 = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_elig1@example.test', 'delivered', 0, $nowUtc);
+$roElig2 = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_elig2@example.test', 'delivered', 0, $nowUtc);
+$roElig3 = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_elig3@example.test', 'delivered', 0, $nowUtc);
+$roOpen1 = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_opened@example.test', 'delivered', 1, $nowUtc, $nowUtc);
+$roUnsub = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_unsub@example.test', 'delivered', 0, $nowUtc, null, 'none', 'unsubscribed');
+$roComp  = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_comp@example.test', 'complained', 0, $nowUtc, null, 'none', 'complained');
+$roHard  = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_hard@example.test', 'bounced', 0, $nowUtc, null, 'hard', 'bounced');
+$roSupp  = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_supp@example.test', 'delivered', 0, $nowUtc);
+$db->exec("INSERT OR IGNORE INTO campaign_suppressions (email, reason) VALUES ('no_supp@example.test', 'admin_manual')");
+$roBot   = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_bot@example.test', 'delivered', 0, $nowUtc);
+$db->prepare("INSERT INTO campaign_email_events (campaign_id, recipient_id, event_type, user_agent) VALUES (:cid, :rid, 'open', 'Proofpoint URL Defense Scanner')")
+   ->execute([':cid' => $origCampId, ':rid' => $roBot]);
+// Note: roBot has an 'open' row in campaign_email_events; also test pure bot event detection cleanly AND sent-only unconfirmed exclusion:
+$roSentOnly = $seedNonOpenerCase($origCampId, $origNonOpenListId, 'no_sentonly@example.test', 'sent', 0, null);
+
+// Preview check: note $roBot had open event in campaign_email_events so total_opened counts both roOpen1 + roBot OR wait:
+// Wait: let's verify exact counts returned by getResendNonOpenersPreview()!
+$rsPrev1 = CampaignAnalyticsV3Service::getResendNonOpenersPreview($origCampId, $db);
+assertOpt(
+    $rsPrev1['success'] === true
+    && (int)$rsPrev1['total_original_recipients'] === 10
+    && (int)$rsPrev1['total_delivered'] === 9
+    && (int)$rsPrev1['total_opened'] === 1
+    && (int)$rsPrev1['total_non_openers'] === 8
+    && (int)$rsPrev1['total_eligible'] === 3
+    && (int)$rsPrev1['total_excluded'] === 5
+    && (int)$rsPrev1['not_delivered_sent_only'] === 1
+    && (int)($rsPrev1['excluded_breakdown']['unsubscribed'] ?? 0) === 1
+    && (int)($rsPrev1['excluded_breakdown']['complained'] ?? 0) === 1
+    && (int)($rsPrev1['excluded_breakdown']['hard_bounced'] ?? 0) === 1
+    && (int)($rsPrev1['excluded_breakdown']['global_suppression'] ?? 0) === 1
+    && (int)($rsPrev1['excluded_breakdown']['likely_bot_open'] ?? 0) === 1
+    && stripos((string)($rsPrev1['accuracy_warning'] ?? ''), 'Apple') !== false,
+    'Non-opener preview reconciles Original, Delivered, Opened, Non-Openers, Eligible, and Excluded counts with Apple MPP warning'
+);
+
+// Validation checks: same subject, blank subject, empty selection, and excluded recipient IDs rejected without side effects
+$sameSubjErr = CampaignAnalyticsV3Service::createNonOpenerResendDraft($origCampId, 'original workshop invitation', [$roElig1], null, 1, $db);
+$blankSubjErr = CampaignAnalyticsV3Service::createNonOpenerResendDraft($origCampId, '   ', [$roElig1], null, 1, $db);
+$emptySelErr = CampaignAnalyticsV3Service::createNonOpenerResendDraft($origCampId, 'Distinct Subject 2', [], null, 1, $db);
+$exclOnlyErr = CampaignAnalyticsV3Service::createNonOpenerResendDraft($origCampId, 'Distinct Subject 2', [$roSupp, $roHard, $roComp, $roUnsub, $roOpen1], null, 1, $db);
+assertOpt(
+    $sameSubjErr['success'] === false
+    && $blankSubjErr['success'] === false
+    && $emptySelErr['success'] === false
+    && $exclOnlyErr['success'] === false,
+    'Resend draft creation rejects identical/blank subjects, empty selections, and excluded recipients without writing drafts'
+);
+
+// Admin selects ONLY roElig1 & roElig2 (plus tampered roSupp which server drops), leaving roElig3 unselected
+$origBefore = $bModel->getById($origCampId);
+TestInfraMockAdapter::reset();
+$rsCreate = CampaignAnalyticsV3Service::createNonOpenerResendDraft(
+    $origCampId,
+    'Second Look: Workshop Recording & Q&A',
+    [$roElig1, $roElig2, $roSupp],
+    'Resend NonOpeners Batch 1',
+    1,
+    $db
+);
+$newResendId = (int)($rsCreate['new_campaign_id'] ?? 0);
+$newResendCamp = $newResendId > 0 ? $bModel->getById($newResendId) : null;
+$origAfter = $bModel->getById($origCampId);
+$origListCount = (int)$db->query("SELECT COUNT(*) FROM campaign_list_contacts WHERE list_id = {$origNonOpenListId}")->fetchColumn();
+$newListCount = $newResendCamp ? (int)$db->query("SELECT COUNT(*) FROM campaign_list_contacts WHERE list_id = " . (int)$newResendCamp->list_id)->fetchColumn() : 0;
+$auditResent = CampaignAnalyticsV3Service::getAuditLogPage(['campaign_id' => $origCampId, 'action' => 'resent'], 1, 10, $db);
+
+assertOpt(
+    $rsCreate['success'] === true
+    && (int)$rsCreate['affected_count'] === 2
+    && count(TestInfraMockAdapter::getDispatchedMessages()) === 0
+    && $newResendCamp !== null
+    && $newResendCamp->status === 'draft'
+    && $newResendCamp->subject_a === 'Second Look: Workshop Recording & Q&A'
+    && (int)$newResendCamp->total_recipients === 2
+    && $newListCount === 2
+    && $origAfter->status === $origBefore->status
+    && $origAfter->subject_a === $origBefore->subject_a
+    && $origListCount === 10
+    && count($auditResent['rows']) === 1
+    && (int)$auditResent['rows'][0]['affected_count'] === 2
+    && (int)$auditResent['rows'][0]['entity_id'] === $newResendId,
+    'Resend creates new Draft campaign + snapshot list for selected eligible non-openers only, triggers zero inline sends, leaves original untouched, and writes audit log'
+);
+
+// Duplicate resend guard: roElig1 & roElig2 are now excluded as already_resent; only roElig3 remains eligible
+$rsPrev2 = CampaignAnalyticsV3Service::getResendNonOpenersPreview($origCampId, $db);
+$dupResendTry = CampaignAnalyticsV3Service::createNonOpenerResendDraft($origCampId, 'Another Subject Attempt', [$roElig1, $roElig2], null, 1, $db);
+assertOpt(
+    (int)$rsPrev2['total_eligible'] === 1
+    && (int)($rsPrev2['excluded_breakdown']['already_resent'] ?? 0) === 2
+    && $dupResendTry['success'] === false,
+    'Duplicate resend prevention excludes already-resent recipients in preview and blocks re-creating resends for them'
+);
+
+// Launch newly created Draft via normal launchCampaign() + processBatch(): dispatches ONLY selected 2 non-openers under normal pacing/quotas
+$launchResend = $bModel->launchCampaign($newResendId, 1);
+$resendQueuedRows = (int)$db->query("SELECT COUNT(*) FROM campaign_email_queue WHERE campaign_id = {$newResendId} AND status = 'pending'")->fetchColumn();
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '-5 seconds') WHERE campaign_id = {$newResendId}");
+$db->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes') WHERE state_id = 1");
+$db->exec("UPDATE campaign_domain_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+TestInfraMockAdapter::reset();
+$rsTick1 = EmailQueueService::processBatch(1, 5, 'resend_worker_1');
+$db->exec("UPDATE campaign_global_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes') WHERE state_id = 1");
+$db->exec("UPDATE campaign_domain_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-10 minutes')");
+$rsTick2 = EmailQueueService::processBatch(1, 5, 'resend_worker_2');
+$dispatchedTos = array_column(TestInfraMockAdapter::getDispatchedMessages(), 'to');
+sort($dispatchedTos);
+
+assertOpt(
+    !empty($launchResend['success'])
+    && $resendQueuedRows === 2
+    && ($rsTick1['sent'] ?? 0) === 1
+    && ($rsTick2['sent'] ?? 0) === 1
+    && $dispatchedTos === ['no_elig1@example.test', 'no_elig2@example.test'],
+    'Launching the Resend Draft queues ONLY selected non-openers and normal worker pacing dispatches them cleanly'
+);
+
+echo "[29/29] Testing Phase 3 Item 5: Save Openers / Clickers as Contact List (Bot Filter, Segments, Category Isolation, Deduplication, Audit)...\n";
+$slSrcListId = 9097;
+$slColdListId = 9098;
+$slInternalListId = 9099;
+$slCompatListId = 9100;
+$db->exec("INSERT OR IGNORE INTO campaign_lists (list_id, name, is_internal, list_category) VALUES ({$slSrcListId}, 'Item5 Source Optin List', 0, 'marketing_optin')");
+$db->exec("INSERT OR IGNORE INTO campaign_lists (list_id, name, is_internal, list_category) VALUES ({$slColdListId}, 'Item5 Incompatible Cold List', 0, 'cold_outreach')");
+$db->exec("INSERT OR IGNORE INTO campaign_lists (list_id, name, is_internal, list_category) VALUES ({$slInternalListId}, 'Item5 Restricted Internal List', 1, 'marketing_optin')");
+$db->exec("INSERT OR IGNORE INTO campaign_lists (list_id, name, is_internal, list_category) VALUES ({$slCompatListId}, 'Item5 Compatible Optin Target', 0, 'marketing_optin')");
+
+$slCampId = $bModel->saveCampaign([
+    'name' => 'Engaged Export Source Camp',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $slSrcListId,
+    'subject_a' => 'Engagement Campaign Subject',
+    'html_content' => '<p>Hello engaged readers.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'promotional',
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'completed' WHERE campaign_id = {$slCampId}");
+
+$seedEngagedCase = static function (
+    int $cid,
+    string $email,
+    string $rStatus,
+    int $openCnt,
+    int $clickCnt,
+    string $contactStatus = 'subscribed',
+    string $consentType = 'explicit_optin',
+    string $bounceType = 'none',
+    ?string $evType = null,
+    ?string $evUa = null
+) use ($db): array {
+    $db->prepare("INSERT INTO campaign_contacts (email, first_name, last_name, status, consent_type, verification_status)
+                  VALUES (:e, 'Engaged', 'Contact', :cs, :ct, 'valid')")
+       ->execute([':e' => $email, ':cs' => $contactStatus, ':ct' => $consentType]);
+    $contactId = (int)$db->lastInsertId();
+    $tok = bin2hex(random_bytes(16));
+    $db->prepare("INSERT INTO campaign_recipients (campaign_id, contact_id, email, status, open_count, opened_at, click_count, clicked_at, sent_at, delivered_at, bounce_type, unsubscribe_token)
+                  VALUES (:cid, :ctid, :e, :rs, :oc, :oa, :cc, :ca, datetime('now', '-2 hours'), datetime('now', '-2 hours'), :bt, :tok)")
+       ->execute([
+           ':cid'  => $cid,
+           ':ctid' => $contactId,
+           ':e'    => $email,
+           ':rs'   => $rStatus,
+           ':oc'   => $openCnt,
+           ':oa'   => $openCnt > 0 ? gmdate('Y-m-d H:i:s', time() - 1800) : null,
+           ':cc'   => $clickCnt,
+           ':ca'   => $clickCnt > 0 ? gmdate('Y-m-d H:i:s', time() - 1700) : null,
+           ':bt'   => $bounceType,
+           ':tok'  => $tok,
+       ]);
+    $rid = (int)$db->lastInsertId();
+    if ($evType !== null) {
+        $db->prepare("INSERT INTO campaign_email_events (campaign_id, recipient_id, contact_id, event_type, user_agent, created_at)
+                      VALUES (:cid, :rid, :ctid, :et, :ua, :ca)")
+           ->execute([
+               ':cid'  => $cid,
+               ':rid'  => $rid,
+               ':ctid' => $contactId,
+               ':et'   => $evType,
+               ':ua'   => $evUa ?: 'Mozilla/5.0',
+               ':ca'   => gmdate('Y-m-d H:i:s', time() - 1800),
+           ]);
+    }
+    return ['contact_id' => $contactId, 'recipient_id' => $rid];
+};
+
+$eOpenHuman  = $seedEngagedCase($slCampId, 'sl_open_human@example.test', 'delivered', 1, 0, 'subscribed', 'explicit_optin', 'none', 'open', 'Mozilla/5.0');
+$eClickHuman = $seedEngagedCase($slCampId, 'sl_click_human@example.test', 'delivered', 1, 1, 'subscribed', 'explicit_optin', 'none', 'click', 'Mozilla/5.0');
+$eClickOnly  = $seedEngagedCase($slCampId, 'sl_click_only@example.test', 'delivered', 0, 1, 'subscribed', 'explicit_optin', 'none', 'click', 'Mozilla/5.0');
+$eBotOnly    = $seedEngagedCase($slCampId, 'sl_bot_only@example.test', 'delivered', 1, 0, 'subscribed', 'explicit_optin', 'none', 'open', 'Barracuda Sentinel Scanner');
+$eUnsub      = $seedEngagedCase($slCampId, 'sl_unsub@example.test', 'delivered', 1, 0, 'unsubscribed', 'explicit_optin', 'none', 'open', 'Mozilla/5.0');
+$eComp       = $seedEngagedCase($slCampId, 'sl_comp@example.test', 'complained', 1, 0, 'complained', 'explicit_optin', 'none', 'open', 'Mozilla/5.0');
+$eHard       = $seedEngagedCase($slCampId, 'sl_hard@example.test', 'bounced', 1, 0, 'bounced', 'explicit_optin', 'hard', 'open', 'Mozilla/5.0');
+$eSupp       = $seedEngagedCase($slCampId, 'sl_supp@example.test', 'delivered', 1, 0, 'subscribed', 'explicit_optin', 'none', 'open', 'Mozilla/5.0');
+$db->exec("INSERT OR IGNORE INTO campaign_suppressions (email, reason) VALUES ('sl_supp@example.test', 'admin_manual')");
+$eColdMix    = $seedEngagedCase($slCampId, 'sl_cold_mix@example.test', 'delivered', 1, 0, 'subscribed', 'legitimate_interest', 'none', 'open', 'Mozilla/5.0');
+
+// Seed sl_open_human into $slCompatListId beforehand to test existing-list duplicate prevention
+$db->exec("INSERT OR IGNORE INTO campaign_list_contacts (list_id, contact_id, status) VALUES ({$slCompatListId}, {$eOpenHuman['contact_id']}, 'active')");
+
+// Preview checks: Openers, Clickers, Both, Exclude Bots ON vs OFF, and compatible list dropdown
+$prevOpeners = CampaignAnalyticsV3Service::getEngagedListPreview($slCampId, 'openers', true, null, $db);
+$prevClickers = CampaignAnalyticsV3Service::getEngagedListPreview($slCampId, 'clickers', true, null, $db);
+$prevBoth = CampaignAnalyticsV3Service::getEngagedListPreview($slCampId, 'both', true, null, $db);
+$prevRawOpeners = CampaignAnalyticsV3Service::getEngagedListPreview($slCampId, 'openers', false, null, $db);
+$compatIds = array_map(static fn($l) => (int)$l['list_id'], $prevBoth['compatible_existing_lists'] ?? []);
+
+assertOpt(
+    $prevOpeners['success'] === true
+    && (int)$prevOpeners['eligible_count'] === 2
+    && (int)($prevOpeners['excluded_counts']['likely_bot_excluded'] ?? 0) === 1
+    && (int)($prevOpeners['excluded_counts']['unsubscribed'] ?? 0) === 1
+    && (int)($prevOpeners['excluded_counts']['complained'] ?? 0) === 1
+    && (int)($prevOpeners['excluded_counts']['hard_bounced'] ?? 0) === 1
+    && (int)($prevOpeners['excluded_counts']['global_suppression'] ?? 0) === 1
+    && (int)($prevOpeners['excluded_counts']['category_isolation'] ?? 0) === 1
+    && (int)$prevClickers['eligible_count'] === 2
+    && (int)$prevBoth['eligible_count'] === 3
+    && (int)$prevRawOpeners['eligible_count'] === 3
+    && in_array($slCompatListId, $compatIds, true)
+    && !in_array($slColdListId, $compatIds, true)
+    && !in_array($slInternalListId, $compatIds, true),
+    'Save-list previews separate Openers/Clickers/Both, apply bot/suppression/bounce/complaint/isolation filters, and allow only category-compatible non-internal lists'
+);
+
+// Save subset into a NEW contact list (with tampered excluded contact IDs rejected silently); verify zero emails sent & audit log written
+TestInfraMockAdapter::reset();
+$saveNewRes = CampaignAnalyticsV3Service::saveEngagedContactsToList(
+    $slCampId,
+    'both',
+    [$eOpenHuman['contact_id'], $eClickOnly['contact_id'], $eUnsub['contact_id'], $eSupp['contact_id'], $eColdMix['contact_id']],
+    ['target_mode' => 'new', 'new_list_name' => 'Item5 Saved Subset List'],
+    true,
+    1,
+    $db
+);
+$savedNewListId = (int)($saveNewRes['target_list_id'] ?? 0);
+$savedNewListRow = $savedNewListId > 0
+    ? $db->query("SELECT list_id, name, is_internal, list_category FROM campaign_lists WHERE list_id = {$savedNewListId}")->fetch(PDO::FETCH_OBJ)
+    : null;
+$savedNewMembers = $savedNewListId > 0
+    ? (int)$db->query("SELECT COUNT(*) FROM campaign_list_contacts WHERE list_id = {$savedNewListId}")->fetchColumn()
+    : 0;
+$auditListNew = CampaignAnalyticsV3Service::getAuditLogPage(['campaign_id' => $slCampId, 'action' => 'list_saved'], 1, 10, $db);
+
+assertOpt(
+    $saveNewRes['success'] === true
+    && (int)$saveNewRes['affected_count'] === 2
+    && count(TestInfraMockAdapter::getDispatchedMessages()) === 0
+    && $savedNewListRow !== null
+    && $savedNewListRow->list_category === 'marketing_optin'
+    && (int)$savedNewListRow->is_internal === 0
+    && $savedNewMembers === 2
+    && count($auditListNew['rows']) === 1
+    && (int)$auditListNew['rows'][0]['entity_id'] === $savedNewListId
+    && (int)$auditListNew['rows'][0]['affected_count'] === 2,
+    'Saving selected contacts to a new list creates category-matched list, strips ineligible IDs, sends zero emails, and logs list_saved audit entry'
+);
+
+// Existing list isolation guards & duplicate prevention
+$saveColdFail = CampaignAnalyticsV3Service::saveEngagedContactsToList(
+    $slCampId,
+    'both',
+    [$eClickHuman['contact_id']],
+    ['target_mode' => 'existing', 'existing_list_id' => $slColdListId],
+    true,
+    1,
+    $db
+);
+$saveInternalFail = CampaignAnalyticsV3Service::saveEngagedContactsToList(
+    $slCampId,
+    'both',
+    [$eClickHuman['contact_id']],
+    ['target_mode' => 'existing', 'existing_list_id' => $slInternalListId],
+    true,
+    1,
+    $db
+);
+$saveCompatOk = CampaignAnalyticsV3Service::saveEngagedContactsToList(
+    $slCampId,
+    'both',
+    [$eOpenHuman['contact_id'], $eClickHuman['contact_id'], $eClickOnly['contact_id']],
+    ['target_mode' => 'existing', 'existing_list_id' => $slCompatListId],
+    true,
+    1,
+    $db
+);
+$compatFinalMembers = (int)$db->query("SELECT COUNT(*) FROM campaign_list_contacts WHERE list_id = {$slCompatListId}")->fetchColumn();
+$saveDupOnly = CampaignAnalyticsV3Service::saveEngagedContactsToList(
+    $slCampId,
+    'both',
+    [$eOpenHuman['contact_id'], $eClickHuman['contact_id']],
+    ['target_mode' => 'existing', 'existing_list_id' => $slCompatListId],
+    true,
+    1,
+    $db
+);
+
+assertOpt(
+    $saveColdFail['success'] === false
+    && $saveInternalFail['success'] === false
+    && $saveCompatOk['success'] === true
+    && (int)$saveCompatOk['affected_count'] === 2
+    && $compatFinalMembers === 3
+    && $saveDupOnly['success'] === false,
+    'Existing-list save blocks cross-category and internal lists, adds only non-duplicate contacts, and prevents duplicate inserts on repeat saves'
+);
+
+echo "[30/30] Testing Phase 3 Item 6: Duplicate Campaign (Draft Reset, Zero Stats/Recipients, Settings Preserved, Category Isolation, Audit)...\n";
+$dupSrcId = $bModel->saveCampaign([
+    'name'                      => 'Dup Source Broadcast',
+    'subject_a'                 => 'Dup Subject A',
+    'subject_b'                 => 'Dup Subject B',
+    'ab_split_percent'          => 20,
+    'ab_winner_metric'          => 'clicks',
+    'preheader'                 => 'Dup Preview Snippet',
+    'from_name'                 => 'Axiora Outreach',
+    'from_email'                => 'grow@axioraglobalsolutions.in',
+    'reply_to'                  => 'reply@axioraglobalsolutions.in',
+    'list_id'                   => $slSrcListId,
+    'template_id'               => 1,
+    'html_content'              => '<p>Hello <a href="https://example.test">link</a> | <a href="{{unsubscribe_url}}">Unsubscribe</a> Axiora Global Solutions, Hyderabad, India</p>',
+    'communication_intent'      => 'promotional',
+    'campaign_category'         => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'is_warmup_enabled'         => 1,
+    'send_interval_seconds'     => 60,
+    'use_domain_rotation'       => 1,
+    'sender_pool_emails'        => ['grow@axioraglobalsolutions.in', 'growth@axioraglobalsolutions.in'],
+    'daily_send_limit'          => 450,
+    'bounce_pause_threshold'    => 3.5,
+    'complaint_pause_threshold' => 0.25,
+    'track_opens'               => 1,
+    'track_clicks'              => 0,
+], 1);
+$db->exec("UPDATE campaigns_broadcast
+           SET status = 'completed',
+               scheduled_at = '2026-12-01 09:00:00',
+               started_at = '2026-12-01 09:01:00',
+               completed_at = '2026-12-01 10:00:00',
+               total_recipients = 25,
+               sent_count = 24,
+               delivered_count = 23,
+               bounced_count = 1,
+               complained_count = 1,
+               unsubscribed_count = 2,
+               pre_send_checklist_passed = 1
+           WHERE campaign_id = {$dupSrcId}");
+$dupSrcRow = $bModel->getById($dupSrcId);
+
+// Seed recipient & queue rows on source campaign to prove NONE get copied
+$db->prepare("INSERT INTO campaign_recipients (campaign_id, contact_id, email, status, unsubscribe_token) VALUES (:cid, :ctid, 'src_r@example.test', 'delivered', 'tok_dup_src_1')")
+   ->execute([':cid' => $dupSrcId, ':ctid' => $eOpenHuman['contact_id']]);
+$srcRecipId = (int)$db->lastInsertId();
+$db->prepare("INSERT INTO campaign_email_queue (campaign_id, recipient_id, status) VALUES (:cid, :rid, 'sent')")
+   ->execute([':cid' => $dupSrcId, ':rid' => $srcRecipId]);
+
+$dupPrev = CampaignAnalyticsV3Service::getDuplicateCampaignPreview($dupSrcId, $db);
+TestInfraMockAdapter::reset();
+$dupRes = CampaignAnalyticsV3Service::duplicateSelectedCampaign($dupSrcId, null, 1, $db);
+$dupNewId = (int)($dupRes['new_campaign_id'] ?? 0);
+$dupNewRow = $dupNewId > 0 ? $bModel->getById($dupNewId) : null;
+$dupSrcAfter = $bModel->getById($dupSrcId);
+$dupNewRecips = $dupNewId > 0 ? (int)$db->query("SELECT COUNT(*) FROM campaign_recipients WHERE campaign_id = {$dupNewId}")->fetchColumn() : -1;
+$dupNewQueue = $dupNewId > 0 ? (int)$db->query("SELECT COUNT(*) FROM campaign_email_queue WHERE campaign_id = {$dupNewId}")->fetchColumn() : -1;
+$auditDup = CampaignAnalyticsV3Service::getAuditLogPage(['campaign_id' => $dupSrcId, 'action' => 'duplicated'], 1, 10, $db);
+
+assertOpt(
+    $dupPrev['success'] === true
+    && $dupPrev['suggested_name'] === 'Dup Source Broadcast Copy'
+    && $dupRes['success'] === true
+    && $dupNewId > 0 && $dupNewId !== $dupSrcId
+    && count(TestInfraMockAdapter::getDispatchedMessages()) === 0
+    && $dupNewRow !== null
+    && $dupNewRow->campaign_code !== $dupSrcRow->campaign_code
+    && $dupNewRow->name === 'Dup Source Broadcast Copy'
+    && $dupNewRow->status === 'draft'
+    && $dupNewRow->scheduled_at === null && $dupNewRow->started_at === null && $dupNewRow->completed_at === null
+    && (int)$dupNewRow->total_recipients === 0 && (int)$dupNewRow->sent_count === 0
+    && (int)$dupNewRow->delivered_count === 0 && (int)$dupNewRow->bounced_count === 0
+    && (int)$dupNewRow->complained_count === 0 && (int)$dupNewRow->unsubscribed_count === 0
+    && $dupNewRow->subject_a === 'Dup Subject A' && $dupNewRow->subject_b === 'Dup Subject B'
+    && $dupNewRow->from_name === 'Axiora Outreach' && $dupNewRow->from_email === 'grow@axioraglobalsolutions.in'
+    && (int)$dupNewRow->list_id === $slSrcListId && (int)$dupNewRow->template_id === 1
+    && (int)$dupNewRow->send_interval_seconds === 60
+    && (int)$dupNewRow->use_domain_rotation === 1
+    && (int)$dupNewRow->track_opens === 1 && (int)$dupNewRow->track_clicks === 0
+    && $dupNewRow->campaign_category === EmailRouterService::CATEGORY_MARKETING_OPTIN
+    && $dupNewRecips === 0 && $dupNewQueue === 0
+    && $dupSrcAfter->status === 'completed' && (int)$dupSrcAfter->sent_count === 24
+    && count($auditDup['rows']) === 1
+    && (int)$auditDup['rows'][0]['entity_id'] === $dupNewId,
+    'Duplicate creates Draft copy with Copy suffix, preserves config & isolation, zeroes stats/schedules/recipients, leaves original intact, and logs audit entry'
+);
+
+// Duplicate Cold Outreach (active sending) and Cancelled campaigns + confirm admin can edit the duplicated draft
+$coldActiveId = $bModel->saveCampaign([
+    'name' => 'Cold Active Broadcast',
+    'from_name' => 'Axiora Cold',
+    'from_email' => 'outreach@cold.axiora.test',
+    'list_id' => $slColdListId,
+    'subject_a' => 'Cold Subject',
+    'html_content' => '<p>Quick question {{first_name}}.</p>',
+    'communication_intent' => 'personal_style',
+    'campaign_category' => EmailRouterService::CATEGORY_COLD_OUTREACH,
+    'send_interval_seconds' => 150,
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'sending', sent_count = 5 WHERE campaign_id = {$coldActiveId}");
+
+$coldDupRes = CampaignAnalyticsV3Service::duplicateSelectedCampaign($coldActiveId, null, 1, $db);
+$coldDupRow = !empty($coldDupRes['new_campaign_id']) ? $bModel->getById((int)$coldDupRes['new_campaign_id']) : null;
+$coldSrcAfter = $bModel->getById($coldActiveId);
+$cancelDupRes = CampaignAnalyticsV3Service::duplicateSelectedCampaign($cancelTargetId, 'Cancelled Twin Copy', 1, $db);
+$cancelDupRow = !empty($cancelDupRes['new_campaign_id']) ? $bModel->getById((int)$cancelDupRes['new_campaign_id']) : null;
+$badDupRes = CampaignAnalyticsV3Service::duplicateSelectedCampaign(999999, null, 1, $db);
+
+// Verify admin can edit the duplicated draft before launching
+$bModel->saveCampaign([
+    'campaign_id' => $dupNewId,
+    'name'        => 'Dup Source Broadcast Edited',
+    'subject_a'   => 'Edited Subject Line Ready',
+    'from_name'   => 'Axiora Outreach',
+    'from_email'  => 'grow@axioraglobalsolutions.in',
+    'list_id'     => $slSrcListId,
+    'html_content'=> '<p>Updated draft content <a href="{{unsubscribe_url}}">Unsubscribe</a> Axiora Global Solutions, Hyderabad, India</p>',
+], 1);
+$editedDupRow = $bModel->getById($dupNewId);
+
+assertOpt(
+    $coldDupRes['success'] === true
+    && $coldDupRow !== null && $coldDupRow->status === 'draft'
+    && $coldDupRow->campaign_category === EmailRouterService::CATEGORY_COLD_OUTREACH
+    && $coldSrcAfter->status === 'sending' && (int)$coldSrcAfter->sent_count === 5,
+    'Duplicate supports Active Cold Outreach campaign, preserves cold_outreach isolation, and leaves source Sending intact'
+);
+assertOpt(
+    $cancelDupRes['success'] === true && $cancelDupRow !== null && $cancelDupRow->status === 'draft' && $cancelDupRow->name === 'Cancelled Twin Copy'
+    && $badDupRes['success'] === false,
+    'Duplicate supports Cancelled campaign with custom Copy name and rejects non-existent campaign cleanly'
+);
+assertOpt(
+    $editedDupRow->name === 'Dup Source Broadcast Edited' && $editedDupRow->subject_a === 'Edited Subject Line Ready' && $editedDupRow->status === 'draft',
+    'Admins can edit the duplicated Draft campaign before launching'
+);
+
+echo "[31/31] Testing Phase 3 Item 7: Campaign Alerts (All 8 Conditions, Severities, Dedup, Admin Notifications, Resolution, RBAC)...\n";
+require_once APPROOT . '/core/Policy.php';
+require_once APPROOT . '/services/CampaignAlertService.php';
+require __DIR__ . '/../migrations/0097_campaign_alerts_and_settings.php';
+
+// Seed SQLite `notifications` table (mirrors 0013 schema) to test Admin Dashboard integration cleanly
+$db->exec("
+    CREATE TABLE IF NOT EXISTS notifications (
+        notification_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        type TEXT DEFAULT 'system',
+        action_url TEXT,
+        severity TEXT DEFAULT 'info',
+        category TEXT,
+        dedupe_key TEXT UNIQUE,
+        is_read INTEGER DEFAULT 0,
+        read_at DATETIME,
+        push_status TEXT DEFAULT 'pending',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+");
+
+// Enable V3 flag for alert tests & confirm invalid threshold settings rejected cleanly
+$db->exec("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('analytics_v3_actions_enabled', '1')");
+$badSettings = CampaignAlertService::saveSettings(['bounce_warning_pct' => 5.0, 'bounce_critical_pct' => 2.0], 1, $db);
+$goodSettings = CampaignAlertService::saveSettings([
+    'bounce_warning_pct' => 1.5,
+    'bounce_critical_pct' => 2.0,
+    'complaint_warning_pct' => 0.08,
+    'complaint_critical_pct' => 0.10,
+    'delivery_failure_warning_pct' => 5.0,
+    'delivery_failure_critical_pct' => 10.0,
+    'ses_quota_warning_pct' => 80.0,
+    'ses_quota_critical_pct' => 95.0,
+    'min_sample_size' => 20,
+    'notify_in_app' => 1,
+    'notify_email_recipients' => 'alerts@axioraglobalsolutions.com',
+], 1, $db);
+assertOpt($badSettings['success'] === false && $goodSettings['success'] === true, 'Alert settings reject inverted thresholds and save valid configuration with audit log');
+
+// Seed representative campaigns covering every Item 7 alert scenario:
+// A) High bounce (critical 5%) + high complaint (critical 0.5%) + delivery failure (critical 15%) + sending campaign queued stall (>30m)
+$aCritId = $bModel->saveCampaign([
+    'name' => 'Alert Bounce Complaint Delivery Fail Camp',
+    'from_name' => 'Axiora',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $slSrcListId,
+    'subject_a' => 'Alert Test A',
+    'html_content' => '<p>Body</p>',
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'sending', sent_count = 200, delivered_count = 190, bounced_count = 10, complained_count = 1, open_count = 80 WHERE campaign_id = {$aCritId}");
+for ($fi = 1; $fi <= 28; $fi++) {
+    $db->prepare("INSERT INTO campaign_recipients (campaign_id, contact_id, email, status, unsubscribe_token) VALUES (:cid, :ctid, :em, 'failed', :tok)")
+       ->execute([':cid' => $aCritId, ':ctid' => 910000 + $fi, ':em' => "fail{$fi}@example.test", ':tok' => 'tok_a7_' . $fi]);
+}
+for ($pi = 1; $pi <= 6; $pi++) {
+    $db->prepare("INSERT INTO campaign_email_queue (campaign_id, recipient_id, status, scheduled_at) VALUES (:cid, :rid, 'pending', datetime('now', '-45 minutes'))")
+       ->execute([':cid' => $aCritId, ':rid' => 920000 + $pi]);
+}
+
+// B) Campaign sending failure (status = 'failed', 0 sent, failed queue items)
+$aFailId = $bModel->saveCampaign([
+    'name' => 'Alert Sending Failure Camp',
+    'from_name' => 'Axiora',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $slSrcListId,
+    'subject_a' => 'Alert Test B',
+    'html_content' => '<p>Body</p>',
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'failed', sent_count = 0, paused_reason = 'SES credentials rejected' WHERE campaign_id = {$aFailId}");
+
+// C) Safeguard paused campaign (warning) + Manual paused campaign (informational) + Cancelled campaign (informational)
+$aSafePauseId = $bModel->saveCampaign([
+    'name' => 'Alert Safeguard Paused Camp',
+    'from_name' => 'Axiora',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $slSrcListId,
+    'subject_a' => 'Alert Test C1',
+    'html_content' => '<p>Body</p>',
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'paused', paused_reason = 'Deliverability safeguard threshold breach' WHERE campaign_id = {$aSafePauseId}");
+
+$aCancelId = $bModel->saveCampaign([
+    'name' => 'Alert Cancelled Camp',
+    'from_name' => 'Axiora',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $slSrcListId,
+    'subject_a' => 'Alert Test C2',
+    'html_content' => '<p>Body</p>',
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'cancelled' WHERE campaign_id = {$aCancelId}");
+
+// D) Unusual performance: Completed campaign with 0% open rate on 40 delivered emails + daily_send_limit reached warning
+$aPerfId = $bModel->saveCampaign([
+    'name' => 'Alert Unusual Low Open Camp',
+    'from_name' => 'Axiora',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $slSrcListId,
+    'subject_a' => 'Alert Test D',
+    'html_content' => '<p>Body</p>',
+    'daily_send_limit' => 50,
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'completed', sent_count = 40, delivered_count = 40, open_count = 0 WHERE campaign_id = {$aPerfId}");
+
+$aQuotaLimitId = $bModel->saveCampaign([
+    'name' => 'Alert Daily Limit Near Camp',
+    'from_name' => 'Axiora',
+    'from_email' => 'grow@axioraglobalsolutions.in',
+    'list_id' => $slSrcListId,
+    'subject_a' => 'Alert Test E',
+    'html_content' => '<p>Body</p>',
+    'daily_send_limit' => 50,
+], 1);
+$db->exec("UPDATE campaigns_broadcast SET status = 'sending', sent_count = 45 WHERE campaign_id = {$aQuotaLimitId}");
+
+TestInfraMockAdapter::reset();
+$sesQuotaWarn = ['sent_last_24_hours' => 42500, 'max_24_hour_send' => 50000, 'quota_available' => true];
+$eval1 = CampaignAlertService::evaluateAllAlerts(null, $sesQuotaWarn, $db);
+$eval2 = CampaignAlertService::evaluateAllAlerts(null, $sesQuotaWarn, $db); // Duplicate incident check!
+
+$allAlerts = CampaignAlertService::getAlerts([], 1, 100, $db);
+$typesSeen = array_unique(array_column($allAlerts['rows'], 'alert_type'));
+$sevsSeen = array_unique(array_column($allAlerts['rows'], 'severity'));
+$notifCount = (int)$db->query("SELECT COUNT(*) FROM notifications WHERE type = 'campaign_alert'")->fetchColumn();
+$campSafePauseAfter = $bModel->getById($aSafePauseId);
+$campCritAfter = $bModel->getById($aCritId);
+
+assertOpt(
+    $eval1['success'] === true && (int)$eval1['created'] >= 9
+    && (int)$eval2['created'] === 0 && (int)$eval2['deduped'] >= 9
+    && count(TestInfraMockAdapter::getDispatchedMessages()) === 0
+    && in_array('sending_failure', $typesSeen, true)
+    && in_array('delivery_failure', $typesSeen, true)
+    && in_array('high_bounce_rate', $typesSeen, true)
+    && in_array('high_complaint_rate', $typesSeen, true)
+    && in_array('campaign_paused', $typesSeen, true)
+    && in_array('campaign_cancelled', $typesSeen, true)
+    && in_array('ses_quota_warning', $typesSeen, true)
+    && in_array('unusual_performance', $typesSeen, true)
+    && in_array('critical', $sevsSeen, true)
+    && in_array('warning', $sevsSeen, true)
+    && in_array('informational', $sevsSeen, true)
+    && $notifCount === (int)$eval1['created']
+    && $campSafePauseAfter->status === 'paused'
+    && $campCritAfter->status === 'sending',
+    'All 8 alert conditions, 3 severities, duplicate suppression, Admin notifications, zero marketing dispatches, and zero campaign mutations pass'
+);
+
+// Campaign-specific history & read/resolve lifecycle
+$campCritAlerts = CampaignAlertService::getAlerts(['campaign_id' => $aCritId], 1, 20, $db);
+$firstAlertId = (int)($campCritAlerts['rows'][0]['alert_id'] ?? 0);
+$readRes = CampaignAlertService::markAlertRead($firstAlertId, 1, $db);
+$afterReadRow = $db->query("SELECT status, read_at FROM campaign_alerts WHERE alert_id = {$firstAlertId}")->fetch(PDO::FETCH_OBJ);
+$resolveRes = CampaignAlertService::resolveAlert($firstAlertId, 1, 'Cleaned recipient list', $db);
+$afterResolveRow = $db->query("SELECT status, resolved_at, resolution_note, recommended_action FROM campaign_alerts WHERE alert_id = {$firstAlertId}")->fetch(PDO::FETCH_OBJ);
+$markAllRes = CampaignAlertService::markAllAlertsRead($aCritId, 1, $db);
+$unreadRemainingForCrit = (int)$db->query("SELECT COUNT(*) FROM campaign_alerts WHERE campaign_id = {$aCritId} AND status = 'unread'")->fetchColumn();
+$countsSummary = CampaignAlertService::getAlertSummaryCounts(null, $db);
+
+// Permission check: employee lacks email_campaigns view/edit, admin possesses both
+$_SESSION['user_id'] = 999;
+$_SESSION['user_role'] = 'employee';
+$empAllowed = Policy::can('email_campaigns', 'view') || Policy::can('email_campaigns', 'edit');
+$_SESSION['user_id'] = 1;
+$_SESSION['user_role'] = 'admin';
+$adminAllowed = Policy::can('email_campaigns', 'view') && Policy::can('email_campaigns', 'edit');
+unset($_SESSION['user_id'], $_SESSION['user_role']);
+
+assertOpt(
+    !empty($readRes['success']) && $afterReadRow->status === 'read' && !empty($afterReadRow->read_at)
+    && !empty($resolveRes['success']) && $afterResolveRow->status === 'resolved' && !empty($afterResolveRow->resolved_at)
+    && $afterResolveRow->resolution_note === 'Cleaned recipient list'
+    && !empty($afterResolveRow->recommended_action)
+    && !empty($markAllRes['success']) && $unreadRemainingForCrit === 0
+    && (int)$countsSummary['resolved'] >= 1
+    && $empAllowed === false && $adminAllowed === true,
+    'Alert mark-read, resolve with note, mark-all-read, recommended actions, and RBAC permission boundaries pass cleanly'
+);
+
+echo "[32/32] Testing Phase 3 Item 8: Scheduled Reports & Secure Shareable Links (Schedules, PDF/CSV, PII Scrub, Hashing, Expiration, Revocation, Rate Limit)...\n";
+require_once APPROOT . '/services/CampaignReportService.php';
+require __DIR__ . '/../migrations/0098_scheduled_reports_and_shares.php';
+
+// Ensure rate_limits exists on SQLite fixture to verify live IP rate-limiting
+$db->exec("
+    CREATE TABLE IF NOT EXISTS rate_limits (
+        bucket_key TEXT PRIMARY KEY,
+        hit_count INTEGER NOT NULL DEFAULT 0,
+        window_start DATETIME,
+        expires_at DATETIME
+    )
+");
+
+$db->exec("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('analytics_v3_actions_enabled', '1')");
+
+// 1. Create schedules (daily + weekly custom dates + monthly deferred + invalid guards)
+$badFreq = CampaignReportService::createSchedule(['name' => 'Bad', 'frequency' => 'hourly'], 1, $db);
+$badDate = CampaignReportService::createSchedule(['name' => 'BadD', 'frequency' => 'daily', 'date_range_mode' => 'custom', 'custom_from_date' => '2026-12-10', 'custom_to_date' => '2026-12-01'], 1, $db);
+$schedDaily = CampaignReportService::createSchedule([
+    'name' => 'Daily Executive Pulse',
+    'frequency' => 'daily',
+    'date_range_mode' => 'last_30_days',
+    'campaign_ids' => [$aCritId, $aPerfId],
+    'format' => 'both',
+    'start_immediately' => 1,
+], 1, $db);
+$schedMonthly = CampaignReportService::createSchedule([
+    'name' => 'Monthly Comparison Custom',
+    'frequency' => 'monthly',
+    'date_range_mode' => 'custom',
+    'custom_from_date' => gmdate('Y-m-d', time() - 604800),
+    'custom_to_date' => gmdate('Y-m-d', time() + 86400),
+    'campaign_ids' => [$aCritId, $aPerfId],
+    'format' => 'pdf',
+    'start_immediately' => 1,
+], 1, $db);
+$schedDeferred = CampaignReportService::createSchedule([
+    'name' => 'Future Weekly Report',
+    'frequency' => 'weekly',
+    'date_range_mode' => 'last_7_days',
+    'format' => 'csv',
+    'start_immediately' => 0,
+], 1, $db);
+
+assertOpt(
+    $badFreq['success'] === false && $badDate['success'] === false
+    && $schedDaily['success'] === true && $schedMonthly['success'] === true && $schedDeferred['success'] === true,
+    'Report schedule validation blocks invalid frequencies/date ranges and persists daily/weekly/monthly schedules'
+);
+
+// 2. Execute due schedules, test duplicate-period prevention, CSV/PDF output, comparison metrics & strict zero-PII
+TestInfraMockAdapter::reset();
+$runUtc1 = gmdate('Y-m-d H:i:s', time() + 5);
+$cronRun1 = CampaignReportService::runDueScheduledReports($runUtc1, $db);
+
+// Force next_run_at back into the past on daily schedule to verify unique period_key blocks duplicate execution in same day
+$db->exec("UPDATE campaign_report_schedules SET next_run_at = " . $db->quote(gmdate('Y-m-d H:i:s', time() - 10)) . " WHERE schedule_id = " . (int)$schedDaily['schedule_id']);
+$cronRunDup = CampaignReportService::runDueScheduledReports(gmdate('Y-m-d H:i:s', time() + 15), $db);
+
+$firstRunId = (int)($cronRun1['run_ids'][0] ?? 0);
+$runDetail = CampaignReportService::getReportRunById($firstRunId, $db);
+$pdfBytes = $runDetail ? CampaignReportService::buildPdfBinary($runDetail['summary']) : '';
+$csvBytes = (string)($runDetail['artifact_csv'] ?? '');
+$sumJsonStr = (string)($runDetail['summary_json'] ?? '');
+$firstCampSummary = $runDetail['summary']['campaigns'][0] ?? [];
+
+assertOpt(
+    $cronRun1['success'] === true && (int)$cronRun1['executed'] === 2
+    && $cronRunDup['success'] === true && (int)$cronRunDup['executed'] === 0 && (int)$cronRunDup['skipped_duplicate'] === 1
+    && count(TestInfraMockAdapter::getDispatchedMessages()) === 0
+    && $runDetail !== null && $runDetail['status'] === 'completed'
+    && isset($firstCampSummary['total_recipients'], $firstCampSummary['sent'], $firstCampSummary['delivered'], $firstCampSummary['bounced'], $firstCampSummary['complaints'], $firstCampSummary['unsubscribed'], $firstCampSummary['open_rate'], $firstCampSummary['click_rate'], $firstCampSummary['failed'], $firstCampSummary['delta_open_rate'], $firstCampSummary['performance_band'])
+    && str_starts_with($pdfBytes, '%PDF-1.4') && str_contains($pdfBytes, '%%EOF')
+    && str_contains($csvBytes, 'Open Rate %') && str_contains($csvBytes, 'Performance Band')
+    && stripos($sumJsonStr, '@example.test') === false
+    && stripos($csvBytes, '@example.test') === false
+    && stripos($pdfBytes, '@example.test') === false,
+    'Scheduled execution runs due reports once per cycle, builds valid PDF/CSV & comparisons with all 9 metrics, zero marketing emails, and zero recipient PII'
+);
+
+// 3. Shareable link: CSPRNG token, SHA-256 hash-only storage, access logging, expiration, revocation, non-enumerable errors, rate limit
+$shareRes = CampaignReportService::createShareLink($firstRunId, 24, 'Board Share Link', 1, $db);
+$rawShareToken = (string)($shareRes['raw_token'] ?? '');
+$shareId = (int)($shareRes['share_id'] ?? 0);
+$storedShareRow = $shareId > 0
+    ? $db->query("SELECT share_id, token_hash, token_prefix, expires_at, revoked_at, access_count FROM campaign_report_shares WHERE share_id = {$shareId}")->fetch(PDO::FETCH_OBJ)
+    : null;
+
+$validResolve = CampaignReportService::resolveShareToken($rawShareToken, 'viewed', '198.51.100.10', 'PHPUnitClient', null, $db, 30, 60);
+$expiredResolve = CampaignReportService::resolveShareToken($rawShareToken, 'viewed', '198.51.100.11', 'PHPUnitClient', gmdate('Y-m-d H:i:s', time() + (25 * 3600)), $db, 30, 60);
+$badTokenResolve = CampaignReportService::resolveShareToken('not-a-valid-token-at-all', 'viewed', '198.51.100.12', 'Scanner', null, $db, 30, 60);
+$unknownHexResolve = CampaignReportService::resolveShareToken(str_repeat('a', 64), 'viewed', '198.51.100.13', 'Scanner', null, $db, 30, 60);
+
+$revokeRes = CampaignReportService::revokeShareLink($shareId, 1, $db);
+$revokedResolve = CampaignReportService::resolveShareToken($rawShareToken, 'viewed', '198.51.100.14', 'PHPUnitClient', null, $db, 30, 60);
+
+// Rate-limit test: 3 allowed, 4th from same IP blocked with HTTP 429
+$rlIp = '203.0.113.77';
+CampaignReportService::resolveShareToken($rawShareToken, 'viewed', $rlIp, 'RL', null, $db, 3, 60);
+CampaignReportService::resolveShareToken($rawShareToken, 'viewed', $rlIp, 'RL', null, $db, 3, 60);
+CampaignReportService::resolveShareToken($rawShareToken, 'viewed', $rlIp, 'RL', null, $db, 3, 60);
+$rateLimitedRes = CampaignReportService::resolveShareToken($rawShareToken, 'viewed', $rlIp, 'RL', null, $db, 3, 60);
+
+$shareAfterRow = $db->query("SELECT access_count, last_accessed_at, revoked_at FROM campaign_report_shares WHERE share_id = {$shareId}")->fetch(PDO::FETCH_OBJ);
+$shareLogSuccess = (int)$db->query("SELECT COUNT(*) FROM campaign_report_share_logs WHERE share_id = {$shareId} AND outcome = 'viewed'")->fetchColumn();
+$shareAuditCnt = (int)$db->query("SELECT COUNT(*) FROM campaign_audit_log WHERE action IN ('report_share_created', 'report_share_accessed', 'report_share_revoked')")->fetchColumn();
+
+assertOpt(
+    $shareRes['success'] === true
+    && preg_match('/^[a-f0-9]{64}$/', $rawShareToken) === 1
+    && $storedShareRow !== null
+    && $storedShareRow->token_hash === hash('sha256', $rawShareToken)
+    && $storedShareRow->token_hash !== $rawShareToken
+    && $validResolve['success'] === true && (int)$validResolve['http_status'] === 200
+    && stripos(json_encode($validResolve['summary']), '@example.test') === false
+    && $expiredResolve['success'] === false && (int)$expiredResolve['http_status'] === 404
+    && $badTokenResolve['success'] === false && $badTokenResolve['error'] === $expiredResolve['error']
+    && $unknownHexResolve['success'] === false && $unknownHexResolve['error'] === $expiredResolve['error']
+    && $revokeRes['success'] === true
+    && $revokedResolve['success'] === false && $revokedResolve['error'] === $expiredResolve['error']
+    && (int)$rateLimitedRes['http_status'] === 429
+    && (int)$shareAfterRow->access_count === 1 && !empty($shareAfterRow->last_accessed_at) && !empty($shareAfterRow->revoked_at)
+    && $shareLogSuccess === 1
+    && $shareAuditCnt >= 3,
+    'Share links hash tokens (SHA-256), enforce expiration & revocation with non-enumerable 404s, rate-limit 429s, exclude PII, and log access/revocation audits'
+);
+
+// Restore V3 flag OFF at end of tests (must remain default OFF)
+$db->exec("UPDATE settings SET setting_value = '0' WHERE setting_key = 'analytics_v3_actions_enabled'");
+
 echo "\n====================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";

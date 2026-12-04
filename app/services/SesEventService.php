@@ -225,10 +225,29 @@ class SesEventService {
                 $processed[] = $clean;
             }
         } elseif ($typeLower === 'send') {
+            $skippedDuplicates = 0;
             foreach (($mail['destination'] ?? []) as $email) {
                 $clean = strtolower(trim((string)$email));
+                if ($clean === '') {
+                    continue;
+                }
+                if (self::hasExistingSendLog($db, $providerMsgId, $clean)) {
+                    $skippedDuplicates++;
+                    continue;
+                }
                 self::recordSesLog($db, 'Send', $campaignId, $category, $sendingDomain, $clean, $providerMsgId, $configSet, null, 'SES Send Accepted', $event);
                 $processed[] = $clean;
+            }
+            if ($skippedDuplicates > 0 && empty($processed)) {
+                return [
+                    'success' => true,
+                    'event_type' => $eventType,
+                    'campaign_id' => $campaignId,
+                    'domain' => $sendingDomain,
+                    'processed_count' => 0,
+                    'skipped_duplicates' => $skippedDuplicates,
+                    'recipients' => []
+                ];
             }
         }
 
@@ -240,6 +259,49 @@ class SesEventService {
             'processed_count' => count($processed),
             'recipients' => $processed
         ];
+    }
+
+    /**
+     * Check whether a Send log already exists for this message ID and recipient (preventing local + SNS double-count).
+     */
+    private static function hasExistingSendLog(PDO $db, string $providerMsgId, string $recipientEmail): bool {
+        $raw = trim($providerMsgId);
+        if ($raw === '' || $recipientEmail === '') {
+            return false;
+        }
+        $stripped = trim($raw, "<> \t\r\n");
+        $bare = str_contains($stripped, '@') ? strstr($stripped, '@', true) : $stripped;
+
+        try {
+            $stmt = $db->prepare("
+                SELECT 1
+                FROM ses_event_logs
+                WHERE event_type = 'Send'
+                  AND LOWER(recipient_email) = :rem
+                  AND provider_message_id IS NOT NULL
+                  AND (
+                      provider_message_id = :raw
+                      OR provider_message_id = :stripped
+                      OR provider_message_id = :bare
+                      OR provider_message_id = :bracketed
+                      OR provider_message_id LIKE :bareAt
+                      OR provider_message_id LIKE :bracketBareAt
+                  )
+                LIMIT 1
+            ");
+            $stmt->execute([
+                ':rem'           => strtolower($recipientEmail),
+                ':raw'           => $raw,
+                ':stripped'      => $stripped,
+                ':bare'          => $bare,
+                ':bracketed'     => '<' . $stripped . '>',
+                ':bareAt'        => $bare . '@%',
+                ':bracketBareAt' => '<' . $bare . '@%',
+            ]);
+            return (bool)$stmt->fetchColumn();
+        } catch (Throwable $e) {
+            return false;
+        }
     }
 
     private static function recordSesLog(

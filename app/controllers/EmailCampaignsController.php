@@ -73,16 +73,57 @@ class EmailCampaignsController extends Controller {
 
         $metrics = CampaignAnalyticsService::getSummaryMetrics($campaignId);
         $domainBreakdown = CampaignAnalyticsService::getDomainBreakdown($campaignId);
+        $corporateBreakdown = CampaignAnalyticsService::getCorporateDomainBreakdown($campaignId, 50);
         $topLinks = CampaignAnalyticsService::getTopClickedLinks($campaignId, 10);
         $sesEvents = CampaignAnalyticsService::getSesEventBreakdown($campaignId, 168);
         $domainStats = CampaignAnalyticsService::getDomainSendingStats(168);
         $postmasterMetrics = CampaignAnalyticsService::getPostmasterMetrics(14);
         $queueHealth = CampaignAnalyticsService::getQueueHealthSummary();
-        $sesQuota = class_exists('EmailRouterService') ? EmailRouterService::getSesQuotaStatus() : null;
+        $sesQuota = null;
+        if (class_exists('EmailRouterService')) {
+            try {
+                $sesQuota = EmailRouterService::getSesQuotaStatus();
+            } catch (Throwable $e) {
+                error_log('[EmailCampaignsController::analytics] SES quota check failed: ' . $e->getMessage());
+                $sesQuota = ['quota_available' => false, 'error' => $e->getMessage()];
+            }
+        }
 
         $selectedCampaign = null;
         if ($campaignId > 0) {
             $selectedCampaign = $this->campaignModel->getById($campaignId);
+        }
+
+        if (!class_exists('CampaignAnalyticsV2Service') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAnalyticsV2Service.php')) {
+            require_once APPROOT . '/services/CampaignAnalyticsV2Service.php';
+        }
+        $v2Enabled = class_exists('CampaignAnalyticsV2Service') && CampaignAnalyticsV2Service::isV2Enabled();
+        $v2Data = null;
+        $v2Filters = [
+            'from_date' => trim((string)($_GET['from_date'] ?? '')),
+            'to_date' => trim((string)($_GET['to_date'] ?? '')),
+            'recip_filter' => trim((string)($_GET['recip_filter'] ?? 'all')),
+            'recip_page' => max(1, (int)($_GET['recip_page'] ?? 1)),
+        ];
+        if ($v2Enabled) {
+            $v2Data = CampaignAnalyticsV2Service::getV2DashboardData($campaignId, $selectedCampaign, $metrics, $v2Filters);
+        }
+
+        $v3Enabled = false;
+        $v3AlertCounts = ['critical' => 0, 'warning' => 0, 'informational' => 0, 'unread' => 0, 'active_total' => 0, 'total' => 0];
+        if (!class_exists('CampaignAnalyticsV3Service') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAnalyticsV3Service.php')) {
+            require_once APPROOT . '/services/CampaignAnalyticsV3Service.php';
+        }
+        if (class_exists('CampaignAnalyticsV3Service')) {
+            $v3Enabled = CampaignAnalyticsV3Service::isV3Enabled();
+        }
+        if ($v3Enabled) {
+            if (!class_exists('CampaignAlertService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAlertService.php')) {
+                require_once APPROOT . '/services/CampaignAlertService.php';
+            }
+            if (class_exists('CampaignAlertService')) {
+                $v3AlertCounts = CampaignAlertService::getAlertSummaryCounts($campaignId);
+            }
         }
 
         $data = [
@@ -93,15 +134,655 @@ class EmailCampaignsController extends Controller {
             'selected_campaign' => $selectedCampaign,
             'metrics' => $metrics,
             'domain_breakdown' => $domainBreakdown,
+            'corporate_breakdown' => $corporateBreakdown,
             'top_links' => $topLinks,
             'ses_events' => $sesEvents,
             'domain_stats' => $domainStats,
             'postmaster_metrics' => $postmasterMetrics,
             'queue_health' => $queueHealth,
-            'ses_quota' => $sesQuota
+            'ses_quota' => $sesQuota,
+            'analytics_v2_enabled' => $v2Enabled,
+            'analytics_v3_enabled' => $v3Enabled,
+            'v3_alert_counts' => $v3AlertCounts,
+            'v2_data' => $v2Data,
+            'v2_filters' => $v2Filters
         ];
 
         $this->viewWithLayout('email_campaigns/analytics/index', 'main', $data);
+    }
+
+    /**
+     * Read-only Audit Log Page (gated behind `analytics_v3_actions_enabled` flag + RBAC view permission).
+     */
+    public function auditLog() {
+        if (!class_exists('CampaignAnalyticsV3Service') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAnalyticsV3Service.php')) {
+            require_once APPROOT . '/services/CampaignAnalyticsV3Service.php';
+        }
+        if (!class_exists('CampaignAnalyticsV3Service') || !CampaignAnalyticsV3Service::isV3Enabled()) {
+            http_response_code(404);
+            echo 'Audit log feature is disabled.';
+            exit();
+        }
+
+        $this->requirePermission('email_campaigns', 'view');
+
+        $filters = [
+            'campaign_id' => !empty($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : null,
+            'user_id'     => !empty($_GET['user_id']) ? (int)$_GET['user_id'] : null,
+            'action'      => trim((string)($_GET['action'] ?? '')),
+            'from_date'   => trim((string)($_GET['from_date'] ?? '')),
+            'to_date'     => trim((string)($_GET['to_date'] ?? '')),
+        ];
+        $page = max(1, (int)($_GET['page'] ?? 1));
+
+        $logsData = CampaignAnalyticsV3Service::getAuditLogPage($filters, $page, 50);
+        $options = class_exists('CampaignAudit') ? CampaignAudit::getFilterOptions() : ['users' => [], 'actions' => []];
+        $campaigns = $this->campaignModel->getAllCampaigns([], 100, 0);
+
+        $data = [
+            'title'       => 'Campaign Audit Log | Raptor CRM',
+            'active_tab'  => 'email_campaigns_analytics',
+            'logs_data'   => $logsData,
+            'filters'     => $filters,
+            'campaigns'   => $campaigns,
+            'users'       => $options['users'] ?? [],
+            'actions'     => $options['actions'] ?? [],
+        ];
+
+        $this->viewWithLayout('email_campaigns/analytics/audit_log', 'main', $data);
+    }
+
+    /**
+     * Guard helper: returns 404 immediately when `analytics_v3_actions_enabled` is OFF.
+     */
+    private function requireV3ActionsFlagOr404(): void {
+        if (!class_exists('CampaignAnalyticsV3Service') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAnalyticsV3Service.php')) {
+            require_once APPROOT . '/services/CampaignAnalyticsV3Service.php';
+        }
+        if (!class_exists('CampaignAnalyticsV3Service') || !CampaignAnalyticsV3Service::isV3Enabled()) {
+            http_response_code(404);
+            echo 'Analytics V3 actions are disabled.';
+            exit();
+        }
+    }
+
+    /**
+     * AJAX preview returning exact affected queued/unsent counts before Pause/Resume/Cancel confirmation.
+     */
+    public function analyticsActionPreview() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        header('Content-Type: application/json');
+        $campaignId = (int)($_GET['campaign_id'] ?? 0);
+        echo json_encode(CampaignAnalyticsV3Service::getCampaignActionImpact($campaignId));
+        exit();
+    }
+
+    /**
+     * V3 Action: Pause selected campaign only (`queued`/`sending` -> `paused`).
+     */
+    public function analyticsPauseCampaign() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+
+        $campaignId = (int)($_POST['campaign_id'] ?? 0);
+        $reason = trim((string)($_POST['reason'] ?? 'Paused from Analytics dashboard'));
+        $res = CampaignAnalyticsV3Service::pauseSelectedCampaign($campaignId, (int)($_SESSION['user_id'] ?? 0), $reason);
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Unable to pause campaign.');
+        $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
+    }
+
+    /**
+     * V3 Action: Resume selected paused campaign only (`paused` -> `queued`).
+     */
+    public function analyticsResumeCampaign() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+
+        $campaignId = (int)($_POST['campaign_id'] ?? 0);
+        $res = CampaignAnalyticsV3Service::resumeSelectedCampaign($campaignId, (int)($_SESSION['user_id'] ?? 0));
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Unable to resume campaign.');
+        $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
+    }
+
+    /**
+     * V3 Action: Cancel selected campaign only (typed confirmation required, zero row deletions).
+     */
+    public function analyticsCancelCampaign() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+
+        $campaignId = (int)($_POST['campaign_id'] ?? 0);
+        $typedConfirm = (string)($_POST['typed_confirm'] ?? '');
+        $res = CampaignAnalyticsV3Service::cancelSelectedCampaign($campaignId, (int)($_SESSION['user_id'] ?? 0), $typedConfirm);
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Unable to cancel campaign.');
+        $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
+    }
+
+    /**
+     * AJAX preview returning failure reasons grouped by reason and exact eligible/skipped counts before retry.
+     */
+    public function analyticsRetryPreview() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        header('Content-Type: application/json');
+        $campaignId = (int)($_GET['campaign_id'] ?? 0);
+        $includeAlreadyRetried = !empty($_GET['include_already_retried']) && $_GET['include_already_retried'] !== '0';
+        echo json_encode(CampaignAnalyticsV3Service::getRetryFailedPreview($campaignId, $includeAlreadyRetried));
+        exit();
+    }
+
+    /**
+     * V3 Action: Retry failed recipients of the selected campaign via the normal paced queue.
+     */
+    public function analyticsRetryFailed() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+
+        $campaignId = (int)($_POST['campaign_id'] ?? 0);
+        $includeAlreadyRetried = !empty($_POST['include_already_retried']);
+        $confirmRepeatRetry = (strtoupper(trim((string)($_POST['confirm_repeat_retry'] ?? ''))) === 'YES');
+
+        $res = CampaignAnalyticsV3Service::retryFailedRecipients(
+            $campaignId,
+            (int)($_SESSION['user_id'] ?? 0),
+            $includeAlreadyRetried,
+            $confirmRepeatRetry
+        );
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Unable to retry failed emails.');
+        $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
+    }
+
+    /**
+     * AJAX preview returning delivered/opened/non-opener counts, exclusions breakdown, and selectable eligible list.
+     */
+    public function analyticsResendNonOpenersPreview() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        header('Content-Type: application/json');
+        $campaignId = (int)($_GET['campaign_id'] ?? 0);
+        echo json_encode(CampaignAnalyticsV3Service::getResendNonOpenersPreview($campaignId));
+        exit();
+    }
+
+    /**
+     * V3 Action: Create a new Draft campaign targeting admin-selected non-openers (no inline sending).
+     */
+    public function analyticsResendNonOpeners() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+
+        $campaignId = (int)($_POST['campaign_id'] ?? 0);
+        if (empty($_POST['confirm_resend']) || (string)$_POST['confirm_resend'] !== '1') {
+            $_SESSION['flash_error'] = 'Resend confirmation is required before creating a draft campaign.';
+            $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
+            return;
+        }
+
+        $newSubject = (string)($_POST['new_subject'] ?? '');
+        $newName = isset($_POST['new_campaign_name']) ? (string)$_POST['new_campaign_name'] : null;
+        $rawSelected = $_POST['selected_recipient_ids'] ?? [];
+        if (is_string($rawSelected)) {
+            $rawSelected = array_filter(explode(',', $rawSelected));
+        }
+
+        $res = CampaignAnalyticsV3Service::createNonOpenerResendDraft(
+            $campaignId,
+            $newSubject,
+            is_array($rawSelected) ? $rawSelected : [],
+            $newName,
+            (int)($_SESSION['user_id'] ?? 0)
+        );
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Unable to create non-opener resend draft.');
+        $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
+    }
+
+    /**
+     * AJAX preview returning campaign openers/clickers/both counts, bot filtering, exclusions, and compatible lists.
+     */
+    public function analyticsSaveListPreview() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        header('Content-Type: application/json');
+        $campaignId = (int)($_GET['campaign_id'] ?? 0);
+        $segment = strtolower(trim((string)($_GET['segment'] ?? 'both')));
+        $excludeBots = !isset($_GET['exclude_bots']) || !in_array(strtolower((string)$_GET['exclude_bots']), ['0', 'false', 'no', 'off'], true);
+        $existingListId = !empty($_GET['existing_list_id']) ? (int)$_GET['existing_list_id'] : null;
+        echo json_encode(CampaignAnalyticsV3Service::getEngagedListPreview($campaignId, $segment, $excludeBots, $existingListId));
+        exit();
+    }
+
+    /**
+     * V3 Action: Save selected openers/clickers to a new or category-compatible existing contact list.
+     */
+    public function analyticsSaveEngagedList() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+
+        $campaignId = (int)($_POST['campaign_id'] ?? 0);
+        $segment = strtolower(trim((string)($_POST['segment'] ?? 'both')));
+        $excludeBots = !empty($_POST['exclude_bots']);
+        $targetMode = strtolower(trim((string)($_POST['target_mode'] ?? 'new')));
+        $rawSelected = $_POST['selected_contact_ids'] ?? [];
+        if (is_string($rawSelected)) {
+            $rawSelected = array_filter(explode(',', $rawSelected));
+        }
+
+        $res = CampaignAnalyticsV3Service::saveEngagedContactsToList(
+            $campaignId,
+            $segment,
+            is_array($rawSelected) ? $rawSelected : [],
+            [
+                'target_mode'          => $targetMode,
+                'new_list_name'        => (string)($_POST['new_list_name'] ?? ''),
+                'new_list_description' => (string)($_POST['new_list_description'] ?? ''),
+                'existing_list_id'     => (int)($_POST['existing_list_id'] ?? 0),
+            ],
+            $excludeBots,
+            (int)($_SESSION['user_id'] ?? 0)
+        );
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Unable to save engaged contacts to list.');
+        $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
+    }
+
+    /**
+     * AJAX preview returning campaign settings that will be cloned into a fresh Draft.
+     */
+    public function analyticsDuplicatePreview() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        header('Content-Type: application/json');
+        $campaignId = (int)($_GET['campaign_id'] ?? 0);
+        echo json_encode(CampaignAnalyticsV3Service::getDuplicateCampaignPreview($campaignId));
+        exit();
+    }
+
+    /**
+     * V3 Action: Duplicate campaign (`draft`, `queued`, `sending`, `paused`, `scheduled`, `completed`, `failed`, `cancelled`)
+     * into a brand-new Draft with zero stats/recipients copied, then redirect to campaignEdit for review.
+     */
+    public function analyticsDuplicateCampaign() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+
+        $campaignId = (int)($_POST['campaign_id'] ?? 0);
+        $newName = isset($_POST['new_name']) ? (string)$_POST['new_name'] : null;
+        $returnTo = trim((string)($_POST['return_to'] ?? 'analytics'));
+
+        $res = CampaignAnalyticsV3Service::duplicateSelectedCampaign(
+            $campaignId,
+            $newName,
+            (int)($_SESSION['user_id'] ?? 0)
+        );
+        if (!empty($res['success']) && !empty($res['new_campaign_id'])) {
+            $_SESSION['flash_success'] = (string)$res['message'];
+            $this->redirect('index.php?route=email_campaigns/campaignEdit&id=' . (int)$res['new_campaign_id']);
+            return;
+        }
+
+        $_SESSION['flash_error'] = (string)($res['error'] ?? 'Unable to duplicate campaign.');
+        if ($returnTo === 'campaigns') {
+            $this->redirect('index.php?route=email_campaigns/campaigns');
+        } else {
+            $this->redirect('index.php?route=email_campaigns/analytics' . ($campaignId > 0 ? '&campaign_id=' . $campaignId : ''));
+        }
+    }
+
+    /**
+     * Item 7: Flag-gated Campaign Alerts Center, history filter, and threshold settings page.
+     */
+    public function analyticsAlerts() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'view');
+        if (!class_exists('CampaignAlertService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAlertService.php')) {
+            require_once APPROOT . '/services/CampaignAlertService.php';
+        }
+
+        $filters = [
+            'campaign_id' => !empty($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : null,
+            'severity'    => trim((string)($_GET['severity'] ?? '')),
+            'status'      => trim((string)($_GET['status'] ?? '')),
+            'alert_type'  => trim((string)($_GET['alert_type'] ?? '')),
+        ];
+        $page = max(1, (int)($_GET['page'] ?? 1));
+
+        $alertsData = CampaignAlertService::getAlerts($filters, $page, 30);
+        $counts = CampaignAlertService::getAlertSummaryCounts($filters['campaign_id']);
+        $settings = CampaignAlertService::getSettings();
+        $campaigns = $this->campaignModel->getAllCampaigns([], 100, 0);
+
+        $this->viewWithLayout('email_campaigns/analytics/alerts_v3', 'main', [
+            'title'          => 'Campaign Alerts Center | Raptor CRM',
+            'active_tab'     => 'email_campaigns_analytics',
+            'alerts_data'    => $alertsData,
+            'counts'         => $counts,
+            'alert_settings' => $settings,
+            'filters'        => $filters,
+            'campaigns'      => $campaigns,
+        ]);
+    }
+
+    /**
+     * Item 7: Trigger a lightweight, deduplicated alert evaluation across recent/selected campaigns.
+     */
+    public function analyticsRunAlertCheck() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignAlertService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAlertService.php')) {
+            require_once APPROOT . '/services/CampaignAlertService.php';
+        }
+
+        $campaignId = !empty($_POST['campaign_id']) ? (int)$_POST['campaign_id'] : null;
+        $stats = CampaignAlertService::evaluateAllAlerts($campaignId ?: null);
+        if (!empty($stats['success'])) {
+            $_SESSION['flash_success'] = sprintf(
+                'Alert scan complete: %d campaign(s) evaluated, %d new alert(s) created, %d existing incident(s) deduplicated.',
+                (int)$stats['evaluated_campaigns'],
+                (int)$stats['created'],
+                (int)$stats['deduped']
+            );
+        } else {
+            $_SESSION['flash_error'] = (string)($stats['error'] ?? 'Unable to run campaign alert scan.');
+        }
+        $this->redirect('index.php?route=email_campaigns/analyticsAlerts' . ($campaignId ? ('&campaign_id=' . $campaignId) : ''));
+    }
+
+    /**
+     * Item 7: Mark campaign alerts as read or resolved (CSRF + RBAC protected).
+     */
+    public function analyticsCampaignAlertAction() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignAlertService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAlertService.php')) {
+            require_once APPROOT . '/services/CampaignAlertService.php';
+        }
+
+        $op = trim((string)($_POST['op'] ?? ''));
+        $alertId = (int)($_POST['alert_id'] ?? 0);
+        $campaignId = !empty($_POST['campaign_id']) ? (int)$_POST['campaign_id'] : null;
+        $userId = (int)($_SESSION['user_id'] ?? 0);
+
+        if ($op === 'mark_all_read') {
+            $res = CampaignAlertService::markAllAlertsRead($campaignId, $userId);
+        } elseif ($op === 'resolve') {
+            $note = trim((string)($_POST['resolution_note'] ?? 'Resolved by administrator'));
+            $res = CampaignAlertService::resolveAlert($alertId, $userId, $note);
+        } elseif ($op === 'mark_read') {
+            $res = CampaignAlertService::markAlertRead($alertId, $userId);
+        } else {
+            $res = ['success' => false, 'error' => 'Invalid alert action.'];
+        }
+
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Unable to update alert status.');
+        $this->redirect('index.php?route=email_campaigns/analyticsAlerts' . ($campaignId ? ('&campaign_id=' . $campaignId) : ''));
+    }
+
+    /**
+     * Item 7: Save configurable campaign alert thresholds & notification preferences.
+     */
+    public function analyticsSaveAlertSettings() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignAlertService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAlertService.php')) {
+            require_once APPROOT . '/services/CampaignAlertService.php';
+        }
+
+        $campaignId = !empty($_POST['campaign_id']) ? (int)$_POST['campaign_id'] : null;
+        $res = CampaignAlertService::saveSettings($_POST, (int)($_SESSION['user_id'] ?? 0));
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Failed to save alert settings.');
+        $this->redirect('index.php?route=email_campaigns/analyticsAlerts' . ($campaignId ? ('&campaign_id=' . $campaignId) : ''));
+    }
+
+    /**
+     * Item 8: Scheduled Reports & Shareable Links console (flag + RBAC gated).
+     */
+    public function analyticsReports() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'view');
+        if (!class_exists('CampaignReportService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignReportService.php')) {
+            require_once APPROOT . '/services/CampaignReportService.php';
+        }
+        $campaignId = !empty($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : null;
+        $reportsData = CampaignReportService::getReportsDashboardData();
+        $campaigns = $this->campaignModel->getAllCampaigns([], 100, 0);
+
+        $this->viewWithLayout('email_campaigns/analytics/reports_v3', 'main', [
+            'title'        => 'Scheduled Reports & Share Links | Raptor CRM',
+            'active_tab'   => 'email_campaigns_analytics',
+            'campaign_id'  => $campaignId,
+            'reports_data' => $reportsData,
+            'campaigns'    => $campaigns,
+        ]);
+    }
+
+    public function analyticsCreateReportSchedule() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignReportService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignReportService.php')) {
+            require_once APPROOT . '/services/CampaignReportService.php';
+        }
+        $retCid = !empty($_POST['return_campaign_id']) ? (int)$_POST['return_campaign_id'] : 0;
+        $res = CampaignReportService::createSchedule($_POST, (int)($_SESSION['user_id'] ?? 0));
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Failed to create report schedule.');
+        $this->redirect('index.php?route=email_campaigns/analyticsReports' . ($retCid > 0 ? '&campaign_id=' . $retCid : ''));
+    }
+
+    public function analyticsToggleReportSchedule() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignReportService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignReportService.php')) {
+            require_once APPROOT . '/services/CampaignReportService.php';
+        }
+        $retCid = !empty($_POST['return_campaign_id']) ? (int)$_POST['return_campaign_id'] : 0;
+        $sid = (int)($_POST['schedule_id'] ?? 0);
+        $active = !empty($_POST['active']);
+        $res = CampaignReportService::toggleSchedule($sid, $active, (int)($_SESSION['user_id'] ?? 0));
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Failed to update schedule.');
+        $this->redirect('index.php?route=email_campaigns/analyticsReports' . ($retCid > 0 ? '&campaign_id=' . $retCid : ''));
+    }
+
+    public function analyticsGenerateManualReport() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignReportService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignReportService.php')) {
+            require_once APPROOT . '/services/CampaignReportService.php';
+        }
+        $retCid = !empty($_POST['return_campaign_id']) ? (int)$_POST['return_campaign_id'] : 0;
+        $res = CampaignReportService::generateManualReport($_POST, (int)($_SESSION['user_id'] ?? 0));
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Failed to generate campaign report.');
+        $this->redirect('index.php?route=email_campaigns/analyticsReports' . ($retCid > 0 ? '&campaign_id=' . $retCid : ''));
+    }
+
+    public function analyticsRunDueReports() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignReportService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignReportService.php')) {
+            require_once APPROOT . '/services/CampaignReportService.php';
+        }
+        $retCid = !empty($_POST['campaign_id']) ? (int)$_POST['campaign_id'] : 0;
+        $stats = CampaignReportService::runDueScheduledReports();
+        if (!empty($stats['success'])) {
+            $_SESSION['flash_success'] = sprintf(
+                'Scheduled report check finished: %d checked, %d executed, %d skipped (duplicate), %d failed.',
+                (int)$stats['checked'],
+                (int)$stats['executed'],
+                (int)$stats['skipped_duplicate'],
+                (int)$stats['failed']
+            );
+        } else {
+            $_SESSION['flash_error'] = (string)($stats['error'] ?? 'Failed running scheduled reports.');
+        }
+        $this->redirect('index.php?route=email_campaigns/analyticsReports' . ($retCid > 0 ? '&campaign_id=' . $retCid : ''));
+    }
+
+    public function analyticsDownloadReportRun() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'view');
+        if (!class_exists('CampaignReportService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignReportService.php')) {
+            require_once APPROOT . '/services/CampaignReportService.php';
+        }
+        $runId = (int)($_GET['run_id'] ?? 0);
+        $fmt = strtolower(trim((string)($_GET['format'] ?? 'csv')));
+        $run = CampaignReportService::getReportRunById($runId);
+        if (!$run || $run['status'] !== 'completed') {
+            http_response_code(404);
+            echo 'Report run not found.';
+            exit();
+        }
+        $base = 'campaign_report_' . $runId . '_' . date('Ymd_His');
+        if ($fmt === 'pdf') {
+            $pdf = CampaignReportService::buildPdfBinary($run['summary']);
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: attachment; filename="' . $base . '.pdf"');
+            header('Content-Length: ' . strlen($pdf));
+            echo $pdf;
+            exit();
+        }
+        $csv = (string)($run['artifact_csv'] ?? '');
+        if ($csv === '') {
+            $csv = CampaignReportService::buildCsvContent($run['summary']);
+        }
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="' . $base . '.csv"');
+        echo $csv;
+        exit();
+    }
+
+    public function analyticsCreateShareLink() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignReportService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignReportService.php')) {
+            require_once APPROOT . '/services/CampaignReportService.php';
+        }
+        $retCid = !empty($_POST['return_campaign_id']) ? (int)$_POST['return_campaign_id'] : 0;
+        $runId = (int)($_POST['run_id'] ?? 0);
+        $hours = (int)($_POST['expires_in_hours'] ?? 72);
+        $label = (string)($_POST['label'] ?? '');
+        $res = CampaignReportService::createShareLink($runId, $hours, $label, (int)($_SESSION['user_id'] ?? 0));
+        if (!empty($res['success']) && !empty($res['raw_token'])) {
+            $_SESSION['flash_success'] = (string)$res['message'];
+            $_SESSION['flash_share_url'] = 'index.php?route=shared_report/view&token=' . $res['raw_token'];
+        } else {
+            $_SESSION['flash_error'] = (string)($res['error'] ?? 'Failed to create shareable link.');
+        }
+        $this->redirect('index.php?route=email_campaigns/analyticsReports' . ($retCid > 0 ? '&campaign_id=' . $retCid : ''));
+    }
+
+    public function analyticsRevokeShareLink() {
+        $this->requireV3ActionsFlagOr404();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            exit();
+        }
+        $this->validateCsrf();
+        if (!class_exists('CampaignReportService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignReportService.php')) {
+            require_once APPROOT . '/services/CampaignReportService.php';
+        }
+        $retCid = !empty($_POST['return_campaign_id']) ? (int)$_POST['return_campaign_id'] : 0;
+        $shareId = (int)($_POST['share_id'] ?? 0);
+        $res = CampaignReportService::revokeShareLink($shareId, (int)($_SESSION['user_id'] ?? 0));
+        $_SESSION[!empty($res['success']) ? 'flash_success' : 'flash_error'] = !empty($res['success'])
+            ? (string)$res['message']
+            : (string)($res['error'] ?? 'Failed to revoke shareable link.');
+        $this->redirect('index.php?route=email_campaigns/analyticsReports' . ($retCid > 0 ? '&campaign_id=' . $retCid : ''));
     }
 
     public function analyticsExport() {
@@ -112,6 +793,30 @@ class EmailCampaignsController extends Controller {
         header('Content-Type: text/csv');
         header('Content-Disposition: attachment; filename="' . $filename . '"');
         echo $csv;
+        exit();
+    }
+
+    public function analyticsSectionExport() {
+        if (!class_exists('CampaignAnalyticsV2Service') || !CampaignAnalyticsV2Service::isV2Enabled()) {
+            http_response_code(404);
+            echo 'Analytics V2 feature flag is disabled.';
+            exit();
+        }
+        $campaignId = !empty($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : null;
+        $section = trim((string)($_GET['section'] ?? 'recipients'));
+        $allowed = ['recipients', 'links', 'domains', 'corporate', 'timeseries'];
+        if (!in_array($section, $allowed, true)) {
+            $section = 'recipients';
+        }
+        $filters = [
+            'from_date' => trim((string)($_GET['from_date'] ?? '')),
+            'to_date' => trim((string)($_GET['to_date'] ?? '')),
+            'recip_filter' => trim((string)($_GET['recip_filter'] ?? 'all')),
+        ];
+        $res = CampaignAnalyticsV2Service::exportSectionCsv($section, $campaignId, $filters);
+        header('Content-Type: text/csv');
+        header('Content-Disposition: attachment; filename="' . $res['filename'] . '"');
+        echo $res['csv'];
         exit();
     }
 
@@ -207,6 +912,12 @@ class EmailCampaignsController extends Controller {
         $capOverride = ($rawCap !== '') ? (int)$rawCap : null;
 
         if ($senderId > 0 && $this->domainModel->updatePoolSenderDailyCap($senderId, $capOverride)) {
+            if (class_exists('CampaignAudit')) {
+                CampaignAudit::recordAction((int)($_SESSION['user_id'] ?? 0), 'setting_changed', null, 'sender_pool', $senderId, 1, [
+                    'setting' => 'daily_cap_override',
+                    'value' => $capOverride,
+                ]);
+            }
             $_SESSION['flash_success'] = $capOverride !== null
                 ? 'Sender daily quota override updated to ' . number_format(max(10, min(50000, $capOverride))) . '/day.'
                 : 'Sender daily quota reset to automatic progressive warm-up stage cap.';
@@ -523,6 +1234,14 @@ class EmailCampaignsController extends Controller {
             ? MarketingSchedulerService::getGlobalMonitoringData()
             : [];
 
+        $v3Enabled = false;
+        if (!class_exists('CampaignAnalyticsV3Service') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAnalyticsV3Service.php')) {
+            require_once APPROOT . '/services/CampaignAnalyticsV3Service.php';
+        }
+        if (class_exists('CampaignAnalyticsV3Service')) {
+            $v3Enabled = CampaignAnalyticsV3Service::isV3Enabled();
+        }
+
         $data = [
             'title' => 'Email Campaigns & Broadcasts | Raptor CRM',
             'active_tab' => 'email_campaigns_broadcasts',
@@ -532,7 +1251,8 @@ class EmailCampaignsController extends Controller {
             'total_count' => $totalCount,
             'current_page' => $page,
             'total_pages' => $totalPages,
-            'filters' => $filters
+            'filters' => $filters,
+            'analytics_v3_enabled' => $v3Enabled
         ];
 
         $this->viewWithLayout('email_campaigns/campaigns/index', 'main', $data);

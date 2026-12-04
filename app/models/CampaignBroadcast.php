@@ -480,6 +480,7 @@ class CampaignBroadcast extends Model
 
         $hasIntent = $this->hasCampaignColumn('communication_intent');
         $hasCHash = $this->hasCampaignColumn('content_sha256');
+        $hasApprovedHash = $this->hasCampaignColumn('approved_snapshot_hash');
         $hasWarmup = $this->hasCampaignColumn('is_warmup_enabled');
         $hasPacing = $this->hasCampaignColumn('send_interval_seconds');
         $hasRotation = $this->hasCampaignColumn('use_domain_rotation');
@@ -551,7 +552,10 @@ class CampaignBroadcast extends Model
                 $sql .= ', communication_intent = :intent';
             }
             if ($hasCHash) {
-                $sql .= ', content_sha256 = :chash, approved_snapshot_hash = NULL';
+                $sql .= ', content_sha256 = :chash';
+                if ($hasApprovedHash) {
+                    $sql .= ', approved_snapshot_hash = NULL';
+                }
             }
             if ($hasWarmup) {
                 $sql .= ', is_warmup_enabled = :warmup';
@@ -662,6 +666,9 @@ class CampaignBroadcast extends Model
             }
             $this->bind(':id', $campaignId);
             $this->execute();
+            if (class_exists('CampaignAudit')) {
+                CampaignAudit::log($userId, 'campaign.edited', 'campaign', $campaignId, ['name' => $name]);
+            }
             return $campaignId;
         }
 

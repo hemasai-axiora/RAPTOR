@@ -186,6 +186,7 @@ class EmailRouterService {
                 } catch (Throwable $t) {}
 
                 return [
+                    'quota_available'                  => true,
                     'region'                           => $row['region'] ?? $default['region'],
                     'max_24_hour_send'                 => $max24,
                     'max_send_rate'                    => (float)($row['max_send_rate'] ?? 14.0),
@@ -195,8 +196,14 @@ class EmailRouterService {
                     'per_domain_min_interval_outreach' => max(60, (int)($row['per_domain_min_interval_outreach'] ?? 120))
                 ];
             }
-        } catch (Throwable $e) {}
+        } catch (Throwable $e) {
+            error_log('[EmailRouterService::getSesQuotaStatus] Failed loading SES quota: ' . $e->getMessage());
+            $default['quota_available'] = false;
+            $default['error'] = $e->getMessage();
+            return $default;
+        }
 
+        $default['quota_available'] = true;
         return $default;
     }
 }

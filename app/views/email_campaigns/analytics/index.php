@@ -55,17 +55,24 @@
     <!-- Flash Messages -->
     <?php if (!empty($_SESSION['flash_success'])): ?>
         <div class="alert alert-success alert-dismissible fade show border-0 shadow-sm" role="alert">
-            <i class="fa-solid fa-circle-check me-2"></i><?php echo $_SESSION['flash_success']; unset($_SESSION['flash_success']); ?>
+            <i class="fa-solid fa-circle-check me-2"></i><?php echo htmlspecialchars((string)$_SESSION['flash_success'], ENT_QUOTES, 'UTF-8'); unset($_SESSION['flash_success']); ?>
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    <?php endif; ?>
+    <?php if (!empty($_SESSION['flash_error'])): ?>
+        <div class="alert alert-danger alert-dismissible fade show border-0 shadow-sm" role="alert">
+            <i class="fa-solid fa-triangle-exclamation me-2"></i><?php echo htmlspecialchars((string)$_SESSION['flash_error'], ENT_QUOTES, 'UTF-8'); unset($_SESSION['flash_error']); ?>
             <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
         </div>
     <?php endif; ?>
 
     <!-- Filter Bar: Campaign Switcher -->
-    <div class="card border-0 shadow-sm mb-4">
+    <?php $v2On = !empty($analytics_v2_enabled); $v2f = $v2_filters ?? ['from_date' => '', 'to_date' => '']; ?>
+    <div class="card border-0 shadow-sm mb-4 no-print">
         <div class="card-body p-3">
             <form method="GET" action="index.php" class="row g-2 align-items-center">
                 <input type="hidden" name="route" value="email_campaigns/analytics">
-                <div class="col-md-9">
+                <div class="<?php echo $v2On ? 'col-md-5' : 'col-md-9'; ?>">
                     <select name="campaign_id" class="form-select" onchange="this.form.submit()">
                         <option value="">-- All Campaigns (Aggregate Delivery Health) --</option>
                         <?php foreach ($campaigns as $camp): ?>
@@ -75,15 +82,34 @@
                         <?php endforeach; ?>
                     </select>
                 </div>
-                <div class="col-md-3 d-flex gap-1">
-                    <button type="submit" class="btn btn-primary w-100"><i class="fa-solid fa-filter me-1"></i>Load Analytics</button>
-                    <?php if ($campaign_id): ?>
-                        <a href="index.php?route=email_campaigns/analytics" class="btn btn-outline-secondary" title="Reset to Global"><i class="fa-solid fa-arrow-rotate-left"></i></a>
-                    <?php endif; ?>
-                </div>
+                <?php if ($v2On): ?>
+                    <div class="col-md-2">
+                        <input type="date" name="from_date" class="form-control form-control-sm" value="<?php echo htmlspecialchars((string)$v2f['from_date']); ?>" title="From date" onchange="this.form.submit()">
+                    </div>
+                    <div class="col-md-2">
+                        <input type="date" name="to_date" class="form-control form-control-sm" value="<?php echo htmlspecialchars((string)$v2f['to_date']); ?>" title="To date" onchange="this.form.submit()">
+                    </div>
+                    <div class="col-md-3 d-flex align-items-center justify-content-end gap-2">
+                        <span class="small text-muted">Filters time-series &amp; link clicks</span>
+                        <?php if ($campaign_id || !empty($v2f['from_date']) || !empty($v2f['to_date'])): ?>
+                            <a href="index.php?route=email_campaigns/analytics" class="btn btn-outline-secondary btn-sm" title="Reset filters"><i class="fa-solid fa-arrow-rotate-left"></i></a>
+                        <?php endif; ?>
+                    </div>
+                <?php else: ?>
+                    <div class="col-md-3 d-flex gap-1">
+                        <button type="submit" class="btn btn-primary w-100"><i class="fa-solid fa-filter me-1"></i>Load Analytics</button>
+                        <?php if ($campaign_id): ?>
+                            <a href="index.php?route=email_campaigns/analytics" class="btn btn-outline-secondary" title="Reset to Global"><i class="fa-solid fa-arrow-rotate-left"></i></a>
+                        <?php endif; ?>
+                    </div>
+                <?php endif; ?>
             </form>
         </div>
     </div>
+
+    <?php if ($v2On && !empty($v2_data)): ?>
+        <?php include __DIR__ . '/_v2_sections.php'; ?>
+    <?php endif; ?>
 
     <!-- Deliverability Safeguard Alert if close to thresholds -->
     <?php if ($metrics['rates']['bounce_rate'] > 1.5 || $metrics['rates']['complaint_rate'] > 0.08): ?>
@@ -107,7 +133,12 @@
             <div class="card border-0 shadow-sm text-center p-3 h-100">
                 <span class="text-secondary small fw-bold text-uppercase">Delivery Rate</span>
                 <h3 class="fw-bold text-success my-2"><?php echo $metrics['rates']['delivery_rate']; ?>%</h3>
-                <span class="small text-muted"><?php echo number_format($metrics['delivered']); ?> / <?php echo number_format($metrics['sent']); ?> sent</span>
+                <span class="small text-muted d-block"><?php echo number_format($metrics['delivered']); ?> / <?php echo number_format($metrics['sent']); ?> sent</span>
+                <span class="small text-secondary mt-1 d-block" style="font-size: 0.72rem;">
+                    <span class="text-warning fw-semibold"><?php echo number_format((int)($metrics['queued'] ?? 0)); ?> queued</span>
+                    &bull;
+                    <span class="<?php echo ((int)($metrics['failed'] ?? 0) > 0) ? 'text-danger fw-semibold' : 'text-muted'; ?>"><?php echo number_format((int)($metrics['failed'] ?? 0)); ?> failed</span>
+                </span>
             </div>
         </div>
 
@@ -194,10 +225,19 @@
                                 </tr>
                             </thead>
                             <tbody>
+                                <?php $corpRows = $corporate_breakdown ?? []; ?>
                                 <?php foreach ($domain_breakdown as $provider => $stats): ?>
-                                    <tr>
+                                    <?php $isCorp = ($provider === 'Corporate / Other' && !empty($corpRows)); ?>
+                                    <tr <?php echo $isCorp ? 'class="cursor-pointer" data-bs-toggle="collapse" data-bs-target="#corpDomainCollapse" aria-expanded="false" style="cursor:pointer;"' : ''; ?>>
                                         <td>
-                                            <div class="fw-bold"><?php echo htmlspecialchars($provider); ?></div>
+                                            <div class="fw-bold d-flex align-items-center gap-2">
+                                                <?php echo htmlspecialchars($provider); ?>
+                                                <?php if ($isCorp): ?>
+                                                    <span class="badge bg-light text-primary border small fw-normal">
+                                                        <i class="fa-solid fa-chevron-down me-1"></i><?php echo count($corpRows); ?> domains
+                                                    </span>
+                                                <?php endif; ?>
+                                            </div>
                                         </td>
                                         <td><?php echo number_format($stats['sent']); ?></td>
                                         <td class="text-success fw-medium"><?php echo number_format($stats['delivered']); ?></td>
@@ -207,6 +247,38 @@
                                             <?php echo number_format($stats['bounced']); ?>
                                         </td>
                                     </tr>
+                                    <?php if ($isCorp): ?>
+                                        <tr class="collapse bg-light" id="corpDomainCollapse">
+                                            <td colspan="6" class="p-0">
+                                                <div class="p-2 ps-4">
+                                                    <table class="table table-sm table-borderless align-middle mb-0" style="font-size: 0.8rem;">
+                                                        <thead class="text-muted border-bottom">
+                                                            <tr>
+                                                                <th>Domain</th>
+                                                                <th>Dispatched</th>
+                                                                <th>Delivered</th>
+                                                                <th>Opens</th>
+                                                                <th>Clicks</th>
+                                                                <th>Bounces</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            <?php foreach ($corpRows as $cr): ?>
+                                                                <tr>
+                                                                    <td class="font-monospace"><?php echo htmlspecialchars((string)$cr['domain']); ?></td>
+                                                                    <td><?php echo number_format((int)$cr['sent']); ?></td>
+                                                                    <td class="text-success"><?php echo number_format((int)$cr['delivered']); ?></td>
+                                                                    <td class="text-primary"><?php echo number_format((int)$cr['opened']); ?></td>
+                                                                    <td class="text-info"><?php echo number_format((int)$cr['clicked']); ?></td>
+                                                                    <td class="<?php echo ((int)$cr['bounced'] > 0) ? 'text-danger fw-bold' : 'text-muted'; ?>"><?php echo number_format((int)$cr['bounced']); ?></td>
+                                                                </tr>
+                                                            <?php endforeach; ?>
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    <?php endif; ?>
                                 <?php endforeach; ?>
                             </tbody>
                         </table>
@@ -270,8 +342,24 @@
             <div class="card border-0 shadow-sm h-100">
                 <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                     <h6 class="fw-bold mb-0 text-primary"><i class="fa-brands fa-aws me-2"></i>AWS SES Event Telemetry (7 Days)</h6>
-                    <?php if (!empty($ses_quota)): ?>
-                        <span class="badge bg-info-subtle text-info border">24h Quota: <?php echo number_format((int)$ses_quota->sent_last_24_hours); ?> / <?php echo number_format((int)$ses_quota->max_24_hour_send); ?></span>
+                    <?php
+                        $qSent24 = is_array($ses_quota ?? null)
+                            ? ($ses_quota['sent_last_24_hours'] ?? null)
+                            : (is_object($ses_quota ?? null) ? ($ses_quota->sent_last_24_hours ?? null) : null);
+                        $qMax24 = is_array($ses_quota ?? null)
+                            ? ($ses_quota['max_24_hour_send'] ?? null)
+                            : (is_object($ses_quota ?? null) ? ($ses_quota->max_24_hour_send ?? null) : null);
+                        $qAvail = is_array($ses_quota ?? null)
+                            ? ($ses_quota['quota_available'] ?? ($qSent24 !== null && $qMax24 !== null))
+                            : (is_object($ses_quota ?? null) ? ($ses_quota->quota_available ?? ($qSent24 !== null && $qMax24 !== null)) : false);
+                        if (!$qAvail || $qSent24 === null || $qMax24 === null) {
+                            error_log('[AnalyticsView] SES quota unavailable or missing sent_last_24_hours / max_24_hour_send keys');
+                        }
+                    ?>
+                    <?php if ($qAvail && $qSent24 !== null && $qMax24 !== null): ?>
+                        <span class="badge bg-info-subtle text-info border">24h Quota: <?php echo number_format((int)$qSent24); ?> / <?php echo number_format((int)$qMax24); ?></span>
+                    <?php else: ?>
+                        <span class="badge bg-secondary-subtle text-secondary border">24h Quota: Quota unavailable</span>
                     <?php endif; ?>
                 </div>
                 <div class="card-body">
