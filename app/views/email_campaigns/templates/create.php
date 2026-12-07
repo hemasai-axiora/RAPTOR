@@ -165,7 +165,7 @@
 
                     <!-- Video Link / Upload -->
                     <div class="col-md-6">
-                        <label class="form-label small fw-semibold"><i class="fa-solid fa-video text-primary me-1"></i>Attach / Link Video (Optional)</label>
+                        <label class="form-label small fw-semibold"><i class="fa-solid fa-video text-primary me-1"></i>Attach / Link Video (Optional, max 100 MB MP4)</label>
                         <div class="row g-2">
                             <div class="col-sm-7">
                                 <input type="url" name="video_url" id="tpl_video_url" class="form-control form-control-sm" placeholder="Paste YouTube / Vimeo / MP4 URL..." value="<?php echo htmlspecialchars($existingVideoUrl); ?>">
@@ -365,6 +365,18 @@ ${htmlLines.join('\n')}
     const tplForm = htmlArea.closest('form');
     if (tplForm) {
         tplForm.addEventListener('submit', function(e) {
+            const pdfInput = tplForm.querySelector('input[name="pdf_file"]');
+            if (pdfInput && pdfInput.files && pdfInput.files[0] && pdfInput.files[0].size > 5 * 1024 * 1024) {
+                e.preventDefault();
+                alert('PDF attachment exceeds the 5 MB limit.');
+                return;
+            }
+            const vidInput = tplForm.querySelector('input[name="video_file"]');
+            if (vidInput && vidInput.files && vidInput.files[0] && vidInput.files[0].size > 100 * 1024 * 1024) {
+                e.preventDefault();
+                alert('Video file exceeds the 100 MB upload limit. Paste an external video link instead.');
+                return;
+            }
             if (!htmlArea.value.trim() && plainArea.value.trim()) {
                 htmlArea.value = convertTplDraftToHtml(plainArea.value);
             } else if (htmlArea.value.trim() && !/<[a-z][\s\S]*>/i.test(htmlArea.value.trim())) {

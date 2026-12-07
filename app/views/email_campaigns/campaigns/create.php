@@ -507,7 +507,7 @@
                                     </div>
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label small fw-semibold mb-1"><i class="fa-solid fa-video text-primary me-1"></i>Video Option (YouTube / Vimeo / Upload MP4)</label>
+                                    <label class="form-label small fw-semibold mb-1"><i class="fa-solid fa-video text-primary me-1"></i>Video Option (Paste URL or Upload MP4, max 100 MB)</label>
                                     <div class="input-group input-group-sm mb-1">
                                         <input type="url" name="video_url" id="camp_video_url" class="form-control" placeholder="https://..." value="<?php echo htmlspecialchars((string)($campaign->video_url ?? '')); ?>">
                                         <input type="text" name="video_title" id="camp_video_title" class="form-control" placeholder="Button title" style="max-width: 140px;" value="<?php echo htmlspecialchars((string)($campaign->video_title ?? '')); ?>">
@@ -518,6 +518,7 @@
                                             <i class="fa-solid fa-circle-play me-1"></i>Insert Video Card
                                         </button>
                                     </div>
+                                    <div class="form-text small text-muted mt-1">If you already pasted an external link (Zoho/YouTube/Vimeo), leave the MP4 file empty; or upload an MP4 up to 100 MB.</div>
                                 </div>
                             </div>
                         </div>
@@ -1455,9 +1456,35 @@ ${bodyContent}
         }
     }
 
+    function buildAuditFormData(formEl) {
+        const fd = new FormData(formEl);
+        // Binary attachments (PDF up to 5 MB, MP4 up to 100 MB) are only uploaded on Save/Launch, never during AJAX audits
+        fd.delete('pdf_file');
+        fd.delete('video_file');
+        return fd;
+    }
+
+    function validateSelectedMediaFiles() {
+        const pdfInput = document.getElementById('camp_pdf_file');
+        if (pdfInput && pdfInput.files && pdfInput.files[0] && pdfInput.files[0].size > 5 * 1024 * 1024) {
+            alert('PDF attachment exceeds the 5 MB limit. Please compress or choose a smaller PDF.');
+            return false;
+        }
+        const vidInput = document.getElementById('camp_video_file');
+        if (vidInput && vidInput.files && vidInput.files[0] && vidInput.files[0].size > 100 * 1024 * 1024) {
+            alert('Video file exceeds the 100 MB upload limit. Either choose a smaller video or paste an external video URL instead.');
+            return false;
+        }
+        return true;
+    }
+
     const campaignFormEl = document.getElementById('campaign-form');
     if (campaignFormEl) {
         campaignFormEl.addEventListener('submit', function(e) {
+            if (!validateSelectedMediaFiles()) {
+                e.preventDefault();
+                return;
+            }
             if (htmlArea && !htmlArea.value.trim() && plainArea && plainArea.value.trim()) {
                 htmlArea.value = convertRawTextToEmailHtml(plainArea.value);
                 updateCampPreview();
@@ -1486,9 +1513,9 @@ ${bodyContent}
             card.style.display = 'block';
             items.innerHTML = '<div class="text-center py-2"><i class="fa-solid fa-spinner fa-spin me-1"></i>Evaluating 20 deliverability policies...</div>';
 
-            // Gather current form values for real-time audit
+            // Gather current form values for real-time audit (without heavy binary files)
             const formEl = document.getElementById('campaign-form');
-            const fd = new FormData(formEl);
+            const fd = buildAuditFormData(formEl);
 
             fetch('index.php?route=email_campaigns/preflightAjax', {
                 method: 'POST',
@@ -1521,8 +1548,12 @@ ${bodyContent}
                 }
             })
             .catch((err) => {
-                const msg = (err && err.message) ? err.message : 'Failed to connect to preflight endpoint.';
-                items.innerHTML = '<div class="text-danger">' + msg + '</div>';
+                const rawMsg = (err && err.message) ? String(err.message) : 'Failed to connect to preflight endpoint.';
+                const cleanMsg = /413|Request Entity Too Large/i.test(rawMsg)
+                    ? 'Request payload too large (HTTP 413). Keep PDF <= 5 MB and Video <= 100 MB.'
+                    : rawMsg.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+                heading.innerHTML = '<span class="text-danger"><i class="fa-solid fa-triangle-exclamation me-1"></i>Preflight Error</span>';
+                items.innerHTML = '<div class="text-danger small">' + escapeHtml(cleanMsg) + '</div>';
             });
         });
     }
@@ -1605,7 +1636,7 @@ ${bodyContent}
             modal.show();
 
             const formEl = document.getElementById('campaign-form');
-            const fd = new FormData(formEl);
+            const fd = buildAuditFormData(formEl);
 
             spamStatusHeadline.textContent = 'Scanning broadcast content for deliverability and spam triggers...';
             spamScorePill.className = 'badge bg-secondary';
@@ -1717,7 +1748,7 @@ ${bodyContent}
             btnQuickDispatch.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i>Sending...';
             quickTestFeedback.innerHTML = '';
 
-            const fd = new FormData(document.getElementById('campaign-form'));
+            const fd = buildAuditFormData(document.getElementById('campaign-form'));
             fd.append('test_email', email);
 
             fetch('index.php?route=email_campaigns/campaignTestSend', {

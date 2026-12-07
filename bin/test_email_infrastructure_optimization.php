@@ -1163,6 +1163,21 @@ assertOpt(
     'CampaignTemplate::saveTemplate persists pdf_attachment_path and video_url columns'
 );
 
+$tmpVid = tempnam(sys_get_temp_dir(), 'vid_');
+file_put_contents($tmpVid, "\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom\x00\x00\x00\x08free");
+$vidMedia = CampaignTemplate::handleMediaUpload([
+    'video_file' => ['name' => 'Promo Video.mp4', 'tmp_name' => $tmpVid, 'size' => 50 * 1024 * 1024, 'error' => UPLOAD_ERR_OK]
+], [], null, 'https://www.agsraptor.com/public');
+@unlink($tmpVid);
+$vidRel = str_replace('https://www.agsraptor.com/', '', (string)($vidMedia['video_url'] ?? ''));
+$vidAbs = CampaignTemplate::resolveSafeAttachmentAbsPath($vidRel);
+if ($vidAbs) { @unlink($vidAbs); }
+assertOpt(
+    str_starts_with((string)($vidMedia['video_url'] ?? ''), 'https://www.agsraptor.com/public/uploads/campaign_attachments/tpl_vid_')
+    && !str_contains((string)($vidMedia['video_url'] ?? ''), '/public/public/'),
+    'Video upload up to 100 MB resolves clean absolute URL without double /public/ segment'
+);
+
 // Launch a campaign carrying that template's PDF attachment and confirm EmailQueueService attaches it in payload
 $pdfCampId = $bModel->saveCampaign([
     'name' => 'Brochure Campaign Dispatch',
