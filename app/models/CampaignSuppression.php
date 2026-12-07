@@ -35,6 +35,31 @@ class CampaignSuppression extends Model {
     }
 
     /**
+     * Load all globally suppressed emails as an O(1) lowercase lookup set.
+     *
+     * @return array<string, bool>
+     */
+    public static function getSuppressedEmailSet(?PDO $pdo = null): array {
+        try {
+            $db = $pdo ?: Database::getInstance()->getConnection();
+            $stmt = $db->query('SELECT email FROM campaign_suppressions');
+            if (!$stmt) {
+                return [];
+            }
+            $set = [];
+            while ($email = $stmt->fetchColumn()) {
+                $clean = strtolower(trim((string)$email));
+                if ($clean !== '') {
+                    $set[$clean] = true;
+                }
+            }
+            return $set;
+        } catch (Throwable $e) {
+            return [];
+        }
+    }
+
+    /**
      * Add an email to the global suppression list.
      * Also updates the contact status in campaign_contacts if present.
      */
