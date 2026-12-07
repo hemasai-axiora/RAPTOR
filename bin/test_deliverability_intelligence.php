@@ -571,6 +571,16 @@ $stateResolved = $stmt->fetch()->state;
 $lifecyclePassed = ($stateInitial === 'OPEN' && $stateAck === 'ACKNOWLEDGED' && $stateResolved === 'RESOLVED');
 assertUat('UAT-32', 'Alert lifecycle transitions correctly (OPEN -> ACKNOWLEDGED -> RESOLVED)', $lifecyclePassed);
 
+// -----------------------------------------------------------------------------
+// UAT-33: Rule D-013 Truncated / unclosed HTML mid-tag -> Blocks
+// -----------------------------------------------------------------------------
+$ctxTruncHtml = new PreflightContext(campaign: [
+    'html_content' => '<!DOCTYPE html><html><body><table><tr><td>Header</td></tr><t',
+    'plain_text_content' => 'Full plain text alternative that is longer than 15 characters.'
+]);
+$f13Trunc = $r13->evaluate($ctxTruncHtml);
+assertUat('UAT-33', 'Truncated/incomplete HTML triggers Rule D-013 BLOCK', count($f13Trunc) > 0 && $f13Trunc[0]->severity === 'BLOCK');
+
 echo "\n====================================================================\n";
 echo "  UAT SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";
