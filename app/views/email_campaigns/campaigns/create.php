@@ -508,17 +508,22 @@
                                 </div>
                                 <div class="col-md-6">
                                     <label class="form-label small fw-semibold mb-1"><i class="fa-solid fa-video text-primary me-1"></i>Video Option (Paste URL or Upload MP4, max 100 MB)</label>
-                                    <div class="input-group input-group-sm mb-1">
-                                        <input type="url" name="video_url" id="camp_video_url" class="form-control" placeholder="https://..." value="<?php echo htmlspecialchars((string)($campaign->video_url ?? '')); ?>">
-                                        <input type="text" name="video_title" id="camp_video_title" class="form-control" placeholder="Button title" style="max-width: 140px;" value="<?php echo htmlspecialchars((string)($campaign->video_title ?? '')); ?>">
+                                    <div class="row g-1 mb-1">
+                                        <div class="col-7">
+                                            <input type="url" name="video_url" id="camp_video_url" class="form-control form-control-sm" placeholder="Video URL (https://...)" value="<?php echo htmlspecialchars((string)($campaign->video_url ?? '')); ?>">
+                                        </div>
+                                        <div class="col-5">
+                                            <input type="text" name="video_title" id="camp_video_title" class="form-control form-control-sm" placeholder="Button Title (both URL & MP4)" value="<?php echo htmlspecialchars((string)($campaign->video_title ?? '')); ?>">
+                                        </div>
                                     </div>
                                     <div class="d-flex align-items-center gap-2 flex-wrap">
                                         <input type="file" name="video_file" id="camp_video_file" class="form-control form-control-sm" style="max-width: 210px;" accept="video/mp4,video/webm,video/quicktime">
                                         <button type="button" class="btn btn-outline-primary btn-xs py-1 px-2" id="btn-camp-insert-video-card">
                                             <i class="fa-solid fa-circle-play me-1"></i>Insert Video Card
                                         </button>
+                                        <span class="small text-muted d-none" id="camp-video-upload-status"></span>
                                     </div>
-                                    <div class="form-text small text-muted mt-1">If you already pasted an external link (Zoho/YouTube/Vimeo), leave the MP4 file empty; or upload an MP4 up to 100 MB.</div>
+                                    <div class="form-text small text-muted mt-1">Works with <strong>either</strong> a pasted URL (Zoho/YouTube/Vimeo) <strong>or</strong> an uploaded MP4 (max 100 MB). Button Title applies to both.</div>
                                 </div>
                             </div>
                         </div>
@@ -1241,15 +1246,10 @@ ${bodyContent}
 
     const btnCampInsertVideo = document.getElementById('btn-camp-insert-video-card');
     if (btnCampInsertVideo) {
-        btnCampInsertVideo.addEventListener('click', function() {
-            const vidUrl = (document.getElementById('camp_video_url')?.value || '').trim();
-            if (!vidUrl) {
-                alert('Enter a Video URL first (or save after uploading a video file).');
-                return;
-            }
-            const vidTitle = (document.getElementById('camp_video_title')?.value || '').trim() || 'Watch Video Presentation';
-            const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-            const cardHtml = '\n<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0;background-color:#0f172a;border-radius:10px;overflow:hidden;">\n  <tr>\n    <td align="center" style="padding:28px 20px;">\n      <a href="' + esc(vidUrl) + '" target="_blank" style="display:inline-block;text-decoration:none;color:#ffffff;">\n        <div style="width:56px;height:56px;line-height:56px;border-radius:50%;background-color:#2563eb;color:#ffffff;font-size:22px;font-weight:bold;margin:0 auto 12px auto;">&#9658;</div>\n        <div style="font-size:17px;font-weight:700;color:#ffffff;margin-bottom:6px;">' + esc(vidTitle) + '</div>\n        <div style="font-size:13px;color:#cbd5e1;">Click here to watch the video</div>\n      </a>\n    </td>\n  </tr>\n</table>\n';
+        const insertCardHtmlIntoEditor = function(vidUrl, vidTitle) {
+            const safeTitle = (vidTitle || '').trim() || 'Watch Video Presentation';
+            const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            const cardHtml = '\n<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0;background-color:#0f172a;border-radius:10px;overflow:hidden;">\n  <tr>\n    <td align="center" style="padding:28px 20px;">\n      <a href="' + esc(vidUrl) + '" target="_blank" style="display:inline-block;text-decoration:none;color:#ffffff;">\n        <div style="width:56px;height:56px;line-height:56px;border-radius:50%;background-color:#2563eb;color:#ffffff;font-size:22px;font-weight:bold;margin:0 auto 12px auto;">&#9658;</div>\n        <div style="font-size:17px;font-weight:700;color:#ffffff;margin-bottom:6px;">' + esc(safeTitle) + '</div>\n        <div style="font-size:13px;color:#cbd5e1;">Click here to watch the video</div>\n      </a>\n    </td>\n  </tr>\n</table>\n';
 
             if (/<\/body>/i.test(htmlArea.value)) {
                 htmlArea.value = htmlArea.value.replace(/<\/body>/i, cardHtml + '</body>');
@@ -1257,6 +1257,87 @@ ${bodyContent}
                 htmlArea.value += cardHtml;
             }
             updateCampPreview();
+        };
+
+        btnCampInsertVideo.addEventListener('click', function() {
+            const urlInput = document.getElementById('camp_video_url');
+            const titleInput = document.getElementById('camp_video_title');
+            const fileInput = document.getElementById('camp_video_file');
+            const statusEl = document.getElementById('camp-video-upload-status');
+
+            const vidUrl = (urlInput ? urlInput.value : '').trim();
+            const vidTitle = (titleInput ? titleInput.value : '').trim() || 'Watch Video Presentation';
+            const hasFile = !!(fileInput && fileInput.files && fileInput.files[0]);
+
+            if (hasFile) {
+                const file = fileInput.files[0];
+                if (file.size > 100 * 1024 * 1024) {
+                    alert('Video file exceeds the 100 MB upload limit. Please upload a smaller MP4 or paste a video link.');
+                    return;
+                }
+                const csrfInput = document.querySelector('#campaign-form input[name="csrf_token"]');
+                const fd = new FormData();
+                if (csrfInput) fd.append('csrf_token', csrfInput.value);
+                fd.append('video_file', file);
+                fd.append('video_title', vidTitle);
+
+                btnCampInsertVideo.disabled = true;
+                btnCampInsertVideo.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i>Uploading Video...';
+                if (statusEl) {
+                    statusEl.textContent = 'Uploading ' + file.name + '...';
+                    statusEl.className = 'small text-primary';
+                }
+
+                fetch('index.php?route=email_campaigns/uploadMediaAjax', {
+                    method: 'POST',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+                    body: fd
+                })
+                .then(res => res.text().then(txt => {
+                    try { return { ok: res.ok, status: res.status, data: JSON.parse(txt) }; }
+                    catch (e) { return { ok: false, status: res.status, data: { error: txt || ('HTTP ' + res.status) } }; }
+                }))
+                .then(r => {
+                    btnCampInsertVideo.disabled = false;
+                    btnCampInsertVideo.innerHTML = '<i class="fa-solid fa-circle-play me-1"></i>Insert Video Card';
+                    if (!r.ok || !r.data || !r.data.success || !r.data.video_url) {
+                        const errTxt = (r.data && r.data.error) ? String(r.data.error).replace(/<[^>]*>/g, ' ').trim() : ('Upload failed (HTTP ' + r.status + ')');
+                        if (statusEl) {
+                            statusEl.textContent = errTxt;
+                            statusEl.className = 'small text-danger';
+                        }
+                        alert(errTxt);
+                        return;
+                    }
+                    if (urlInput) urlInput.value = r.data.video_url;
+                    if (fileInput) fileInput.value = '';
+                    if (statusEl) {
+                        statusEl.textContent = 'Uploaded & inserted: ' + (vidTitle || r.data.video_title);
+                        statusEl.className = 'small text-success';
+                    }
+                    insertCardHtmlIntoEditor(r.data.video_url, vidTitle);
+                })
+                .catch(() => {
+                    btnCampInsertVideo.disabled = false;
+                    btnCampInsertVideo.innerHTML = '<i class="fa-solid fa-circle-play me-1"></i>Insert Video Card';
+                    if (statusEl) {
+                        statusEl.textContent = 'Network error uploading video.';
+                        statusEl.className = 'small text-danger';
+                    }
+                    alert('Network error uploading video.');
+                });
+                return;
+            }
+
+            if (!vidUrl) {
+                alert('Paste a Video URL or select an MP4 file first.');
+                return;
+            }
+            if (statusEl) {
+                statusEl.textContent = 'Inserted card: ' + vidTitle;
+                statusEl.className = 'small text-success';
+            }
+            insertCardHtmlIntoEditor(vidUrl, vidTitle);
         });
     }
 

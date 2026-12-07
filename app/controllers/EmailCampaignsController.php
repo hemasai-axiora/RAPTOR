@@ -1474,6 +1474,42 @@ class EmailCampaignsController extends Controller {
         $this->viewWithLayout('email_campaigns/campaigns/create', 'main', $data);
     }
 
+    /**
+     * AJAX Media Upload for Campaign & Template Builders (supports PDF <= 5 MB and MP4/WebM/MOV <= 100 MB).
+     */
+    public function uploadMediaAjax() {
+        $this->requireAuth();
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            header('Content-Type: application/json');
+            echo json_encode(['success' => false, 'error' => 'Method not allowed']);
+            exit();
+        }
+        $this->validateCsrf();
+        header('Content-Type: application/json');
+        try {
+            $media = class_exists('CampaignTemplate')
+                ? CampaignTemplate::handleMediaUpload($_FILES ?? [], $_POST)
+                : [];
+            $videoUrl = (string)($media['video_url'] ?? '');
+            $videoTitle = (string)($media['video_title'] ?? '');
+            $cardHtml = $videoUrl !== '' ? CampaignTemplate::renderVideoCardHtml($videoUrl, $videoTitle) : '';
+            echo json_encode([
+                'success'             => true,
+                'video_url'           => $videoUrl,
+                'video_title'         => $videoTitle !== '' ? $videoTitle : 'Watch Video Presentation',
+                'card_html'           => $cardHtml,
+                'pdf_attachment_path' => (string)($media['pdf_attachment_path'] ?? ''),
+                'pdf_attachment_name' => (string)($media['pdf_attachment_name'] ?? ''),
+            ]);
+        } catch (Throwable $e) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+        }
+        exit();
+    }
+
     public function campaignSave() {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             $this->redirect('index.php?route=email_campaigns/campaigns');
@@ -1488,7 +1524,12 @@ class EmailCampaignsController extends Controller {
                 ? CampaignTemplate::handleMediaUpload($_FILES ?? [], $_POST, $existingCamp ?: null)
                 : [];
             $payload = array_merge($_POST, $media);
-            if (!empty($_FILES['video_file']['tmp_name']) && !empty($media['video_url'])
+            $prevVideoUrl = $existingCamp ? trim((string)($existingCamp->video_url ?? '')) : '';
+            $isNewVideoLink = !empty($media['video_url']) && (
+                !empty($_FILES['video_file']['tmp_name'])
+                || $prevVideoUrl !== (string)$media['video_url']
+            );
+            if ($isNewVideoLink && empty($_POST['remove_video'])
                 && stripos((string)($payload['html_content'] ?? ''), (string)$media['video_url']) === false) {
                 $cardHtml = CampaignTemplate::renderVideoCardHtml((string)$media['video_url'], (string)($media['video_title'] ?? ''));
                 $html = (string)($payload['html_content'] ?? '');
@@ -2413,7 +2454,12 @@ PROMPT;
             $existing = $editId > 0 ? $this->templateModel->getById($editId) : null;
             $media = CampaignTemplate::handleMediaUpload($_FILES ?? [], $_POST, $existing ?: null);
             $payload = array_merge($_POST, $media);
-            if (!empty($_FILES['video_file']['tmp_name']) && !empty($media['video_url'])
+            $prevVideoUrl = $existing ? trim((string)($existing->video_url ?? '')) : '';
+            $isNewVideoLink = !empty($media['video_url']) && (
+                !empty($_FILES['video_file']['tmp_name'])
+                || $prevVideoUrl !== (string)$media['video_url']
+            );
+            if ($isNewVideoLink && empty($_POST['remove_video'])
                 && stripos((string)($payload['html_content'] ?? ''), (string)$media['video_url']) === false) {
                 $cardHtml = CampaignTemplate::renderVideoCardHtml((string)$media['video_url'], (string)($media['video_title'] ?? ''));
                 $html = (string)($payload['html_content'] ?? '');

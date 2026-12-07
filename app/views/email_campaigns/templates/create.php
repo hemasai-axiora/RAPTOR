@@ -165,13 +165,13 @@
 
                     <!-- Video Link / Upload -->
                     <div class="col-md-6">
-                        <label class="form-label small fw-semibold"><i class="fa-solid fa-video text-primary me-1"></i>Attach / Link Video (Optional, max 100 MB MP4)</label>
+                        <label class="form-label small fw-semibold"><i class="fa-solid fa-video text-primary me-1"></i>Attach / Link Video (URL or MP4, max 100 MB)</label>
                         <div class="row g-2">
                             <div class="col-sm-7">
                                 <input type="url" name="video_url" id="tpl_video_url" class="form-control form-control-sm" placeholder="Paste YouTube / Vimeo / MP4 URL..." value="<?php echo htmlspecialchars($existingVideoUrl); ?>">
                             </div>
                             <div class="col-sm-5">
-                                <input type="text" name="video_title" id="tpl_video_title" class="form-control form-control-sm" placeholder="Video button title" value="<?php echo htmlspecialchars($existingVideoTitle); ?>">
+                                <input type="text" name="video_title" id="tpl_video_title" class="form-control form-control-sm" placeholder="Button Title (both URL & MP4)" value="<?php echo htmlspecialchars($existingVideoTitle); ?>">
                             </div>
                         </div>
                         <div class="d-flex align-items-center gap-2 mt-2 flex-wrap">
@@ -179,6 +179,7 @@
                             <button type="button" class="btn btn-outline-primary btn-xs py-1 px-2" id="btn-insert-video-card">
                                 <i class="fa-solid fa-circle-play me-1"></i>Insert Video Card into Email
                             </button>
+                            <span class="small text-muted d-none" id="tpl-video-upload-status"></span>
                             <?php if (!empty($existingVideoUrl)): ?>
                                 <label class="form-check-label text-danger small text-nowrap ms-auto">
                                     <input type="checkbox" name="remove_video" value="1" class="form-check-input me-1">Remove
@@ -341,17 +342,10 @@ ${htmlLines.join('\n')}
 
     const btnInsertVideoCard = document.getElementById('btn-insert-video-card');
     if (btnInsertVideoCard) {
-        btnInsertVideoCard.addEventListener('click', function() {
-            const vidUrlInput = document.getElementById('tpl_video_url');
-            const vidTitleInput = document.getElementById('tpl_video_title');
-            const vidUrl = vidUrlInput ? vidUrlInput.value.trim() : '';
-            if (!vidUrl) {
-                alert('Enter a Video URL first (or save after uploading a video file so a hosted link is generated).');
-                return;
-            }
-            const vidTitle = (vidTitleInput && vidTitleInput.value.trim()) ? vidTitleInput.value.trim() : 'Watch Video Presentation';
-            const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-            const cardHtml = '\n<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0;background-color:#0f172a;border-radius:10px;overflow:hidden;">\n  <tr>\n    <td align="center" style="padding:28px 20px;">\n      <a href="' + esc(vidUrl) + '" target="_blank" style="display:inline-block;text-decoration:none;color:#ffffff;">\n        <div style="width:56px;height:56px;line-height:56px;border-radius:50%;background-color:#2563eb;color:#ffffff;font-size:22px;font-weight:bold;margin:0 auto 12px auto;">&#9658;</div>\n        <div style="font-size:17px;font-weight:700;color:#ffffff;margin-bottom:6px;">' + esc(vidTitle) + '</div>\n        <div style="font-size:13px;color:#cbd5e1;">Click here to watch the video</div>\n      </a>\n    </td>\n  </tr>\n</table>\n';
+        const insertTplVideoCard = function(vidUrl, vidTitle) {
+            const safeTitle = (vidTitle || '').trim() || 'Watch Video Presentation';
+            const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            const cardHtml = '\n<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0;background-color:#0f172a;border-radius:10px;overflow:hidden;">\n  <tr>\n    <td align="center" style="padding:28px 20px;">\n      <a href="' + esc(vidUrl) + '" target="_blank" style="display:inline-block;text-decoration:none;color:#ffffff;">\n        <div style="width:56px;height:56px;line-height:56px;border-radius:50%;background-color:#2563eb;color:#ffffff;font-size:22px;font-weight:bold;margin:0 auto 12px auto;">&#9658;</div>\n        <div style="font-size:17px;font-weight:700;color:#ffffff;margin-bottom:6px;">' + esc(safeTitle) + '</div>\n        <div style="font-size:13px;color:#cbd5e1;">Click here to watch the video</div>\n      </a>\n    </td>\n  </tr>\n</table>\n';
 
             if (/<\/body>/i.test(htmlArea.value)) {
                 htmlArea.value = htmlArea.value.replace(/<\/body>/i, cardHtml + '</body>');
@@ -359,6 +353,87 @@ ${htmlLines.join('\n')}
                 htmlArea.value += cardHtml;
             }
             updatePreview();
+        };
+
+        btnInsertVideoCard.addEventListener('click', function() {
+            const vidUrlInput = document.getElementById('tpl_video_url');
+            const vidTitleInput = document.getElementById('tpl_video_title');
+            const vidFileInput = document.getElementById('tpl_video_file');
+            const statusEl = document.getElementById('tpl-video-upload-status');
+
+            const vidUrl = vidUrlInput ? vidUrlInput.value.trim() : '';
+            const vidTitle = (vidTitleInput && vidTitleInput.value.trim()) ? vidTitleInput.value.trim() : 'Watch Video Presentation';
+            const hasFile = !!(vidFileInput && vidFileInput.files && vidFileInput.files[0]);
+
+            if (hasFile) {
+                const file = vidFileInput.files[0];
+                if (file.size > 100 * 1024 * 1024) {
+                    alert('Video file exceeds the 100 MB upload limit. Paste an external video link instead.');
+                    return;
+                }
+                const csrfInput = tplForm ? tplForm.querySelector('input[name="csrf_token"]') : document.querySelector('input[name="csrf_token"]');
+                const fd = new FormData();
+                if (csrfInput) fd.append('csrf_token', csrfInput.value);
+                fd.append('video_file', file);
+                fd.append('video_title', vidTitle);
+
+                btnInsertVideoCard.disabled = true;
+                btnInsertVideoCard.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i>Uploading Video...';
+                if (statusEl) {
+                    statusEl.textContent = 'Uploading ' + file.name + '...';
+                    statusEl.className = 'small text-primary';
+                }
+
+                fetch('index.php?route=email_campaigns/uploadMediaAjax', {
+                    method: 'POST',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+                    body: fd
+                })
+                .then(res => res.text().then(txt => {
+                    try { return { ok: res.ok, status: res.status, data: JSON.parse(txt) }; }
+                    catch (e) { return { ok: false, status: res.status, data: { error: txt || ('HTTP ' + res.status) } }; }
+                }))
+                .then(r => {
+                    btnInsertVideoCard.disabled = false;
+                    btnInsertVideoCard.innerHTML = '<i class="fa-solid fa-circle-play me-1"></i>Insert Video Card into Email';
+                    if (!r.ok || !r.data || !r.data.success || !r.data.video_url) {
+                        const errTxt = (r.data && r.data.error) ? String(r.data.error).replace(/<[^>]*>/g, ' ').trim() : ('Upload failed (HTTP ' + r.status + ')');
+                        if (statusEl) {
+                            statusEl.textContent = errTxt;
+                            statusEl.className = 'small text-danger';
+                        }
+                        alert(errTxt);
+                        return;
+                    }
+                    if (vidUrlInput) vidUrlInput.value = r.data.video_url;
+                    if (vidFileInput) vidFileInput.value = '';
+                    if (statusEl) {
+                        statusEl.textContent = 'Uploaded & inserted: ' + vidTitle;
+                        statusEl.className = 'small text-success';
+                    }
+                    insertTplVideoCard(r.data.video_url, vidTitle);
+                })
+                .catch(() => {
+                    btnInsertVideoCard.disabled = false;
+                    btnInsertVideoCard.innerHTML = '<i class="fa-solid fa-circle-play me-1"></i>Insert Video Card into Email';
+                    if (statusEl) {
+                        statusEl.textContent = 'Network error uploading video.';
+                        statusEl.className = 'small text-danger';
+                    }
+                    alert('Network error uploading video.');
+                });
+                return;
+            }
+
+            if (!vidUrl) {
+                alert('Paste a Video URL or select an MP4 file first.');
+                return;
+            }
+            if (statusEl) {
+                statusEl.textContent = 'Inserted card: ' + vidTitle;
+                statusEl.className = 'small text-success';
+            }
+            insertTplVideoCard(vidUrl, vidTitle);
         });
     }
 
