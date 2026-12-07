@@ -68,10 +68,16 @@ class EmailRouterService {
         }
 
         // 3. Global Suppression & Previous Bounce/Complaint/Unsubscribe History
-        if ($email !== '' && class_exists('CampaignSuppression')) {
-            $sup = new CampaignSuppression();
-            if ($sup->isSuppressed($email)) {
-                $reasons[] = 'Recipient is on the Global Suppression list (hard bounce, complaint, or unsubscribe).';
+        if ($email !== '') {
+            if (array_key_exists('preloaded_is_suppressed', $candidate)) {
+                if (!empty($candidate['preloaded_is_suppressed'])) {
+                    $reasons[] = 'Recipient is on the Global Suppression list (hard bounce, complaint, or unsubscribe).';
+                }
+            } elseif (class_exists('CampaignSuppression')) {
+                $sup = new CampaignSuppression();
+                if ($sup->isSuppressed($email)) {
+                    $reasons[] = 'Recipient is on the Global Suppression list (hard bounce, complaint, or unsubscribe).';
+                }
             }
         }
 
@@ -113,14 +119,21 @@ class EmailRouterService {
             $sendingDomain = strtolower(trim((string)substr(strrchr($fromEmail, '@') ?: '', 1)));
         }
 
-        if ($sendingDomain !== '' && class_exists('CampaignDomain')) {
-            try {
-                $domModel = new CampaignDomain();
-                $authCheck = $domModel->isDomainAuthorizedForCategory($sendingDomain, $category);
-                if (empty($authCheck['authorized'])) {
+        if ($sendingDomain !== '') {
+            if (array_key_exists('preloaded_domain_auth', $candidate)) {
+                $authCheck = $candidate['preloaded_domain_auth'];
+                if (is_array($authCheck) && empty($authCheck['authorized'])) {
                     $reasons[] = $authCheck['reason'] ?? "Sending domain '{$sendingDomain}' is not authorized for '{$category}'.";
                 }
-            } catch (Throwable $e) {}
+            } elseif (class_exists('CampaignDomain')) {
+                try {
+                    $domModel = new CampaignDomain();
+                    $authCheck = $domModel->isDomainAuthorizedForCategory($sendingDomain, $category);
+                    if (empty($authCheck['authorized'])) {
+                        $reasons[] = $authCheck['reason'] ?? "Sending domain '{$sendingDomain}' is not authorized for '{$category}'.";
+                    }
+                } catch (Throwable $e) {}
+            }
         }
 
         // 7. Campaign Sending Limits (Daily Cap)
@@ -132,18 +145,26 @@ class EmailRouterService {
 
         // 8. Domain Warm-Up Limit (if enabled)
         $isWarmup = !isset($candidate['is_warmup_enabled']) || (bool)$candidate['is_warmup_enabled'];
-        if ($isWarmup && $sendingDomain !== '' && $category !== self::CATEGORY_TRANSACTIONAL && class_exists('WarmupScheduleService')) {
-            try {
-                if (!WarmupScheduleService::canSend($sendingDomain)) {
+        if ($isWarmup && $sendingDomain !== '' && $category !== self::CATEGORY_TRANSACTIONAL) {
+            if (array_key_exists('preloaded_warmup_can_send', $candidate)) {
+                if (empty($candidate['preloaded_warmup_can_send'])) {
                     $reasons[] = "Domain '{$sendingDomain}' daily warm-up quota exhausted.";
                 }
-            } catch (Throwable $e) {}
+            } elseif (class_exists('WarmupScheduleService')) {
+                try {
+                    if (!WarmupScheduleService::canSend($sendingDomain)) {
+                        $reasons[] = "Domain '{$sendingDomain}' daily warm-up quota exhausted.";
+                    }
+                } catch (Throwable $e) {}
+            }
         }
 
         // 9. AWS SES Account Quota & Send Rate Capacity
         try {
-            $quota = self::getSesQuotaStatus();
-            if ($quota['max_24_hour_send'] > 0 && $quota['sent_last_24_hours'] >= $quota['max_24_hour_send']) {
+            $quota = array_key_exists('preloaded_ses_quota', $candidate) && is_array($candidate['preloaded_ses_quota'])
+                ? $candidate['preloaded_ses_quota']
+                : self::getSesQuotaStatus();
+            if (($quota['max_24_hour_send'] ?? 0) > 0 && ($quota['sent_last_24_hours'] ?? 0) >= $quota['max_24_hour_send']) {
                 $reasons[] = "AWS SES 24-hour sending quota reached ({$quota['sent_last_24_hours']}/{$quota['max_24_hour_send']}).";
             }
         } catch (Throwable $e) {}

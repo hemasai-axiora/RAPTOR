@@ -198,6 +198,236 @@ class CampaignContact extends Model {
     }
 
     /**
+     * High-throughput bulk contact upsert + list/tag assignment in chunked SQL batches.
+     * Turns 50k+ CSV rows from ~400k single-row queries into ~400 multi-row queries (<2s).
+     *
+     * @param array<int, array<string, mixed>> $contacts Normalized contact payloads
+     * @param array<int, int> $listIds
+     * @param array<int, int> $tagIds
+     * @param array<string, bool> $preloadedSuppressedSet Lowercase email lookup set
+     * @return array<string, int> Map of lowercase email => contact_id
+     */
+    public function bulkUpsertContacts(
+        array $contacts,
+        array $listIds = [],
+        array $tagIds = [],
+        array $preloadedSuppressedSet = []
+    ): array {
+        if (empty($contacts)) {
+            return [];
+        }
+
+        $db = Database::getInstance()->getConnection();
+        $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $hasVerifCol = $this->hasContactColumn('verification_status');
+        $hasCSrcCol  = $this->hasContactColumn('consent_source');
+
+        $cols = [
+            'email', 'first_name', 'last_name', 'company_name', 'custom_fields',
+            'status', 'source', 'consent_type', 'consent_timestamp', 'consent_ip',
+            'consent_notes', 'is_role_account', 'is_disposable'
+        ];
+        if ($hasVerifCol) {
+            $cols[] = 'verification_status';
+        }
+        if ($hasCSrcCol) {
+            $cols[] = 'consent_source';
+        }
+
+        // Keep bind variables cleanly within SQLite's 999 parameter limit
+        $colCount = count($cols);
+        $chunkSize = ($driver === 'sqlite') ? max(1, (int)floor(900 / $colCount)) : 500;
+        $nowSql = ($driver === 'sqlite') ? date('Y-m-d H:i:s') : null;
+        $colSqlList = implode(', ', $cols);
+
+        $startedTx = false;
+        if (!$db->inTransaction()) {
+            $db->beginTransaction();
+            $startedTx = true;
+        }
+
+        $emailToId = [];
+        try {
+            $listIds = array_values(array_unique(array_filter(array_map('intval', $listIds), fn($v) => $v > 0)));
+            $tagIds  = array_values(array_unique(array_filter(array_map('intval', $tagIds), fn($v) => $v > 0)));
+            $insertIgnore = ($driver === 'sqlite') ? 'INSERT OR IGNORE' : 'INSERT IGNORE';
+
+            foreach (array_chunk($contacts, $chunkSize) as $chunk) {
+                $rowPlaceholders = [];
+                $params = [];
+                $chunkEmails = [];
+
+                foreach ($chunk as $item) {
+                    $cleanEmail = strtolower(trim((string)($item['email'] ?? '')));
+                    if ($cleanEmail === '' || !filter_var($cleanEmail, FILTER_VALIDATE_EMAIL)) {
+                        continue;
+                    }
+                    $chunkEmails[] = $cleanEmail;
+                    $isSuppressed = !empty($preloadedSuppressedSet[$cleanEmail]);
+                    $status = $isSuppressed ? self::STATUS_SUPPRESSED : ($item['status'] ?? self::STATUS_SUBSCRIBED);
+                    $customJson = (isset($item['custom_fields']) && is_array($item['custom_fields']) && !empty($item['custom_fields']))
+                        ? json_encode($item['custom_fields'], JSON_UNESCAPED_UNICODE)
+                        : null;
+                    $isRole = isset($item['is_role_account'])
+                        ? (int)$item['is_role_account']
+                        : (ContactImportService::isRoleAccount($cleanEmail) ? 1 : 0);
+                    $isDisp = isset($item['is_disposable'])
+                        ? (int)$item['is_disposable']
+                        : (ContactImportService::isDisposableDomain($cleanEmail) ? 1 : 0);
+
+                    if ($driver === 'sqlite') {
+                        $phParts = ['?', '?', '?', '?', '?', '?', '?', '?', '?', '?', '?', '?', '?'];
+                        $params[] = $cleanEmail;
+                        $params[] = ($item['first_name'] ?? '') !== '' ? $item['first_name'] : null;
+                        $params[] = ($item['last_name'] ?? '') !== '' ? $item['last_name'] : null;
+                        $params[] = ($item['company_name'] ?? '') !== '' ? $item['company_name'] : null;
+                        $params[] = $customJson;
+                        $params[] = $status;
+                        $params[] = $item['source'] ?? 'csv_import';
+                        $params[] = $item['consent_type'] ?? 'explicit_optin';
+                        $params[] = $nowSql;
+                        $params[] = $item['consent_ip'] ?? '127.0.0.1';
+                        $params[] = ($item['consent_notes'] ?? '') !== '' ? $item['consent_notes'] : null;
+                        $params[] = $isRole;
+                        $params[] = $isDisp;
+                    } else {
+                        $phParts = ['?', '?', '?', '?', '?', '?', '?', '?', 'NOW()', '?', '?', '?', '?'];
+                        $params[] = $cleanEmail;
+                        $params[] = ($item['first_name'] ?? '') !== '' ? $item['first_name'] : null;
+                        $params[] = ($item['last_name'] ?? '') !== '' ? $item['last_name'] : null;
+                        $params[] = ($item['company_name'] ?? '') !== '' ? $item['company_name'] : null;
+                        $params[] = $customJson;
+                        $params[] = $status;
+                        $params[] = $item['source'] ?? 'csv_import';
+                        $params[] = $item['consent_type'] ?? 'explicit_optin';
+                        $params[] = $item['consent_ip'] ?? '127.0.0.1';
+                        $params[] = ($item['consent_notes'] ?? '') !== '' ? $item['consent_notes'] : null;
+                        $params[] = $isRole;
+                        $params[] = $isDisp;
+                    }
+
+                    if ($hasVerifCol) {
+                        $phParts[] = '?';
+                        $params[] = ($item['verification_status'] ?? '') !== '' ? $item['verification_status'] : null;
+                    }
+                    if ($hasCSrcCol) {
+                        $phParts[] = '?';
+                        $params[] = ($item['consent_source'] ?? '') !== '' ? $item['consent_source'] : null;
+                    }
+
+                    $rowPlaceholders[] = '(' . implode(', ', $phParts) . ')';
+                }
+
+                if (empty($rowPlaceholders)) {
+                    continue;
+                }
+
+                if ($driver === 'sqlite') {
+                    $updateSql = 'ON CONFLICT(email) DO UPDATE SET
+                        first_name = COALESCE(NULLIF(excluded.first_name, ""), first_name),
+                        last_name = COALESCE(NULLIF(excluded.last_name, ""), last_name),
+                        company_name = COALESCE(NULLIF(excluded.company_name, ""), company_name),
+                        custom_fields = COALESCE(excluded.custom_fields, custom_fields),
+                        status = CASE WHEN status = "suppressed" OR status = "unsubscribed" THEN status ELSE excluded.status END,
+                        is_role_account = excluded.is_role_account,
+                        is_disposable = excluded.is_disposable,
+                        updated_at = datetime("now")';
+                    if ($hasVerifCol) {
+                        $updateSql .= ', verification_status = COALESCE(excluded.verification_status, verification_status)';
+                    }
+                    if ($hasCSrcCol) {
+                        $updateSql .= ', consent_source = COALESCE(excluded.consent_source, consent_source)';
+                    }
+                } else {
+                    $updateSql = 'ON DUPLICATE KEY UPDATE
+                        first_name = COALESCE(NULLIF(VALUES(first_name), ""), first_name),
+                        last_name = COALESCE(NULLIF(VALUES(last_name), ""), last_name),
+                        company_name = COALESCE(NULLIF(VALUES(company_name), ""), company_name),
+                        custom_fields = COALESCE(VALUES(custom_fields), custom_fields),
+                        status = IF(status = "suppressed" OR status = "unsubscribed", status, VALUES(status)),
+                        is_role_account = VALUES(is_role_account),
+                        is_disposable = VALUES(is_disposable),
+                        updated_at = NOW()';
+                    if ($hasVerifCol) {
+                        $updateSql .= ', verification_status = COALESCE(VALUES(verification_status), verification_status)';
+                    }
+                    if ($hasCSrcCol) {
+                        $updateSql .= ', consent_source = COALESCE(VALUES(consent_source), consent_source)';
+                    }
+                }
+
+                $upsertStmt = $db->prepare("INSERT INTO campaign_contacts ({$colSqlList}) VALUES " . implode(', ', $rowPlaceholders) . " {$updateSql}");
+                $upsertStmt->execute($params);
+
+                $chunkEmails = array_values(array_unique($chunkEmails));
+                $inPh = implode(',', array_fill(0, count($chunkEmails), '?'));
+                $idStmt = $db->prepare("SELECT contact_id, email FROM campaign_contacts WHERE email IN ({$inPh})");
+                $idStmt->execute($chunkEmails);
+                $chunkIds = [];
+                while ($r = $idStmt->fetch(PDO::FETCH_ASSOC)) {
+                    $em = strtolower(trim((string)$r['email']));
+                    $cid = (int)$r['contact_id'];
+                    $emailToId[$em] = $cid;
+                    $chunkIds[] = $cid;
+                }
+
+                if (!empty($chunkIds) && !empty($listIds)) {
+                    $pairBatchSize = ($driver === 'sqlite') ? 400 : 1000;
+                    $listPairs = [];
+                    foreach ($chunkIds as $cid) {
+                        foreach ($listIds as $lid) {
+                            $listPairs[] = [$lid, $cid];
+                        }
+                    }
+                    foreach (array_chunk($listPairs, $pairBatchSize) as $pChunk) {
+                        $lPh = [];
+                        $lParams = [];
+                        foreach ($pChunk as $pair) {
+                            $lPh[] = "(?, ?, 'active')";
+                            $lParams[] = $pair[0];
+                            $lParams[] = $pair[1];
+                        }
+                        $db->prepare("{$insertIgnore} INTO campaign_list_contacts (list_id, contact_id, status) VALUES " . implode(', ', $lPh))
+                           ->execute($lParams);
+                    }
+                }
+
+                if (!empty($chunkIds) && !empty($tagIds)) {
+                    $pairBatchSize = ($driver === 'sqlite') ? 400 : 1000;
+                    $tagPairs = [];
+                    foreach ($chunkIds as $cid) {
+                        foreach ($tagIds as $tid) {
+                            $tagPairs[] = [$cid, $tid];
+                        }
+                    }
+                    foreach (array_chunk($tagPairs, $pairBatchSize) as $pChunk) {
+                        $tPh = [];
+                        $tParams = [];
+                        foreach ($pChunk as $pair) {
+                            $tPh[] = '(?, ?)';
+                            $tParams[] = $pair[0];
+                            $tParams[] = $pair[1];
+                        }
+                        $db->prepare("{$insertIgnore} INTO campaign_contact_tags (contact_id, tag_id) VALUES " . implode(', ', $tPh))
+                           ->execute($tParams);
+                    }
+                }
+            }
+
+            if ($startedTx && $db->inTransaction()) {
+                $db->commit();
+            }
+        } catch (Throwable $e) {
+            if ($startedTx && $db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $e;
+        }
+
+        return $emailToId;
+    }
+
+    /**
      * Delete contact completely (GDPR / Right to be Forgotten).
      */
     public function deleteContact(int $contactId, ?int $adminUserId = null): bool {

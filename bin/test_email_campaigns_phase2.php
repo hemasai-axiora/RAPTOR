@@ -414,6 +414,26 @@ $headerlessRes = ContactImportService::processCsv($headerlessPath, ['check_mx' =
 if (file_exists($headerlessPath)) unlink($headerlessPath);
 assertCondition($headerlessRes['success'] === true && $headerlessRes['imported'] === 2, 'Headerless mail-ID-only CSV imports row 1 onward cleanly');
 
+// Multi-chunk bulk CSV import verification (150 contacts spans multiple SQLite chunks cleanly)
+$pdo->exec("INSERT INTO campaign_lists (name) VALUES ('Bulk Scale Test List')");
+$bulkListId = (int)$pdo->lastInsertId();
+$bulkCsvPath = __DIR__ . DIRECTORY_SEPARATOR . 'test_bulk_' . bin2hex(random_bytes(4)) . '.csv';
+$bulkCsvLines = "email,first_name,company\r\n";
+for ($bi = 1; $bi <= 150; $bi++) {
+    $bulkCsvLines .= "bulk_user_{$bi}@example.com,User{$bi},Corp{$bi}\r\n";
+}
+file_put_contents($bulkCsvPath, $bulkCsvLines);
+$bulkRes = ContactImportService::processCsv($bulkCsvPath, [
+    'check_mx' => false,
+    'list_ids' => [$bulkListId]
+], 1);
+if (file_exists($bulkCsvPath)) unlink($bulkCsvPath);
+$bulkListCount = (int)$pdo->query("SELECT COUNT(*) FROM campaign_list_contacts WHERE list_id = {$bulkListId}")->fetchColumn();
+assertCondition(
+    $bulkRes['success'] === true && $bulkRes['imported'] === 150 && $bulkListCount === 150,
+    'Multi-chunk bulk CSV import (150 contacts) inserts & assigns all contacts to target list'
+);
+
 // -----------------------------------------------------------------------------
 // SUMMARY
 // -----------------------------------------------------------------------------

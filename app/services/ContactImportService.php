@@ -107,6 +107,10 @@ class ContactImportService {
      * @return array [success, imported, skipped, rejected, error_file]
      */
     public static function processCsv(string $filePath, array $options = [], ?int $userId = null): array {
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(300);
+        }
+
         if (!file_exists($filePath)) {
             return [
                 'success' => false,
@@ -170,13 +174,18 @@ class ContactImportService {
         $companyIdx = $headerMap['company'] ?? ($headerMap['company_name'] ?? null);
 
         $contactModel = new CampaignContact();
-        $suppressionModel = new CampaignSuppression();
+        $db = Database::getInstance()->getConnection();
+        $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $suppressedSet = class_exists('CampaignSuppression')
+            ? CampaignSuppression::getSuppressedEmailSet($db)
+            : [];
 
         $imported = 0;
         $skipped = 0;
         $rejected = 0;
         $seenInBatch = [];
         $rejectReport = [];
+        $mxCache = [];
 
         $checkMx = !empty($options['check_mx']);
         $listIds = $options['list_ids'] ?? [];
@@ -199,7 +208,6 @@ class ContactImportService {
         // Enforce strict separation between Cold Outreach and Permission-Based Marketing lists
         if (!empty($listIds)) {
             try {
-                $db = Database::getInstance()->getConnection();
                 $placeholders = implode(',', array_fill(0, count($listIds), '?'));
                 $lStmt = $db->prepare("SELECT list_id, name, list_category FROM campaign_lists WHERE list_id IN ({$placeholders})");
                 $lStmt->execute(array_values(array_map('intval', $listIds)));
@@ -226,6 +234,71 @@ class ContactImportService {
                 // Graceful fallback if test SQLite fixture lacks list_category column
             }
         }
+
+        $verificationStatus = $checkMx ? 'mx_verified' : 'syntax_valid';
+        $logConsentGrant = class_exists('ConsentService') && in_array($consentType, ['explicit_optin', 'customer_relationship', 'public_inquiry'], true);
+        $batchFlushSize = ($driver === 'sqlite') ? 50 : 500;
+        $pendingRows = [];
+
+        $flushBatch = static function () use (
+            &$pendingRows, &$imported, &$rejected, &$rejectReport,
+            $contactModel, $listIds, $tagIds, $suppressedSet,
+            $logConsentGrant, $consentType, $consentSource, $consentNotes, $db, $driver
+        ): void {
+            if (empty($pendingRows)) {
+                return;
+            }
+            $batch = $pendingRows;
+            $pendingRows = [];
+
+            try {
+                $emailToId = $contactModel->bulkUpsertContacts($batch, $listIds, $tagIds, $suppressedSet);
+                $imported += count($emailToId);
+
+                if ($logConsentGrant && !empty($emailToId)) {
+                    $consentBatchSize = ($driver === 'sqlite') ? 80 : 500;
+                    $now = date('Y-m-d H:i:s');
+                    $evidence = substr($consentSource . ' | ' . $consentNotes, 0, 250);
+                    foreach (array_chunk(array_values($emailToId), $consentBatchSize) as $cidChunk) {
+                        $cPh = [];
+                        $cParams = [];
+                        foreach ($cidChunk as $cid) {
+                            $cPh[] = '(?, NULL, ?, ?, ?, ?, ?, ?, ?)';
+                            $cParams[] = $cid;
+                            $cParams[] = ConsentService::CHANNEL_EMAIL;
+                            $cParams[] = ConsentService::PURPOSE_MARKETING;
+                            $cParams[] = ConsentService::ACTION_GRANT;
+                            $cParams[] = $consentType;
+                            $cParams[] = $evidence;
+                            $cParams[] = '2026.1';
+                            $cParams[] = $now;
+                        }
+                        try {
+                            $db->prepare(
+                                'INSERT INTO marketing_consent_events (contact_id, brand_id, channel, purpose, action, legal_basis, evidence_ref, notice_version, occurred_at) VALUES '
+                                . implode(', ', $cPh)
+                            )->execute($cParams);
+                        } catch (Throwable $ce) {
+                            // Do not fail import if consent ledger table absent in minimal test fixtures
+                            break;
+                        }
+                    }
+                }
+            } catch (Throwable $e) {
+                // Fallback row-by-row for mixed error isolation within this chunk
+                foreach ($batch as $rowMeta) {
+                    try {
+                        $cid = $contactModel->upsertContact($rowMeta);
+                        if ($cid > 0) {
+                            $imported++;
+                        }
+                    } catch (Throwable $rowErr) {
+                        $rejected++;
+                        $rejectReport[] = [$rowMeta['_row_num'] ?? 0, $rowMeta['email'] ?? '', 'Database error: ' . $rowErr->getMessage()];
+                    }
+                }
+            }
+        };
 
         $rowNum = $isHeaderless ? 0 : 1;
         while (($row = fgetcsv($handle)) !== false) {
@@ -262,15 +335,20 @@ class ContactImportService {
                 continue;
             }
 
-            // 4. MX Record Verification (Optional but recommended)
-            if ($checkMx && !self::hasValidMx($domain)) {
-                $rejected++;
-                $rejectReport[] = [$rowNum, $cleanEmail, 'Domain ' . $domain . ' has no valid MX/A DNS records'];
-                continue;
+            // 4. MX Record Verification (Optional, cached per unique domain)
+            if ($checkMx) {
+                if (!isset($mxCache[$domain])) {
+                    $mxCache[$domain] = self::hasValidMx($domain);
+                }
+                if (!$mxCache[$domain]) {
+                    $rejected++;
+                    $rejectReport[] = [$rowNum, $cleanEmail, 'Domain ' . $domain . ' has no valid MX/A DNS records'];
+                    continue;
+                }
             }
 
-            // 5. Global Suppression List Check
-            if ($suppressionModel->isSuppressed($cleanEmail)) {
+            // 5. Global Suppression List Check (O(1) hash lookup)
+            if (isset($suppressedSet[$cleanEmail])) {
                 $skipped++;
                 $rejectReport[] = [$rowNum, $cleanEmail, 'Address is globally suppressed (unsubscribed/bounced/complaint)'];
                 continue;
@@ -304,47 +382,28 @@ class ContactImportService {
                 }
             }
 
-            try {
-                $verificationStatus = $checkMx ? 'mx_verified' : 'syntax_valid';
-                $cid = $contactModel->upsertContact([
-                    'email' => $cleanEmail,
-                    'first_name' => $firstName,
-                    'last_name' => $lastName,
-                    'company_name' => $company,
-                    'custom_fields' => $customFields,
-                    'source' => 'csv_import',
-                    'consent_type' => $consentType,
-                    'consent_source' => $consentSource,
-                    'verification_status' => $verificationStatus,
-                    'consent_ip' => $ip,
-                    'consent_notes' => $consentNotes,
-                    'list_ids' => $listIds,
-                    'tag_ids' => $tagIds
-                ]);
+            $pendingRows[] = [
+                '_row_num' => $rowNum,
+                'email' => $cleanEmail,
+                'first_name' => $firstName,
+                'last_name' => $lastName,
+                'company_name' => $company,
+                'custom_fields' => $customFields,
+                'source' => 'csv_import',
+                'consent_type' => $consentType,
+                'consent_source' => $consentSource,
+                'verification_status' => $verificationStatus,
+                'consent_ip' => $ip,
+                'consent_notes' => $consentNotes,
+                'list_ids' => $listIds,
+                'tag_ids' => $tagIds
+            ];
 
-                if ($cid > 0) {
-                    $imported++;
-                    // Log immutable consent grant proof when applicable
-                    if (class_exists('ConsentService') && in_array($consentType, ['explicit_optin', 'customer_relationship', 'public_inquiry'], true)) {
-                        try {
-                            ConsentService::appendEvent(
-                                $cid,
-                                ConsentService::ACTION_GRANT,
-                                ConsentService::PURPOSE_MARKETING,
-                                ConsentService::CHANNEL_EMAIL,
-                                $consentType,
-                                substr($consentSource . ' | ' . $consentNotes, 0, 250)
-                            );
-                        } catch (Throwable $ce) {
-                            // Do not fail import if consent ledger table absent in minimal test fixtures
-                        }
-                    }
-                }
-            } catch (Throwable $e) {
-                $rejected++;
-                $rejectReport[] = [$rowNum, $cleanEmail, 'Database error: ' . $e->getMessage()];
+            if (count($pendingRows) >= $batchFlushSize) {
+                $flushBatch();
             }
         }
+        $flushBatch();
         fclose($handle);
 
         // Generate error report CSV if any rejects occurred

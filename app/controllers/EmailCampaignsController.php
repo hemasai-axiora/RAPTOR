@@ -1758,6 +1758,9 @@ class EmailCampaignsController extends Controller {
      * Launch a campaign and immediately attempt the first eligible queue batch dispatch.
      */
     private function executeAndRedirectLaunch(int $campaignId, int $userId): void {
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(300);
+        }
         $res = $this->campaignModel->launchCampaign($campaignId, $userId);
 
         if ($res['success']) {
@@ -2732,6 +2735,9 @@ PROMPT;
     }
 
     public function importProcess() {
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(300);
+        }
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             $this->redirect('index.php?route=email_campaigns/import');
             return;
