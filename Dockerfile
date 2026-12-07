@@ -27,6 +27,9 @@ RUN echo '<Directory /var/www/html>\n\
 </Directory>' > /etc/apache2/conf-available/custom.conf && \
     a2enconf custom
 
+# Set upload and execution limits for campaign PDF (5MB) & MP4 video (100MB) uploads
+RUN printf "upload_max_filesize = 100M\npost_max_size = 110M\nmemory_limit = 256M\nmax_execution_time = 120\n" > /usr/local/etc/php/conf.d/uploads.ini
+
 # Set permissions & create storage folder
 RUN mkdir -p /var/www/html/storage && \
     chown -R www-data:www-data /var/www/html && \

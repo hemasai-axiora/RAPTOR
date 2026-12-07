@@ -152,6 +152,9 @@ class CampaignTemplate extends Model {
         // 1. Process PDF upload (max 5 MB so base64 stays safely under SES 10 MB MIME limit)
         if (!empty($files['pdf_file']) && is_array($files['pdf_file']) && (int)($files['pdf_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
             $err = (int)$files['pdf_file']['error'];
+            if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) {
+                throw new InvalidArgumentException('PDF attachment exceeds server upload size limit (max 5 MB).');
+            }
             if ($err !== UPLOAD_ERR_OK) {
                 throw new InvalidArgumentException('PDF upload failed (error code ' . $err . ').');
             }
@@ -193,17 +196,20 @@ class CampaignTemplate extends Model {
             $pdfName = substr($safeOrig, 0, 255);
         }
 
-        // 2. Process optional Video upload (max 25 MB, stored publicly & linked safely inside email body)
+        // 2. Process optional Video upload (max 100 MB, stored publicly & linked safely inside email body)
         if (!empty($files['video_file']) && is_array($files['video_file']) && (int)($files['video_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
             $err = (int)$files['video_file']['error'];
+            if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) {
+                throw new InvalidArgumentException('Video upload exceeds server upload limit (max 100 MB).');
+            }
             if ($err !== UPLOAD_ERR_OK) {
                 throw new InvalidArgumentException('Video upload failed (error code ' . $err . ').');
             }
             $tmpName = (string)($files['video_file']['tmp_name'] ?? '');
             $origName = basename((string)($files['video_file']['name'] ?? 'video.mp4'));
             $size = (int)($files['video_file']['size'] ?? 0);
-            if ($size <= 0 || $size > 25 * 1024 * 1024) {
-                throw new InvalidArgumentException('Video upload must be between 1 byte and 25 MB.');
+            if ($size <= 0 || $size > 100 * 1024 * 1024) {
+                throw new InvalidArgumentException('Video upload must be between 1 byte and 100 MB. For larger videos, paste an external video URL instead.');
             }
             $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
             if (!in_array($ext, ['mp4', 'webm', 'mov'], true)) {
@@ -229,7 +235,8 @@ class CampaignTemplate extends Model {
                 throw new InvalidArgumentException('Unable to save uploaded video file on server.');
             }
 
-            $rootUrl = $baseUrl ?: (defined('BASE_URL') ? rtrim((string)BASE_URL, '/') : '');
+            $rawRoot = $baseUrl ?: (defined('URLROOT') ? (string)URLROOT : (defined('BASE_URL') ? (string)BASE_URL : ''));
+            $rootUrl = rtrim((string)preg_replace('#/public/?$#i', '', rtrim($rawRoot, '/')), '/');
             $videoUrl = ($rootUrl !== '' ? ($rootUrl . '/') : '') . 'public/uploads/campaign_attachments/' . $destName;
             if ($videoTitle === null) {
                 $videoTitle = pathinfo($safeOrig, PATHINFO_FILENAME);
