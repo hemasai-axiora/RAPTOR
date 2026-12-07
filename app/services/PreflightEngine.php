@@ -548,6 +548,27 @@ class RuleD013MultipartAlternative implements MarketingRule {
             )];
         }
 
+        $html = rtrim($context->getHtml());
+        if ($html !== '') {
+            $hasOpenHtmlDoc = (stripos($html, '<html') !== false || stripos($html, '<body') !== false);
+            $hasMissingClose = $hasOpenHtmlDoc && (
+                (stripos($html, '<html') !== false && stripos($html, '</html>') === false)
+                || (stripos($html, '<body') !== false && stripos($html, '</body>') === false)
+            );
+            $endsMidTag = (preg_match('/<\/?[a-zA-Z!][^>]*$/', $html) === 1);
+            if ($hasMissingClose || $endsMidTag) {
+                return [new Finding(
+                    ruleId: 'D-013',
+                    severity: 'BLOCK',
+                    message: 'Email HTML appears truncated or incomplete (unclosed HTML/body structure or cut off mid-tag).',
+                    remediation: 'Reload the complete template or ensure the HTML ends cleanly before launching.',
+                    evidence: ['html_length' => strlen($html), 'ends_mid_tag' => $endsMidTag],
+                    scope: 'template',
+                    field: 'html_content'
+                )];
+            }
+        }
+
         return [];
     }
 }

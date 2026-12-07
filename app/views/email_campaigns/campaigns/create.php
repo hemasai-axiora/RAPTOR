@@ -1559,6 +1559,23 @@ ${bodyContent}
         return true;
     }
 
+    function validateHtmlCompleteness(rawHtml) {
+        const trimmed = (rawHtml || '').trim();
+        if (!trimmed) return true;
+        const hasOpenHtml = /<html\b/i.test(trimmed) && !/<\/html>/i.test(trimmed);
+        const hasOpenBody = /<body\b/i.test(trimmed) && !/<\/body>/i.test(trimmed);
+        const endsMidTag = /<\/?[a-zA-Z!][^>]*$/.test(trimmed);
+        if (hasOpenHtml || hasOpenBody || endsMidTag) {
+            const htmlTabBtn = document.getElementById('c-html-tab');
+            if (htmlTabBtn && window.bootstrap && bootstrap.Tab) {
+                new bootstrap.Tab(htmlTabBtn).show();
+            }
+            alert('Email HTML appears truncated or incomplete (cut off mid-tag or missing closing </body>/</html>). Please reload the template before saving or launching.');
+            return false;
+        }
+        return true;
+    }
+
     const campaignFormEl = document.getElementById('campaign-form');
     if (campaignFormEl) {
         campaignFormEl.addEventListener('submit', function(e) {
@@ -1577,6 +1594,10 @@ ${bodyContent}
                     new bootstrap.Tab(htmlTabBtn).show();
                 }
                 alert('Please enter email content or load a template before saving.');
+                return;
+            }
+            if (htmlArea && !validateHtmlCompleteness(htmlArea.value)) {
+                e.preventDefault();
                 return;
             }
             ensureComplianceFooter();
@@ -1960,6 +1981,9 @@ ${bodyContent}
             }
             if (htmlArea && !htmlArea.value.trim()) {
                 alert('Please enter email content or load a template before launching.');
+                return;
+            }
+            if (htmlArea && !validateHtmlCompleteness(htmlArea.value)) {
                 return;
             }
             ensureComplianceFooter();
