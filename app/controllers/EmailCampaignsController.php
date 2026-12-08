@@ -1339,13 +1339,31 @@ class EmailCampaignsController extends Controller {
             $cntStmt->execute([':cid' => $campaignId]);
             $counts = $cntStmt->fetch(PDO::FETCH_ASSOC) ?: [];
 
-            $formatRow = static function (array $r) use ($campaign): array {
+            $istTz = new DateTimeZone(defined('APP_TIMEZONE') ? APP_TIMEZONE : 'Asia/Kolkata');
+            $utcTz = new DateTimeZone('UTC');
+            $formatUtcToIst = static function (?string $utcVal) use ($istTz, $utcTz): string {
+                $raw = trim((string)$utcVal);
+                if ($raw === '') {
+                    return '';
+                }
+                try {
+                    $dt = new DateTime($raw, $utcTz);
+                    $dt->setTimezone($istTz);
+                    return $dt->format('Y-m-d h:i:s A') . ' IST';
+                } catch (Throwable $e) {
+                    return $raw;
+                }
+            };
+
+            $formatRow = static function (array $r) use ($campaign, $formatUtcToIst): array {
                 $name = trim((string)($r['first_name'] ?? '') . ' ' . (string)($r['last_name'] ?? ''));
                 $variant = strtoupper(trim((string)($r['subject_variant'] ?? 'A')));
                 $subject = ($variant === 'B' && !empty($campaign->subject_b))
                     ? (string)$campaign->subject_b
                     : (string)($campaign->subject_a ?? '');
                 $sender = trim((string)($r['assigned_from_email'] ?? '')) ?: (string)($campaign->from_email ?? '');
+                $schedRaw = (string)($r['scheduled_at'] ?? '');
+                $dispRaw  = (string)($r['dispatched_at'] ?? '');
                 return [
                     'queue_id' => (int)$r['queue_id'],
                     'recipient_email' => (string)$r['recipient_email'],
@@ -1356,8 +1374,10 @@ class EmailCampaignsController extends Controller {
                     'subject_variant' => $variant,
                     'status' => (string)$r['status'],
                     'attempts' => (int)($r['attempts'] ?? 0),
-                    'scheduled_at' => (string)($r['scheduled_at'] ?? ''),
-                    'dispatched_at' => (string)($r['dispatched_at'] ?? ''),
+                    'scheduled_at' => $schedRaw,
+                    'scheduled_at_ist' => $formatUtcToIst($schedRaw),
+                    'dispatched_at' => $dispRaw,
+                    'dispatched_at_ist' => $formatUtcToIst($dispRaw),
                     'provider_response' => (string)($r['provider_response'] ?? ''),
                     'last_error' => (string)($r['last_error'] ?? ''),
                     'open_count' => (int)($r['open_count'] ?? 0),

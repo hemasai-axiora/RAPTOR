@@ -192,16 +192,29 @@ $stats = $stats ?? [
                         <div class="progress-bar bg-primary" role="progressbar" style="width: <?php echo min(100, max(0, (float)($monitoring['completion_percentage'] ?? 0))); ?>%;" aria-valuenow="<?php echo ($monitoring['completion_percentage'] ?? 0); ?>" aria-valuemin="0" aria-valuemax="100"></div>
                     </div>
                 </div>
+                <?php
+                    $fmtUtcToIst = static function (?string $utcStr, string $fmt = 'M j, Y g:i:s A'): string {
+                        $raw = trim((string)$utcStr);
+                        if ($raw === '') return '';
+                        try {
+                            $dt = new DateTime($raw, new DateTimeZone('UTC'));
+                            $dt->setTimezone(new DateTimeZone(defined('APP_TIMEZONE') ? APP_TIMEZONE : 'Asia/Kolkata'));
+                            return $dt->format($fmt) . ' IST';
+                        } catch (Throwable $e) {
+                            return $raw;
+                        }
+                    };
+                ?>
                 <div class="col-md-3">
                     <div class="small text-secondary"><i class="fa-regular fa-clock me-1 text-muted"></i>Last Email Sent:</div>
                     <div class="small fw-semibold text-dark">
-                        <?php echo !empty($monitoring['last_sent_utc']) ? date('M j, Y g:i:s A', strtotime($monitoring['last_sent_utc'])) . ' UTC' : 'None yet'; ?>
+                        <?php echo !empty($monitoring['last_sent_utc']) ? htmlspecialchars($fmtUtcToIst($monitoring['last_sent_utc'])) : 'None yet'; ?>
                     </div>
                 </div>
                 <div class="col-md-3">
                     <div class="small text-secondary"><i class="fa-solid fa-hourglass-start me-1 text-muted"></i>Next Scheduled Email:</div>
                     <div class="small fw-semibold text-dark">
-                        <?php echo !empty($monitoring['next_scheduled_utc']) ? date('M j, Y g:i:s A', strtotime($monitoring['next_scheduled_utc'])) . ' UTC' : 'Queue empty'; ?>
+                        <?php echo !empty($monitoring['next_scheduled_utc']) ? htmlspecialchars($fmtUtcToIst($monitoring['next_scheduled_utc'])) : 'Queue empty'; ?>
                     </div>
                 </div>
             </div>
@@ -228,7 +241,7 @@ $stats = $stats ?? [
 
             <!-- Collapsible Detailed Dispatch Logs (Section 5 Requirement) -->
             <div class="collapse mt-3 pt-3 border-top" id="dispatchLogsCollapse">
-                <h6 class="fw-bold small text-secondary mb-2"><i class="fa-solid fa-clipboard-list me-1 text-primary"></i>Recent Email Dispatch Logs (UTC &amp; Local)</h6>
+                <h6 class="fw-bold small text-secondary mb-2"><i class="fa-solid fa-clipboard-list me-1 text-primary"></i>Recent Email Dispatch Logs (IST)</h6>
                 <?php if (empty($monitoring['recent_logs'])): ?>
                     <p class="text-muted small mb-0">No email dispatches recorded in queue yet.</p>
                 <?php else: ?>
@@ -241,8 +254,8 @@ $stats = $stats ?? [
                                     <th>Recipient</th>
                                     <th>Status</th>
                                     <th>Attempts</th>
-                                    <th>Dispatched (UTC)</th>
-                                    <th>Scheduled (UTC)</th>
+                                    <th>Dispatched (IST)</th>
+                                    <th>Scheduled (IST)</th>
                                     <th>Provider Response / Error</th>
                                 </tr>
                             </thead>
@@ -266,8 +279,8 @@ $stats = $stats ?? [
                                             </span>
                                         </td>
                                         <td><?php echo htmlspecialchars((string)$log['attempts']); ?></td>
-                                        <td><?php echo !empty($log['dispatch_timestamp']) ? htmlspecialchars($log['dispatch_timestamp']) : '-'; ?></td>
-                                        <td><?php echo htmlspecialchars($log['scheduled_at']); ?></td>
+                                        <td><?php echo !empty($log['dispatch_timestamp']) ? htmlspecialchars($fmtUtcToIst((string)$log['dispatch_timestamp'], 'Y-m-d h:i:s A')) : '-'; ?></td>
+                                        <td><?php echo !empty($log['scheduled_at']) ? htmlspecialchars($fmtUtcToIst((string)$log['scheduled_at'], 'Y-m-d h:i:s A')) : '-'; ?></td>
                                         <td class="text-truncate" style="max-width: 200px;" title="<?php echo htmlspecialchars($log['provider_response'] ?: ($log['last_error'] ?? '')); ?>">
                                             <?php echo htmlspecialchars($log['provider_response'] ?: ($log['last_error'] ?? 'OK')); ?>
                                         </td>
@@ -816,7 +829,7 @@ $stats = $stats ?? [
                                         <th>Recipient Email</th>
                                         <th>Contact Name</th>
                                         <th>Sending From</th>
-                                        <th>Scheduled (UTC)</th>
+                                        <th>Scheduled (IST)</th>
                                         <th>Status</th>
                                     </tr>
                                 </thead>
@@ -836,7 +849,7 @@ $stats = $stats ?? [
                                     <tr>
                                         <th>Recipient Email</th>
                                         <th>Sending From</th>
-                                        <th>Dispatched (UTC)</th>
+                                        <th>Dispatched (IST)</th>
                                         <th>Status</th>
                                         <th>Engagement</th>
                                     </tr>
@@ -914,6 +927,27 @@ document.addEventListener('DOMContentLoaded', function() {
         return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
+    function formatUtcToIst(utcStr) {
+        if (!utcStr) return '-';
+        const iso = String(utcStr).trim().replace(' ', 'T') + 'Z';
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return String(utcStr);
+        try {
+            return d.toLocaleString('en-IN', {
+                timeZone: 'Asia/Kolkata',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: true
+            }).toUpperCase() + ' IST';
+        } catch (e) {
+            return String(utcStr);
+        }
+    }
+
     function loadCampaignQueuePreview(campaignId, campaignName) {
         if (!campaignId) return;
         activeModalCampaignId = campaignId;
@@ -960,7 +994,7 @@ document.addEventListener('DOMContentLoaded', function() {
                             '<div class="col-md-5"><span class="text-muted d-block">Next Recipient</span><strong class="font-monospace fs-6 text-dark">' + escHtml(next.recipient_email) + '</strong>' +
                                 (next.recipient_name ? ' <span class="text-secondary">(' + escHtml(next.recipient_name) + ')</span>' : '') + '</div>' +
                             '<div class="col-md-4"><span class="text-muted d-block">Subject</span><span class="fw-semibold text-dark">' + escHtml(next.subject) + '</span></div>' +
-                            '<div class="col-md-3"><span class="text-muted d-block">Sender &amp; Scheduled (UTC)</span><span class="font-monospace text-dark">' + escHtml(next.sender_email) + '</span><br><span class="text-muted">' + escHtml(next.scheduled_at) + ' UTC</span></div>' +
+                            '<div class="col-md-3"><span class="text-muted d-block">Sender &amp; Scheduled (IST)</span><span class="font-monospace text-dark">' + escHtml(next.sender_email) + '</span><br><span class="text-muted">' + escHtml(next.scheduled_at_ist || formatUtcToIst(next.scheduled_at)) + '</span></div>' +
                         '</div>';
                 } else {
                     timingEl.className = 'badge bg-secondary-subtle text-secondary rounded-pill px-3 py-1 fw-semibold';
@@ -981,7 +1015,7 @@ document.addEventListener('DOMContentLoaded', function() {
                             '<td class="font-monospace fw-semibold">' + escHtml(row.recipient_email) + nextTag + '</td>' +
                             '<td>' + escHtml(row.recipient_name || '-') + '</td>' +
                             '<td class="font-monospace">' + escHtml(row.sender_email) + '</td>' +
-                            '<td>' + escHtml(row.scheduled_at) + '</td>' +
+                            '<td>' + escHtml(row.scheduled_at_ist || formatUtcToIst(row.scheduled_at)) + '</td>' +
                             '<td><span class="badge bg-' + badgeCls + '-subtle text-' + badgeCls + ' rounded-pill px-2">' + escHtml(row.status) + '</span></td>' +
                         '</tr>';
                     }).join('');
@@ -1000,7 +1034,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         return '<tr>' +
                             '<td class="font-monospace">' + escHtml(row.recipient_email) + '</td>' +
                             '<td class="font-monospace">' + escHtml(row.sender_email) + '</td>' +
-                            '<td>' + escHtml(row.dispatched_at || row.scheduled_at) + '</td>' +
+                            '<td>' + escHtml(row.dispatched_at ? (row.dispatched_at_ist || formatUtcToIst(row.dispatched_at)) : (row.scheduled_at_ist || formatUtcToIst(row.scheduled_at))) + '</td>' +
                             '<td><span class="badge bg-' + stCls + '-subtle text-' + stCls + ' rounded-pill px-2">' + escHtml(row.status) + '</span>' +
                                 (row.last_error ? '<div class="text-danger small text-truncate" style="max-width:180px;" title="' + escHtml(row.last_error) + '">' + escHtml(row.last_error) + '</div>' : '') + '</td>' +
                             '<td>' + eng + '</td>' +
