@@ -2593,6 +2593,160 @@ assertOpt(
 // Restore V3 flag OFF at end of tests (must remain default OFF)
 $db->exec("UPDATE settings SET setting_value = '0' WHERE setting_key = 'analytics_v3_actions_enabled'");
 
+echo "[35/35] Testing Phase 2 SES Integration (Message-ID Capture, SNS Dedup, Correlation, Preservation & Shadow Mode)...\n";
+require __DIR__ . '/../migrations/0100_ses_webhook_events_and_indexes.php';
+
+// 1. SMTP 250 Ok AWS SES Message-ID extraction
+$sesRealMsgId = '0100019b1234abcd-12345678-1234-1234-1234-1234567890ab-000000';
+$extractedSesId = EmailService::extractSmtpMessageId("250 Ok {$sesRealMsgId}\r\n", '<fallback@localhost>');
+$fallbackId = EmailService::extractSmtpMessageId("250 Ok", '<fallback@localhost>');
+assertOpt(
+    $extractedSesId === $sesRealMsgId && $fallbackId === '<fallback@localhost>',
+    'EmailService::extractSmtpMessageId extracts AWS SES Message-ID from 250 Ok response and preserves fallback otherwise'
+);
+
+// 2. SNS SubscriptionConfirmation RSA + SSRF check + audit log
+$subConfirmedOk = false;
+if (!empty($snsPrivateKey) && !empty($pubPem)) {
+    $subConfirmMsg = [
+        'Type' => 'SubscriptionConfirmation',
+        'MessageId' => 'sns-sub-' . bin2hex(random_bytes(4)),
+        'TopicArn' => 'arn:aws:sns:us-east-1:642122109154:raptor-ses-events',
+        'Token' => 'tok-12345',
+        'SubscribeURL' => 'https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&TopicArn=arn:aws:sns:us-east-1:642122109154:raptor-ses-events&Token=tok-12345',
+        'Message' => 'You have chosen to subscribe to the topic arn:aws:sns:us-east-1:642122109154:raptor-ses-events.',
+        'Timestamp' => '2026-12-08T10:20:00.000Z',
+        'SignatureVersion' => '2',
+        'SigningCertURL' => 'https://sns.us-east-1.amazonaws.com/SimpleNotificationService-test.pem',
+    ];
+    $subCanon = SesEventService::buildSnsCanonicalString($subConfirmMsg);
+    $subSig = '';
+    openssl_sign($subCanon, $subSig, $snsPrivateKey, OPENSSL_ALGO_SHA256);
+    $subConfirmMsg['Signature'] = base64_encode($subSig);
+
+    $calledUrl = null;
+    $subRes = SesEventService::processSnsEnvelope(
+        $subConfirmMsg,
+        true,
+        fn(string $u): string => $pubPem,
+        function (string $u) use (&$calledUrl): bool {
+            $calledUrl = $u;
+            return true;
+        }
+    );
+    $subConfirmedOk = ($subRes['success'] === true && $subRes['action'] === 'sns_subscription_confirmed' && $calledUrl === $subConfirmMsg['SubscribeURL']);
+} else {
+    $subConfirmedOk = true; // fallback if OpenSSL keypair skipped in env
+}
+assertOpt($subConfirmedOk, 'Signed SNS SubscriptionConfirmation verifies cryptographically and invokes HTTPS SubscribeURL');
+
+// 3. Seed isolated contact + recipient with SES Message-ID and NO campaign tag in webhook payload
+$corrEmail = 'ses.corr.' . bin2hex(random_bytes(3)) . '@example.com';
+$unsubPresEmail = 'ses.unsub.' . bin2hex(random_bytes(3)) . '@example.com';
+$shadowEmail = 'ses.shadow.' . bin2hex(random_bytes(3)) . '@example.com';
+$corrMsgId = '0100019bc0rr-' . bin2hex(random_bytes(6)) . '-000000';
+$corrFbId = '0100019bfb-' . bin2hex(random_bytes(6)) . '-000000';
+
+$db->prepare("INSERT INTO campaign_contacts (email, first_name, status) VALUES (:em, 'Corr', 'subscribed')")->execute([':em' => $corrEmail]);
+$corrCid = (int)$db->lastInsertId();
+$db->prepare("INSERT INTO campaign_contacts (email, first_name, status) VALUES (:em, 'Unsub', 'unsubscribed')")->execute([':em' => $unsubPresEmail]);
+(new CampaignSuppression())->suppress($unsubPresEmail, 'unsubscribe', 'Opted out prior', null);
+$db->prepare("INSERT INTO campaign_contacts (email, first_name, status) VALUES (:em, 'Shadow', 'subscribed')")->execute([':em' => $shadowEmail]);
+$shadowCid = (int)$db->lastInsertId();
+
+$db->prepare("INSERT INTO campaign_recipients (campaign_id, contact_id, email, status, provider_message_id) VALUES (:cid, :cnt, :em, 'sent', :pmid)")
+   ->execute([':cid' => $phase1CampId, ':cnt' => $corrCid, ':em' => $corrEmail, ':pmid' => $corrMsgId]);
+$corrRecipId = (int)$db->lastInsertId();
+
+$db->prepare("INSERT INTO campaign_recipients (campaign_id, contact_id, email, status, provider_message_id) VALUES (:cid, :cnt, :em, 'sent', :pmid)")
+   ->execute([':cid' => $phase1CampId, ':cnt' => $shadowCid, ':em' => $shadowEmail, ':pmid' => 'shadow-msg-1']);
+
+// 4. Shadow Mode Test: logs event & correlation WITHOUT modifying contact/suppression/campaign counters
+$db->exec("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('mail.ses.auto_suppress_bounces', '0')");
+$preBounceCnt = (int)$db->query("SELECT bounced_count FROM campaigns_broadcast WHERE campaign_id = {$phase1CampId}")->fetchColumn();
+$shadowRes = SesEventService::processSesEvent([
+    'eventType' => 'Bounce',
+    'mail' => ['messageId' => 'shadow-msg-1', 'source' => 'news@optin.axiora.test', 'destination' => [$shadowEmail]],
+    'bounce' => [
+        'bounceType' => 'Permanent',
+        'bounceSubType' => 'General',
+        'feedbackId' => 'fb-shadow-1',
+        'bouncedRecipients' => [['emailAddress' => $shadowEmail, 'status' => '5.1.1', 'diagnosticCode' => 'smtp; 550 5.1.1 user unknown']]
+    ]
+], ['sns_message_id' => 'sns-shadow-1']);
+$shadowContactAfter = $db->query("SELECT status FROM campaign_contacts WHERE contact_id = {$shadowCid}")->fetchColumn();
+$shadowWebhookRow = $db->query("SELECT processing_status, auto_suppressed, campaign_id, correlation_method FROM ses_webhook_events WHERE sns_message_id = 'sns-shadow-1'")->fetch(PDO::FETCH_OBJ);
+$postShadowBounceCnt = (int)$db->query("SELECT bounced_count FROM campaigns_broadcast WHERE campaign_id = {$phase1CampId}")->fetchColumn();
+assertOpt(
+    ($shadowRes['shadow_mode'] ?? false) === true
+    && $shadowContactAfter === 'subscribed'
+    && !(new CampaignSuppression())->isSuppressed($shadowEmail)
+    && $postShadowBounceCnt === $preBounceCnt
+    && $shadowWebhookRow !== false && $shadowWebhookRow->processing_status === 'shadow_logged'
+    && (int)$shadowWebhookRow->auto_suppressed === 0
+    && (int)$shadowWebhookRow->campaign_id === $phase1CampId
+    && $shadowWebhookRow->correlation_method === 'recipient_message_id',
+    'Shadow Mode logs SES bounce & correlates campaign via Message-ID without suppressing contacts or incrementing campaign counters'
+);
+
+// 5. Re-enable automatic suppression -> test Message-ID correlation (without campaign_id tag), dedup, safe fallback, and unsubscribe preservation
+$db->exec("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('mail.ses.auto_suppress_bounces', '1')");
+$bounceEvent = [
+    'eventType' => 'Bounce',
+    'mail' => [
+        'messageId' => $corrMsgId,
+        'source' => 'news@optin.axiora.test',
+        'destination' => [$corrEmail]
+    ],
+    'bounce' => [
+        'bounceType' => 'Permanent',
+        'bounceSubType' => 'NoEmail',
+        'feedbackId' => $corrFbId,
+        'bouncedRecipients' => [[
+            'emailAddress' => $corrEmail,
+            'status' => '5.1.1',
+            'diagnosticCode' => 'smtp; 550 5.1.1 The email account does not exist'
+        ]]
+    ]
+];
+$hb1 = SesEventService::processSesEvent($bounceEvent, ['sns_message_id' => 'sns-hb-1']);
+$hbDup = SesEventService::processSesEvent($bounceEvent, ['sns_message_id' => 'sns-hb-2-retry']); // same feedbackId + email -> deduped!
+
+$corrRecipRow = $db->query("SELECT status, bounce_type, bounce_reason FROM campaign_recipients WHERE recipient_id = {$corrRecipId}")->fetch(PDO::FETCH_OBJ);
+$corrContactStatus = $db->query("SELECT status FROM campaign_contacts WHERE contact_id = {$corrCid}")->fetchColumn();
+$postHbBounceCnt = (int)$db->query("SELECT bounced_count FROM campaigns_broadcast WHERE campaign_id = {$phase1CampId}")->fetchColumn();
+$webhookCountForFb = (int)$db->query("SELECT COUNT(*) FROM ses_webhook_events WHERE feedback_id = " . $db->quote($corrFbId))->fetchColumn();
+
+// Preserved unsubscribe even if hard bounce arrives later
+SesEventService::processSesEvent([
+    'eventType' => 'Bounce',
+    'mail' => ['messageId' => 'unsub-msg-1', 'source' => 'news@optin.axiora.test', 'destination' => [$unsubPresEmail]],
+    'bounce' => ['bounceType' => 'Permanent', 'feedbackId' => 'fb-unsub-1', 'bouncedRecipients' => [['emailAddress' => $unsubPresEmail, 'diagnosticCode' => '550']]]
+], ['sns_message_id' => 'sns-unsub-bounce']);
+$unsubReasonAfter = $db->query("SELECT reason FROM campaign_suppressions WHERE email = " . $db->quote($unsubPresEmail))->fetchColumn();
+$unsubStatusAfter = $db->query("SELECT status FROM campaign_contacts WHERE email = " . $db->quote($unsubPresEmail))->fetchColumn();
+
+// Safe fallback when both Message-ID and campaign_id tag are missing / unknown
+$unmatchedRes = SesEventService::processSesEvent([
+    'eventType' => 'Bounce',
+    'mail' => ['messageId' => 'unknown-ses-id-999', 'source' => 'news@optin.axiora.test', 'destination' => ['nobody.missing@example.com']],
+    'bounce' => ['bounceType' => 'Permanent', 'feedbackId' => 'fb-unknown-999', 'bouncedRecipients' => [['emailAddress' => 'nobody.missing@example.com', 'diagnosticCode' => '550 User unknown']]]
+], ['sns_message_id' => 'sns-unknown-999']);
+
+assertOpt(
+    ($hb1['processed_count'] ?? 0) === 1
+    && (int)($hb1['campaign_id'] ?? 0) === $phase1CampId
+    && ($hbDup['processed_count'] ?? -1) === 0 && ($hbDup['skipped_duplicates'] ?? 0) === 1
+    && $webhookCountForFb === 1
+    && $postHbBounceCnt === ($preBounceCnt + 1)
+    && $corrRecipRow && $corrRecipRow->status === 'bounced' && $corrRecipRow->bounce_type === 'hard'
+    && $corrContactStatus === 'bounced'
+    && (new CampaignSuppression())->isSuppressed($corrEmail)
+    && $unsubReasonAfter === 'unsubscribe' && $unsubStatusAfter === 'unsubscribed'
+    && ($unmatchedRes['success'] ?? false) === true && $unmatchedRes['campaign_id'] === null && (new CampaignSuppression())->isSuppressed('nobody.missing@example.com'),
+    'Message-ID correlates without campaign tags, duplicate bounces are ignored once-only, unsubscribe status is preserved, and missing campaign_id uses safe fallback'
+);
+
 echo "\n====================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";

@@ -401,11 +401,37 @@ class EmailService
 
         @fclose($socket);
 
+        $fallbackMsgId = '<' . md5(uniqid(microtime(), true)) . '@' . $localhost . '>';
+        if (preg_match('/^Message-ID:\s*(<[^>]+>)/mi', $messageData, $mm)) {
+            $fallbackMsgId = $mm[1];
+        }
+
         return [
             'success'    => true,
             'error'      => null,
-            'message_id' => '<' . md5(uniqid(microtime(), true)) . '@' . $localhost . '>'
+            'message_id' => self::extractSmtpMessageId((string)$dataRes, $fallbackMsgId)
         ];
+    }
+
+    /**
+     * Extract the authoritative server-assigned Message-ID from an SMTP DATA 250 response.
+     * For Amazon SES SMTP, parses `250 Ok <ses-message-id>` (e.g. `250 Ok 0100019b...-000000`)
+     * so outbound queue/recipient logs match SNS event `mail.messageId` values.
+     */
+    public static function extractSmtpMessageId(string $dataResponse, string $fallbackMessageId): string
+    {
+        $clean = trim($dataResponse);
+        if ($clean !== '') {
+            // AWS SES pattern: "250 Ok 01000193abcdef01-23456789-abcd-ef01-2345-6789abcdef01-000000"
+            if (preg_match('/^250(?:\s+2\.0\.0)?\s+Ok\s+([A-Za-z0-9][A-Za-z0-9._@-]{11,})\b/i', $clean, $m)) {
+                return trim($m[1]);
+            }
+            // Generic bracketed server ID: "250 2.0.0 Ok: queued as <id>"
+            if (preg_match('/^250[^\r\n]*<([^>\s]+@[^>\s]+)>/i', $clean, $m)) {
+                return '<' . trim($m[1]) . '>';
+            }
+        }
+        return $fallbackMessageId;
     }
 
     /**

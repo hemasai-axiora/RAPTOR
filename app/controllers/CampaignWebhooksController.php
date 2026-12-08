@@ -13,18 +13,45 @@ class CampaignWebhooksController extends Controller {
      * Amazon SES / SNS Notification Handler
      */
     public function ses() {
-        $raw = file_get_contents('php://input');
-        $data = json_decode((string)$raw, true) ?: [];
-
-        if (!class_exists('SesEventService')) {
-            require_once APPROOT . '/services/SesEventService.php';
+        $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'POST'));
+        if ($method !== '' && $method !== 'POST') {
+            http_response_code(405);
+            header('Content-Type: application/json');
+            echo json_encode(['success' => false, 'error' => 'Method Not Allowed']);
+            exit();
         }
 
-        $res = SesEventService::processSnsEnvelope($data, true);
-        $code = (int)($res['http_code'] ?? (!empty($res['success']) ? 200 : 400));
-        http_response_code($code);
-        echo !empty($res['success']) ? ($res['action'] ?? 'SES Webhook Processed') : ($res['error'] ?? 'Forbidden');
-        exit();
+        $raw = (string)file_get_contents('php://input');
+        $data = json_decode($raw, true);
+        if (!is_array($data)) {
+            error_log('[CampaignWebhooksController::ses] Rejected invalid JSON payload (len=' . strlen($raw) . ')');
+            http_response_code(400);
+            header('Content-Type: application/json');
+            echo json_encode(['success' => false, 'error' => 'Invalid JSON payload']);
+            exit();
+        }
+
+        try {
+            if (!class_exists('SesEventService')) {
+                require_once APPROOT . '/services/SesEventService.php';
+            }
+
+            $res = SesEventService::processSnsEnvelope($data, true);
+            $code = (int)($res['http_code'] ?? (!empty($res['success']) ? 200 : 400));
+            if (empty($res['success'])) {
+                error_log('[CampaignWebhooksController::ses] HTTP ' . $code . ' error=' . ($res['error'] ?? 'Forbidden') . ' msgId=' . ($data['MessageId'] ?? 'none'));
+            }
+            http_response_code($code);
+            header('Content-Type: application/json');
+            echo json_encode($res);
+            exit();
+        } catch (Throwable $e) {
+            error_log('[CampaignWebhooksController::ses] Unhandled exception: ' . $e->getMessage());
+            http_response_code(500);
+            header('Content-Type: application/json');
+            echo json_encode(['success' => false, 'error' => 'Internal webhook processing failure']);
+            exit();
+        }
     }
 
     /**

@@ -269,7 +269,17 @@ class SmtpAdapter implements MailerAdapterInterface {
             }
 
             $mail->send();
-            $messageId = $mail->getLastMessageID() ?: ('smtp-' . bin2hex(random_bytes(10)));
+            $fallbackId = $mail->getLastMessageID() ?: ('smtp-' . bin2hex(random_bytes(10)));
+            $lastReply = '';
+            try {
+                $smtpObj = $mail->getSMTPInstance();
+                if ($smtpObj && method_exists($smtpObj, 'getLastReply')) {
+                    $lastReply = (string)$smtpObj->getLastReply();
+                }
+            } catch (Throwable $ignored) {}
+            $messageId = class_exists('EmailService')
+                ? EmailService::extractSmtpMessageId($lastReply, $fallbackId)
+                : $fallbackId;
 
             return MailerSendResult::success($messageId);
         } catch (PHPMailerException $e) {

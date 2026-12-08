@@ -77,21 +77,41 @@ class CampaignSuppression extends Model {
             $db = Database::getInstance()->getConnection();
             $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
 
-            // 1. Insert or update suppression table
+            $isBounceReason = in_array($reason, ['hard_bounce', 'soft_bounce_repeat'], true);
+
+            // 1. Insert or update suppression table (never let a bounce overwrite unsubscribe or spam_complaint)
             if ($driver === 'sqlite') {
-                $sql = 'INSERT INTO campaign_suppressions (email, reason, notes, source_campaign_id) 
-                        VALUES (:email, :reason, :notes, :camp_id)
-                        ON CONFLICT(email) DO UPDATE SET 
-                            reason = excluded.reason, 
-                            notes = COALESCE(excluded.notes, notes),
-                            source_campaign_id = COALESCE(excluded.source_campaign_id, source_campaign_id)';
+                if ($isBounceReason) {
+                    $sql = "INSERT INTO campaign_suppressions (email, reason, notes, source_campaign_id) 
+                            VALUES (:email, :reason, :notes, :camp_id)
+                            ON CONFLICT(email) DO UPDATE SET 
+                                reason = CASE WHEN campaign_suppressions.reason IN ('unsubscribe', 'spam_complaint') THEN campaign_suppressions.reason ELSE excluded.reason END,
+                                notes = CASE WHEN campaign_suppressions.reason IN ('unsubscribe', 'spam_complaint') THEN campaign_suppressions.notes ELSE COALESCE(excluded.notes, notes) END,
+                                source_campaign_id = COALESCE(excluded.source_campaign_id, source_campaign_id)";
+                } else {
+                    $sql = 'INSERT INTO campaign_suppressions (email, reason, notes, source_campaign_id) 
+                            VALUES (:email, :reason, :notes, :camp_id)
+                            ON CONFLICT(email) DO UPDATE SET 
+                                reason = excluded.reason, 
+                                notes = COALESCE(excluded.notes, notes),
+                                source_campaign_id = COALESCE(excluded.source_campaign_id, source_campaign_id)';
+                }
             } else {
-                $sql = 'INSERT INTO campaign_suppressions (email, reason, notes, source_campaign_id) 
-                        VALUES (:email, :reason, :notes, :camp_id)
-                        ON DUPLICATE KEY UPDATE 
-                            reason = VALUES(reason), 
-                            notes = COALESCE(VALUES(notes), notes),
-                            source_campaign_id = COALESCE(VALUES(source_campaign_id), source_campaign_id)';
+                if ($isBounceReason) {
+                    $sql = "INSERT INTO campaign_suppressions (email, reason, notes, source_campaign_id) 
+                            VALUES (:email, :reason, :notes, :camp_id)
+                            ON DUPLICATE KEY UPDATE 
+                                reason = IF(reason IN ('unsubscribe', 'spam_complaint'), reason, VALUES(reason)),
+                                notes = IF(reason IN ('unsubscribe', 'spam_complaint'), notes, COALESCE(VALUES(notes), notes)),
+                                source_campaign_id = COALESCE(VALUES(source_campaign_id), source_campaign_id)";
+                } else {
+                    $sql = 'INSERT INTO campaign_suppressions (email, reason, notes, source_campaign_id) 
+                            VALUES (:email, :reason, :notes, :camp_id)
+                            ON DUPLICATE KEY UPDATE 
+                                reason = VALUES(reason), 
+                                notes = COALESCE(VALUES(notes), notes),
+                                source_campaign_id = COALESCE(VALUES(source_campaign_id), source_campaign_id)';
+                }
             }
 
             $stmt = $db->prepare($sql);
@@ -102,9 +122,13 @@ class CampaignSuppression extends Model {
                 ':camp_id' => $sourceCampaignId
             ]);
 
-            // 2. Cascade status to campaign_contacts table
+            // 2. Cascade status to campaign_contacts table (preserve unsubscribed / complained on bounce)
             $contactStatus = ($reason === 'unsubscribe') ? 'unsubscribed' : (($reason === 'spam_complaint') ? 'complained' : 'bounced');
-            $cStmt = $db->prepare('UPDATE campaign_contacts SET status = :status WHERE email = :email');
+            if ($isBounceReason) {
+                $cStmt = $db->prepare("UPDATE campaign_contacts SET status = :status WHERE LOWER(email) = :email AND status NOT IN ('unsubscribed', 'complained')");
+            } else {
+                $cStmt = $db->prepare("UPDATE campaign_contacts SET status = :status WHERE LOWER(email) = :email AND (status != 'unsubscribed' OR :status = 'unsubscribed')");
+            }
             $cStmt->execute([':status' => $contactStatus, ':email' => $cleanEmail]);
 
             // 3. Mark in all lists as unsubscribed if reason is unsubscribe or complaint

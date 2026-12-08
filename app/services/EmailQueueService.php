@@ -886,10 +886,17 @@ class EmailQueueService {
                        ->execute([':qid' => $item->queue_id]);
                 }
 
-                $db->prepare("UPDATE campaign_recipients 
-                              SET status = 'sent', sent_at = {$nowSql} 
-                              WHERE recipient_id = :rid")
-                   ->execute([':rid' => $item->recipient_id]);
+                try {
+                    $db->prepare("UPDATE campaign_recipients 
+                                  SET status = 'sent', sent_at = {$nowSql}, provider_message_id = :pmid 
+                                  WHERE recipient_id = :rid")
+                       ->execute([':pmid' => $provMsgId, ':rid' => $item->recipient_id]);
+                } catch (Throwable $rt) {
+                    $db->prepare("UPDATE campaign_recipients 
+                                  SET status = 'sent', sent_at = {$nowSql} 
+                                  WHERE recipient_id = :rid")
+                       ->execute([':rid' => $item->recipient_id]);
+                }
 
                 $db->prepare("UPDATE campaigns_broadcast 
                               SET sent_count = sent_count + 1, status = CASE WHEN status = 'queued' THEN 'sending' ELSE status END 
