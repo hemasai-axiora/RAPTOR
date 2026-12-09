@@ -2593,6 +2593,97 @@ assertOpt(
 // Restore V3 flag OFF at end of tests (must remain default OFF)
 $db->exec("UPDATE settings SET setting_value = '0' WHERE setting_key = 'analytics_v3_actions_enabled'");
 
+echo "[32/32] Testing Multi-Domain & Multi-Mail Selector (Candidates, Grouping, Duplicate Guard, View Render)...\n";
+
+$parsedCandidates = CampaignDomain::parsePoolEmailCandidates(
+    "sales, growth\nGrowth, invalid@@bad, partner@multi-b.test",
+    "multi-a.test"
+);
+assertOpt(
+    $parsedCandidates === ['sales@multi-a.test', 'growth@multi-a.test', 'partner@multi-b.test'],
+    'parsePoolEmailCandidates normalizes comma/newline local-parts and full emails cleanly with deduplication'
+);
+
+$multiDomAId = $domModel->createDomain('multi-a.test', 'raptor', false);
+$multiDomBId = $domModel->createDomain('multi-b.test', 'raptor', false);
+$multiS1 = $domModel->addPoolSender('alpha@multi-a.test', 'Axiora Alpha', 'replies@multi-a.test', 500);
+$multiS2 = $domModel->addPoolSender('beta@multi-a.test', 'Axiora Beta', 'replies@multi-a.test', 500);
+$multiS3 = $domModel->addPoolSender('paused@multi-a.test', 'Axiora Paused', 'replies@multi-a.test', 500);
+$domModel->togglePoolSender($multiS3);
+$domModel->addPoolSender('gamma@multi-b.test', 'Axiora Gamma', 'replies@multi-b.test', 500);
+$domModel->addPoolSender('delta@multi-b.test', 'Axiora Delta', 'replies@multi-b.test', 500);
+
+$dupCaught = false;
+try {
+    $domModel->addPoolSender('alpha@multi-a.test', 'Duplicate');
+} catch (InvalidArgumentException $e) {
+    $dupCaught = (stripos($e->getMessage(), 'already exists') !== false);
+}
+
+$activeGrouped = $domModel->getDomainsWithSenders(true);
+$allGrouped = $domModel->getDomainsWithSenders(false);
+$findGroup = function(array $groups, string $dom) {
+    foreach ($groups as $g) {
+        if (($g['domain_name'] ?? '') === $dom) return $g;
+    }
+    return null;
+};
+$gAActive = $findGroup($activeGrouped, 'multi-a.test');
+$gBActive = $findGroup($activeGrouped, 'multi-b.test');
+$gAAll = $findGroup($allGrouped, 'multi-a.test');
+
+assertOpt(
+    $multiDomAId > 0 && $multiDomBId > 0 && $multiS1 > 0 && $multiS2 > 0
+    && $dupCaught === true
+    && $gAActive !== null && count($gAActive['senders']) === 2
+    && $gBActive !== null && count($gBActive['senders']) === 2
+    && $gAAll !== null && count($gAAll['senders']) === 3,
+    'Multi-domain pool groups multiple active emails per domain, includes paused only when activeOnly=false, and blocks duplicates cleanly'
+);
+
+// Smoke-render campaign create & domains views with domain_sender_map
+$_SESSION['csrf_token'] = 'test_csrf_tok';
+$viewCampaignData = [
+    'lists' => [],
+    'segments' => [],
+    'templates' => [],
+    'merge_tags' => [],
+    'campaign' => null,
+    'domains' => $domModel->getAllDomains(),
+    'sender_pool' => $domModel->getSenderPool(true),
+    'domain_sender_map' => $activeGrouped,
+    'default_from_email' => 'alpha@multi-a.test',
+    'default_from_name' => 'Axiora Alpha',
+    'default_reply_to' => 'replies@multi-a.test',
+];
+$renderView = function(string $viewFile, array $vars): string {
+    extract($vars);
+    ob_start();
+    require $viewFile;
+    return (string)ob_get_clean();
+};
+$campHtml = $renderView(__DIR__ . '/../app/views/email_campaigns/campaigns/create.php', $viewCampaignData);
+$domHtml = $renderView(__DIR__ . '/../app/views/email_campaigns/domains/index.php', [
+    'domains' => $domModel->getAllDomains(),
+    'sender_pool' => $domModel->getSenderPool(false),
+    'domain_sender_map' => $allGrouped,
+    'domain_telemetry' => [],
+    'sender_telemetry' => [],
+    'ses_quota' => null,
+]);
+
+assertOpt(
+    strpos($campHtml, 'id="sending_domain_select"') !== false
+    && strpos($campHtml, 'id="sender_email_select"') !== false
+    && strpos($campHtml, 'multi-a.test (2 mails)') !== false
+    && strpos($campHtml, 'multi-b.test (2 mails)') !== false
+    && strpos($campHtml, 'toggleDomainPoolGroup') !== false
+    && strpos($domHtml, 'id="poolDomainFilter"') !== false
+    && strpos($domHtml, 'id="pool_add_domain_select"') !== false
+    && strpos($domHtml, 'openAddPoolSenderForDomain(\'multi-a.test\')') !== false,
+    'Campaign builder and Domains views render cascading Domain->Mail selectors and multi-mail addition modal cleanly'
+);
+
 echo "\n====================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";

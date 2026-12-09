@@ -72,25 +72,260 @@
                                     Observed results are sample-specific; inbox tab and spam-folder placement are not guaranteed by any email sender.
                                 </div>
                             </div>
-                            <div class="col-md-4">
-                                <label class="form-label small fw-semibold">From Name <span class="text-danger">*</span></label>
-                                <input type="text" name="from_name" class="form-control" placeholder="Axiora Global" value="<?php echo htmlspecialchars($campaign->from_name ?? ($default_from_name ?? 'Axiora Global')); ?>" required>
+                            <?php
+                                $initialFromEmail = (!empty($campaign->from_email) && $campaign->from_email !== 'noreply@axiora.in')
+                                    ? trim((string)$campaign->from_email)
+                                    : ($default_from_email ?? 'contacts@axioraglobalsolutions.in');
+                                $initialFromEmailLower = strtolower($initialFromEmail);
+                                $initialFromDomain = strrchr($initialFromEmailLower, '@') !== false
+                                    ? strtolower(trim((string)substr(strrchr($initialFromEmailLower, '@'), 1)))
+                                    : '';
+
+                                $domainSenderGroups = $domain_sender_map ?? [];
+                                if (empty($domainSenderGroups) && !empty($sender_pool)) {
+                                    $tmpGroups = [];
+                                    foreach ($sender_pool as $sp) {
+                                        $spEmail = strtolower(trim((string)($sp->from_email ?? '')));
+                                        if ($spEmail === '') continue;
+                                        $spDom = strtolower(trim((string)($sp->domain_name ?? '')));
+                                        if ($spDom === '' && strrchr($spEmail, '@') !== false) {
+                                            $spDom = strtolower(trim((string)substr(strrchr($spEmail, '@'), 1)));
+                                        }
+                                        if ($spDom === '') continue;
+                                        if (!isset($tmpGroups[$spDom])) {
+                                            $tmpGroups[$spDom] = [
+                                                'domain_id' => (int)($sp->domain_id ?? 0),
+                                                'domain_name' => $spDom,
+                                                'is_default' => false,
+                                                'reputation_status' => 'healthy',
+                                                'category_scope' => (string)($sp->category_scope ?? 'marketing_optin'),
+                                                'senders' => []
+                                            ];
+                                        }
+                                        $tmpGroups[$spDom]['senders'][] = [
+                                            'sender_id' => (int)($sp->sender_id ?? 0),
+                                            'from_email' => $spEmail,
+                                            'from_name' => trim((string)($sp->from_name ?? '')) ?: 'Axiora Global Solutions',
+                                            'reply_to' => trim((string)($sp->reply_to ?? '')),
+                                            'is_active' => true,
+                                            'category_scope' => (string)($sp->category_scope ?? 'marketing_optin'),
+                                        ];
+                                    }
+                                    $domainSenderGroups = array_values($tmpGroups);
+                                }
+                                $availableDomainNames = array_column($domainSenderGroups, 'domain_name');
+                                $isInitialDomainKnown = ($initialFromDomain !== '' && in_array($initialFromDomain, $availableDomainNames, true));
+                                $initialSelectedDomain = $isInitialDomainKnown ? $initialFromDomain : '__custom__';
+                            ?>
+                            <div class="col-md-6">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <label class="form-label small fw-semibold mb-0" for="sending_domain_select">Select Sending Domain <span class="text-danger">*</span></label>
+                                    <a href="index.php?route=email_campaigns/domains" target="_blank" class="small text-decoration-none"><i class="fa-solid fa-plus-circle me-1"></i>Add Domain / Mails</a>
+                                </div>
+                                <select id="sending_domain_select" class="form-select font-monospace" onchange="handleSendingDomainChange(this.value);">
+                                    <?php foreach ($domainSenderGroups as $dg): ?>
+                                        <?php
+                                            $dgName = (string)$dg['domain_name'];
+                                            $dgCount = count($dg['senders'] ?? []);
+                                            $isQuarantined = (($dg['reputation_status'] ?? 'healthy') === 'quarantined');
+                                            $dgLabel = $dgName . ' (' . $dgCount . ($dgCount === 1 ? ' mail' : ' mails') . ')'
+                                                . (!empty($dg['is_default']) ? ' ★' : '')
+                                                . ($isQuarantined ? ' [Quarantined]' : '');
+                                        ?>
+                                        <option value="<?php echo htmlspecialchars($dgName); ?>" <?php echo $initialSelectedDomain === $dgName ? 'selected' : ''; ?> <?php echo $isQuarantined ? 'disabled' : ''; ?>>
+                                            <?php echo htmlspecialchars($dgLabel); ?>
+                                        </option>
+                                    <?php endforeach; ?>
+                                    <option value="__custom__" <?php echo $initialSelectedDomain === '__custom__' ? 'selected' : ''; ?>>-- Custom Email / Manual Entry --</option>
+                                </select>
+                                <div class="form-text small"><i class="fa-solid fa-globe text-primary me-1"></i>Choose a verified domain to filter its available sender emails.</div>
                             </div>
-                            <div class="col-md-4">
-                                <label class="form-label small fw-semibold">From Email Address <span class="text-danger">*</span></label>
-                                <input type="email" name="from_email" id="from_email" list="pool-senders-datalist" class="form-control font-monospace" placeholder="contacts@axioraglobalsolutions.in" value="<?php echo htmlspecialchars((!empty($campaign->from_email) && $campaign->from_email !== 'noreply@axiora.in') ? $campaign->from_email : ($default_from_email ?? 'contacts@axioraglobalsolutions.in')); ?>" required>
+                            <div class="col-md-6">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <label class="form-label small fw-semibold mb-0" for="sender_email_select">From Email Address (Select Mail) <span class="text-danger">*</span></label>
+                                    <button type="button" class="btn btn-link btn-sm p-0 small text-decoration-none d-none" id="btn_back_to_domain_mails" onclick="restoreDomainEmailDropdown();">
+                                        <i class="fa-solid fa-list me-1"></i>Select from list
+                                    </button>
+                                </div>
+                                <select id="sender_email_select" class="form-select font-monospace <?php echo $initialSelectedDomain === '__custom__' ? 'd-none' : ''; ?>" onchange="handleSenderEmailSelectChange(this.value);"></select>
+                                <input type="email" name="from_email" id="from_email" list="pool-senders-datalist" class="form-control font-monospace <?php echo $initialSelectedDomain === '__custom__' ? '' : 'd-none mt-2'; ?>" placeholder="contacts@axioraglobalsolutions.in" value="<?php echo htmlspecialchars($initialFromEmail); ?>" required>
                                 <datalist id="pool-senders-datalist">
                                     <?php foreach (($sender_pool ?? []) as $sp): ?>
                                         <option value="<?php echo htmlspecialchars($sp->from_email); ?>"><?php echo htmlspecialchars($sp->from_name . ' (' . $sp->from_email . ')'); ?></option>
                                     <?php endforeach; ?>
                                 </datalist>
-                                <div class="form-text small"><i class="fa-solid fa-circle-check text-success me-1"></i>Pick any pool sender for parallel campaigns (e.g. <code>contacts@</code>, <code>grow@</code>).</div>
+                                <div class="form-text small" id="sender_email_hint"><i class="fa-solid fa-circle-check text-success me-1"></i>Shows active sender emails configured under the selected domain.</div>
                             </div>
-                            <div class="col-md-4">
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold">From Name <span class="text-danger">*</span></label>
+                                <input type="text" name="from_name" id="from_name" class="form-control" placeholder="Axiora Global" value="<?php echo htmlspecialchars($campaign->from_name ?? ($default_from_name ?? 'Axiora Global')); ?>" required>
+                            </div>
+                            <div class="col-md-6">
                                 <label class="form-label small fw-semibold">Reply-To Email <span class="text-success small fw-medium">(Customer Replies)</span></label>
-                                <input type="email" name="reply_to" class="form-control font-monospace" placeholder="contacts@axioraglobalsolutions.com" value="<?php echo htmlspecialchars(!empty($campaign->reply_to) ? $campaign->reply_to : ($default_reply_to ?? 'contacts@axioraglobalsolutions.com')); ?>">
-                                <div class="form-text small"><i class="fa-solid fa-inbox text-info me-1"></i>Customer replies route directly to your active Zoho inbox.</div>
+                                <input type="email" name="reply_to" id="reply_to" class="form-control font-monospace" placeholder="contacts@axioraglobalsolutions.com" value="<?php echo htmlspecialchars(!empty($campaign->reply_to) ? $campaign->reply_to : ($default_reply_to ?? 'contacts@axioraglobalsolutions.com')); ?>">
+                                <div class="form-text small"><i class="fa-solid fa-inbox text-info me-1"></i>Auto-syncs with selected mail or customize for Zoho replies.</div>
                             </div>
+                            <script>
+                            (function() {
+                                const DOMAIN_SENDER_GROUPS = <?php echo json_encode($domainSenderGroups, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>;
+                                const IS_EDIT_MODE = <?php echo $campaign ? 'true' : 'false'; ?>;
+                                const INITIAL_FROM_EMAIL = <?php echo json_encode($initialFromEmailLower, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>;
+
+                                const domainSelect = document.getElementById('sending_domain_select');
+                                const mailSelect = document.getElementById('sender_email_select');
+                                const fromEmailInput = document.getElementById('from_email');
+                                const fromNameInput = document.getElementById('from_name');
+                                const replyToInput = document.getElementById('reply_to');
+                                const backToListBtn = document.getElementById('btn_back_to_domain_mails');
+                                const emailHint = document.getElementById('sender_email_hint');
+
+                                let userEditedFromName = IS_EDIT_MODE;
+                                let userEditedReplyTo = IS_EDIT_MODE;
+                                if (fromNameInput) {
+                                    fromNameInput.addEventListener('input', function() { userEditedFromName = true; });
+                                }
+                                if (replyToInput) {
+                                    replyToInput.addEventListener('input', function() { userEditedReplyTo = true; });
+                                }
+
+                                function findDomainGroup(domainName) {
+                                    const key = String(domainName || '').trim().toLowerCase();
+                                    return DOMAIN_SENDER_GROUPS.find(g => String(g.domain_name || '').toLowerCase() === key) || null;
+                                }
+
+                                function applySenderMetadata(senderObj, forceSync) {
+                                    if (!senderObj) return;
+                                    if (fromNameInput && senderObj.from_name && (forceSync || !userEditedFromName)) {
+                                        fromNameInput.value = senderObj.from_name;
+                                    }
+                                    if (replyToInput && senderObj.reply_to && (forceSync || !userEditedReplyTo)) {
+                                        replyToInput.value = senderObj.reply_to;
+                                    }
+                                }
+
+                                window.handleSendingDomainChange = function(domainVal, isInitialLoad) {
+                                    if (!mailSelect || !fromEmailInput) return;
+                                    const dom = String(domainVal || '').trim().toLowerCase();
+
+                                    if (dom === '__custom__' || dom === '') {
+                                        mailSelect.classList.add('d-none');
+                                        fromEmailInput.classList.remove('d-none');
+                                        if (backToListBtn) backToListBtn.classList.add('d-none');
+                                        if (emailHint) {
+                                            emailHint.innerHTML = '<i class="fa-solid fa-keyboard text-secondary me-1"></i>Enter any verified AWS SES sender email address manually.';
+                                        }
+                                        return;
+                                    }
+
+                                    const group = findDomainGroup(dom);
+                                    const senders = (group && Array.isArray(group.senders)) ? group.senders : [];
+                                    mailSelect.innerHTML = '';
+
+                                    if (senders.length === 0) {
+                                        mailSelect.classList.add('d-none');
+                                        fromEmailInput.classList.remove('d-none');
+                                        if (backToListBtn) backToListBtn.classList.add('d-none');
+                                        if (!isInitialLoad) {
+                                            const curVal = String(fromEmailInput.value || '').trim().toLowerCase();
+                                            if (!curVal.endsWith('@' + dom)) {
+                                                fromEmailInput.value = 'contacts@' + dom;
+                                            }
+                                        }
+                                        fromEmailInput.placeholder = 'contacts@' + dom;
+                                        if (emailHint) {
+                                            emailHint.innerHTML = '<i class="fa-solid fa-circle-info text-warning me-1"></i>No saved mails for <code>' + dom + '</code> yet. Type an email above or add mails under Domains &amp; DNS.';
+                                        }
+                                        return;
+                                    }
+
+                                    senders.forEach(s => {
+                                        const opt = document.createElement('option');
+                                        opt.value = s.from_email;
+                                        opt.textContent = s.from_email + (s.reply_to ? ' (Reply-To: ' + s.reply_to + ')' : '');
+                                        mailSelect.appendChild(opt);
+                                    });
+
+                                    const customOpt = document.createElement('option');
+                                    customOpt.value = '__custom_for_domain__';
+                                    customOpt.textContent = '+ Enter custom @' + dom + ' email...';
+                                    mailSelect.appendChild(customOpt);
+
+                                    const targetEmail = isInitialLoad ? INITIAL_FROM_EMAIL : String(fromEmailInput.value || '').trim().toLowerCase();
+                                    const matched = senders.find(s => String(s.from_email || '').toLowerCase() === targetEmail);
+
+                                    if (matched) {
+                                        mailSelect.value = matched.from_email;
+                                        mailSelect.classList.remove('d-none');
+                                        fromEmailInput.classList.add('d-none');
+                                        fromEmailInput.value = matched.from_email;
+                                        if (backToListBtn) backToListBtn.classList.add('d-none');
+                                        if (!isInitialLoad) applySenderMetadata(matched, true);
+                                    } else if (isInitialLoad && targetEmail && targetEmail.endsWith('@' + dom)) {
+                                        mailSelect.value = '__custom_for_domain__';
+                                        mailSelect.classList.add('d-none');
+                                        fromEmailInput.classList.remove('d-none');
+                                        if (backToListBtn) backToListBtn.classList.remove('d-none');
+                                    } else {
+                                        const firstSender = senders[0];
+                                        mailSelect.value = firstSender.from_email;
+                                        mailSelect.classList.remove('d-none');
+                                        fromEmailInput.classList.add('d-none');
+                                        fromEmailInput.value = firstSender.from_email;
+                                        if (backToListBtn) backToListBtn.classList.add('d-none');
+                                        if (!isInitialLoad) applySenderMetadata(firstSender, true);
+                                    }
+
+                                    if (emailHint) {
+                                        emailHint.innerHTML = '<i class="fa-solid fa-circle-check text-success me-1"></i>' + senders.length + ' sender mail(s) available under <code>' + dom + '</code>.';
+                                    }
+                                };
+
+                                window.handleSenderEmailSelectChange = function(val) {
+                                    if (!domainSelect || !mailSelect || !fromEmailInput) return;
+                                    const dom = String(domainSelect.value || '').trim().toLowerCase();
+                                    const group = findDomainGroup(dom);
+                                    const senders = (group && Array.isArray(group.senders)) ? group.senders : [];
+
+                                    if (val === '__custom_for_domain__') {
+                                        mailSelect.classList.add('d-none');
+                                        fromEmailInput.classList.remove('d-none');
+                                        if (backToListBtn) backToListBtn.classList.remove('d-none');
+                                        if (!String(fromEmailInput.value || '').trim().toLowerCase().endsWith('@' + dom)) {
+                                            fromEmailInput.value = 'contacts@' + dom;
+                                        }
+                                        fromEmailInput.focus();
+                                        return;
+                                    }
+
+                                    mailSelect.classList.remove('d-none');
+                                    fromEmailInput.classList.add('d-none');
+                                    if (backToListBtn) backToListBtn.classList.add('d-none');
+                                    fromEmailInput.value = val;
+
+                                    const chosen = senders.find(s => String(s.from_email || '').toLowerCase() === String(val || '').toLowerCase());
+                                    applySenderMetadata(chosen, true);
+                                };
+
+                                window.restoreDomainEmailDropdown = function() {
+                                    if (!domainSelect || !mailSelect || !fromEmailInput) return;
+                                    const dom = String(domainSelect.value || '').trim().toLowerCase();
+                                    const group = findDomainGroup(dom);
+                                    const senders = (group && Array.isArray(group.senders)) ? group.senders : [];
+                                    if (senders.length === 0) return;
+
+                                    mailSelect.classList.remove('d-none');
+                                    fromEmailInput.classList.add('d-none');
+                                    if (backToListBtn) backToListBtn.classList.add('d-none');
+                                    mailSelect.value = senders[0].from_email;
+                                    fromEmailInput.value = senders[0].from_email;
+                                    applySenderMetadata(senders[0], true);
+                                };
+
+                                if (domainSelect) {
+                                    handleSendingDomainChange(domainSelect.value, true);
+                                }
+                            })();
+                            </script>
                             <div class="col-md-6">
                                 <label class="form-label small fw-semibold">Preheader Snippet</label>
                                 <input type="text" name="preheader" class="form-control" placeholder="Preview text shown next to subject line in inbox" value="<?php echo htmlspecialchars($campaign->preheader ?? ''); ?>">
@@ -207,27 +442,89 @@
                             </div>
                             <div class="col-12 <?php echo $isRotEnabled ? '' : 'd-none'; ?>" id="sender-pool-selector-box">
                                 <div class="p-3 border rounded bg-light-subtle">
-                                    <div class="small fw-semibold mb-2 text-dark">
-                                        <i class="fa-solid fa-layer-group text-primary me-1"></i>Select Active Pool Senders for Parallel Dispatch (120s per domain):
+                                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                                        <div>
+                                            <div class="small fw-semibold text-dark">
+                                                <i class="fa-solid fa-layer-group text-primary me-1"></i>Select Domains &amp; Sender Emails for Parallel Dispatch (per-domain pacing):
+                                            </div>
+                                            <div class="small text-muted" id="pool-selection-summary">Calculating selected pool senders...</div>
+                                        </div>
+                                        <?php if (!empty($poolSenders)): ?>
+                                            <div class="btn-group btn-group-sm">
+                                                <button type="button" class="btn btn-outline-primary py-0 px-2" onclick="toggleAllPoolSenders(true);">Select All</button>
+                                                <button type="button" class="btn btn-outline-secondary py-0 px-2" onclick="toggleAllPoolSenders(false);">Clear All</button>
+                                            </div>
+                                        <?php endif; ?>
                                     </div>
                                     <?php if (empty($poolSenders)): ?>
-                                        <div class="small text-muted">No active pool senders found. Add multiple verified domains under <a href="index.php?route=email_campaigns/domains">Domains &amp; DNS &rarr; Sender Rotation Pool</a>.</div>
+                                        <div class="small text-muted">No active pool senders found. Add multiple verified domains and mails under <a href="index.php?route=email_campaigns/domains">Domains &amp; DNS &rarr; Sender Rotation Pool</a>.</div>
                                     <?php else: ?>
-                                        <div class="row g-2">
-                                            <?php foreach ($poolSenders as $ps): ?>
-                                                <?php
-                                                    $pe = strtolower(trim((string)$ps->from_email));
-                                                    $isChecked = empty($selectedPoolEmails) || in_array($pe, $selectedPoolEmails, true);
-                                                ?>
-                                                <div class="col-md-6">
-                                                    <label class="d-flex align-items-center gap-2 p-2 bg-white border rounded small mb-0" style="cursor:pointer;">
-                                                        <input class="form-check-input mt-0" type="checkbox" name="sender_pool_emails[]" value="<?php echo htmlspecialchars($pe); ?>" <?php echo $isChecked ? 'checked' : ''; ?>>
-                                                        <span class="font-monospace fw-semibold text-truncate"><?php echo htmlspecialchars($pe); ?></span>
-                                                        <span class="badge bg-secondary-subtle text-secondary ms-auto"><?php echo htmlspecialchars($ps->domain_name); ?></span>
-                                                    </label>
+                                        <?php
+                                            $poolByDomain = [];
+                                            foreach ($poolSenders as $ps) {
+                                                $pe = strtolower(trim((string)$ps->from_email));
+                                                $pDom = strtolower(trim((string)($ps->domain_name ?? '')));
+                                                if ($pDom === '' && strrchr($pe, '@') !== false) {
+                                                    $pDom = strtolower(trim((string)substr(strrchr($pe, '@'), 1)));
+                                                }
+                                                $poolByDomain[$pDom][] = $ps;
+                                            }
+                                            ksort($poolByDomain);
+                                        ?>
+                                        <div class="d-flex flex-column gap-3">
+                                            <?php foreach ($poolByDomain as $pDom => $domSenders): ?>
+                                                <div class="border rounded bg-white p-2">
+                                                    <div class="d-flex justify-content-between align-items-center pb-2 mb-2 border-bottom">
+                                                        <div class="small fw-bold text-primary font-monospace">
+                                                            <i class="fa-solid fa-globe me-1"></i><?php echo htmlspecialchars($pDom); ?>
+                                                            <span class="badge bg-primary-subtle text-primary ms-1"><?php echo count($domSenders); ?> mail(s)</span>
+                                                        </div>
+                                                        <div class="btn-group btn-group-sm">
+                                                            <button type="button" class="btn btn-link btn-sm py-0 px-1 text-decoration-none" onclick="toggleDomainPoolGroup('<?php echo htmlspecialchars($pDom, ENT_QUOTES); ?>', true);">All</button>
+                                                            <button type="button" class="btn btn-link btn-sm py-0 px-1 text-decoration-none text-secondary" onclick="toggleDomainPoolGroup('<?php echo htmlspecialchars($pDom, ENT_QUOTES); ?>', false);">None</button>
+                                                        </div>
+                                                    </div>
+                                                    <div class="row g-2">
+                                                        <?php foreach ($domSenders as $ps): ?>
+                                                            <?php
+                                                                $pe = strtolower(trim((string)$ps->from_email));
+                                                                $isChecked = empty($selectedPoolEmails) || in_array($pe, $selectedPoolEmails, true);
+                                                            ?>
+                                                            <div class="col-md-6">
+                                                                <label class="d-flex align-items-center gap-2 p-2 bg-light-subtle border rounded small mb-0" style="cursor:pointer;">
+                                                                    <input class="form-check-input mt-0 pool-sender-checkbox" type="checkbox" name="sender_pool_emails[]" data-domain="<?php echo htmlspecialchars($pDom); ?>" value="<?php echo htmlspecialchars($pe); ?>" <?php echo $isChecked ? 'checked' : ''; ?> onchange="updatePoolSelectionSummary();">
+                                                                    <span class="font-monospace fw-semibold text-truncate"><?php echo htmlspecialchars($pe); ?></span>
+                                                                </label>
+                                                            </div>
+                                                        <?php endforeach; ?>
+                                                    </div>
                                                 </div>
                                             <?php endforeach; ?>
                                         </div>
+                                        <script>
+                                        function toggleDomainPoolGroup(dom, checked) {
+                                            document.querySelectorAll('.pool-sender-checkbox').forEach(function(cb) {
+                                                if ((cb.getAttribute('data-domain') || '') === dom) {
+                                                    cb.checked = !!checked;
+                                                }
+                                            });
+                                            updatePoolSelectionSummary();
+                                        }
+                                        function toggleAllPoolSenders(checked) {
+                                            document.querySelectorAll('.pool-sender-checkbox').forEach(function(cb) {
+                                                cb.checked = !!checked;
+                                            });
+                                            updatePoolSelectionSummary();
+                                        }
+                                        function updatePoolSelectionSummary() {
+                                            const el = document.getElementById('pool-selection-summary');
+                                            if (!el) return;
+                                            const checked = Array.from(document.querySelectorAll('.pool-sender-checkbox:checked'));
+                                            const domains = new Set(checked.map(cb => cb.getAttribute('data-domain') || ''));
+                                            el.textContent = checked.length + ' mail(s) across ' + domains.size + ' domain(s) selected for rotation';
+                                        }
+                                        updatePoolSelectionSummary();
+                                        </script>
                                     <?php endif; ?>
                                 </div>
                             </div>

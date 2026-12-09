@@ -862,6 +862,7 @@ class EmailCampaignsController extends Controller {
             'active_tab' => 'email_campaigns_domains',
             'domains' => $domains,
             'sender_pool' => $senderPool,
+            'domain_sender_map' => $this->domainModel->getDomainsWithSenders(false),
             'domain_telemetry' => $domainTelemetry,
             'sender_telemetry' => $senderTelemetry,
             'ses_quota' => $sesQuota
@@ -877,25 +878,47 @@ class EmailCampaignsController extends Controller {
         }
         $this->validateCsrf();
 
-        $fromEmail = trim($_POST['from_email'] ?? '');
-        $fromName  = trim($_POST['from_name'] ?? 'Axiora Global Solutions');
-        $replyTo   = trim($_POST['reply_to'] ?? '');
-        $capOverride = !empty($_POST['daily_cap_override']) ? (int)$_POST['daily_cap_override'] : null;
-        $categoryScope = trim($_POST['category_scope'] ?? 'marketing_optin');
-        $configSet = trim($_POST['ses_configuration_set'] ?? '');
+        $fromEmailRaw  = trim((string)($_POST['from_email'] ?? ''));
+        $selectedDomain = strtolower(trim((string)($_POST['domain_name'] ?? '')));
+        $fromName      = trim((string)($_POST['from_name'] ?? 'Axiora Global Solutions'));
+        $replyTo       = trim((string)($_POST['reply_to'] ?? ''));
+        $capOverride   = !empty($_POST['daily_cap_override']) ? (int)$_POST['daily_cap_override'] : null;
+        $categoryScope = trim((string)($_POST['category_scope'] ?? 'marketing_optin'));
+        $configSet     = trim((string)($_POST['ses_configuration_set'] ?? ''));
 
-        try {
-            $this->domainModel->addPoolSender(
-                $fromEmail,
-                $fromName,
-                $replyTo,
-                $capOverride,
-                $categoryScope,
-                $configSet !== '' ? $configSet : null
-            );
-            $_SESSION['flash_success'] = "Added '{$fromEmail}' ({$categoryScope}) to the Multi-Domain Sender Rotation Pool.";
-        } catch (Throwable $e) {
-            $_SESSION['flash_error'] = 'Could not add pool sender: ' . $e->getMessage();
+        $candidates = CampaignDomain::parsePoolEmailCandidates($fromEmailRaw, $selectedDomain);
+        if (empty($candidates)) {
+            $candidates = [$fromEmailRaw];
+        }
+
+        $added = [];
+        $errors = [];
+        foreach ($candidates as $candidateEmail) {
+            try {
+                $this->domainModel->addPoolSender(
+                    $candidateEmail,
+                    $fromName,
+                    $replyTo,
+                    $capOverride,
+                    $categoryScope,
+                    $configSet !== '' ? $configSet : null
+                );
+                $added[] = $candidateEmail;
+            } catch (Throwable $e) {
+                $errors[] = $e->getMessage();
+            }
+        }
+
+        if (!empty($added)) {
+            $msg = count($added) === 1
+                ? "Added '{$added[0]}' ({$categoryScope}) to the Multi-Domain Sender Rotation Pool."
+                : 'Added ' . count($added) . ' sender email(s) (' . implode(', ', $added) . ') to the Rotation Pool.';
+            if (!empty($errors)) {
+                $msg .= ' Skipped ' . count($errors) . ': ' . implode('; ', $errors);
+            }
+            $_SESSION['flash_success'] = $msg;
+        } else {
+            $_SESSION['flash_error'] = 'Could not add pool sender: ' . implode('; ', $errors);
         }
         $this->redirect('index.php?route=email_campaigns/domains');
     }
@@ -1447,6 +1470,8 @@ class EmailCampaignsController extends Controller {
         $defaultReplyTo = !empty($mConfig['reply_to']) ? $mConfig['reply_to'] : (!empty($cConfig['from_address']) ? $cConfig['from_address'] : 'contacts@axioraglobalsolutions.com');
 
         $senderPool = $this->domainModel->getSenderPool(true);
+        $domains = $this->domainModel->getAllDomains();
+        $domainSenderMap = $this->domainModel->getDomainsWithSenders(true);
 
         $data = [
             'title' => 'Create Email Campaign | Raptor CRM',
@@ -1456,7 +1481,9 @@ class EmailCampaignsController extends Controller {
             'templates' => $templates,
             'merge_tags' => CampaignTemplate::MERGE_TAGS,
             'campaign' => null,
+            'domains' => $domains,
             'sender_pool' => $senderPool,
+            'domain_sender_map' => $domainSenderMap,
             'default_from_email' => $defaultFromEmail,
             'default_from_name' => $defaultFromName,
             'default_reply_to' => $defaultReplyTo
@@ -1479,6 +1506,8 @@ class EmailCampaignsController extends Controller {
         $segments = $this->segmentModel->getAllSegments();
         $templates = $this->templateModel->getAllTemplates();
         $senderPool = $this->domainModel->getSenderPool(true);
+        $domains = $this->domainModel->getAllDomains();
+        $domainSenderMap = $this->domainModel->getDomainsWithSenders(true);
 
         $data = [
             'title' => 'Edit Campaign: ' . htmlspecialchars($campaign->name) . ' | Raptor CRM',
@@ -1488,7 +1517,9 @@ class EmailCampaignsController extends Controller {
             'templates' => $templates,
             'merge_tags' => CampaignTemplate::MERGE_TAGS,
             'campaign' => $campaign,
-            'sender_pool' => $senderPool
+            'domains' => $domains,
+            'sender_pool' => $senderPool,
+            'domain_sender_map' => $domainSenderMap
         ];
 
         $this->viewWithLayout('email_campaigns/campaigns/create', 'main', $data);
