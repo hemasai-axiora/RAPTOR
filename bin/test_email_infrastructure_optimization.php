@@ -2678,10 +2678,18 @@ assertOpt(
     && strpos($campHtml, 'multi-a.test (2 mails)') !== false
     && strpos($campHtml, 'multi-b.test (2 mails)') !== false
     && strpos($campHtml, 'toggleDomainPoolGroup') !== false
+    && strpos($campHtml, 'id="campaign-flow-stepper"') !== false
+    && strpos($campHtml, 'id="step-card-1"') !== false
+    && strpos($campHtml, 'id="step-card-2"') !== false
+    && strpos($campHtml, 'id="step-card-3"') !== false
+    && strpos($campHtml, 'id="step-card-4"') !== false
+    && strpos($campHtml, 'id="step-card-5"') !== false
+    && strpos($campHtml, 'id="sidebar-flow-summary"') !== false
+    && strpos($campHtml, 'setCampaignFlowMode') !== false
     && strpos($domHtml, 'id="poolDomainFilter"') !== false
     && strpos($domHtml, 'id="pool_add_domain_select"') !== false
     && strpos($domHtml, 'openAddPoolSenderForDomain(\'multi-a.test\')') !== false,
-    'Campaign builder and Domains views render cascading Domain->Mail selectors and multi-mail addition modal cleanly'
+    'Campaign builder and Domains views render 5-step flow, cascading Domain->Mail selectors, and multi-mail addition modal cleanly'
 );
 
 echo "\n====================================================================\n";

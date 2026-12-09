@@ -34,22 +34,55 @@
             <input type="hidden" name="campaign_id" value="<?php echo $campaign->campaign_id; ?>">
         <?php endif; ?>
 
+        <div class="card border-0 shadow-sm mb-4" id="campaign-flow-stepper">
+            <div class="card-body py-2 px-3">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <div class="d-flex flex-wrap align-items-center gap-1 flex-grow-1" id="flow-step-pills">
+                        <button type="button" class="btn btn-sm btn-primary rounded-pill px-3 flow-step-btn" data-step="1" onclick="jumpToCampaignStep(1);">
+                            <span class="flow-step-badge me-1">1</span>Basics &amp; Audience
+                        </button>
+                        <i class="fa-solid fa-chevron-right text-muted small d-none d-md-inline"></i>
+                        <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 flow-step-btn" data-step="2" onclick="jumpToCampaignStep(2);">
+                            <span class="flow-step-badge me-1">2</span>Domain &amp; Mail
+                        </button>
+                        <i class="fa-solid fa-chevron-right text-muted small d-none d-md-inline"></i>
+                        <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 flow-step-btn" data-step="3" onclick="jumpToCampaignStep(3);">
+                            <span class="flow-step-badge me-1">3</span>Subject &amp; Preheader
+                        </button>
+                        <i class="fa-solid fa-chevron-right text-muted small d-none d-md-inline"></i>
+                        <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 flow-step-btn" data-step="4" onclick="jumpToCampaignStep(4);">
+                            <span class="flow-step-badge me-1">4</span>Template &amp; Content
+                        </button>
+                        <i class="fa-solid fa-chevron-right text-muted small d-none d-md-inline"></i>
+                        <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 flow-step-btn" data-step="5" onclick="jumpToCampaignStep(5);">
+                            <span class="flow-step-badge me-1">5</span>Delivery &amp; Limits
+                        </button>
+                    </div>
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Builder View Mode">
+                        <button type="button" class="btn btn-outline-primary active" id="btn-mode-all-steps" onclick="setCampaignFlowMode('all');">All Steps</button>
+                        <button type="button" class="btn btn-outline-primary" id="btn-mode-guided" onclick="setCampaignFlowMode('guided');">Step-by-Step</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <div class="row g-4">
-            <!-- Left 8 Cols: Setup, Audience, Content -->
+            <!-- Left 8 Cols: Clear 5-Step Flow -->
             <div class="col-lg-8">
-                <!-- 1. Campaign Identity & Senders -->
-                <div class="card border-0 shadow-sm mb-4">
-                    <div class="card-header bg-white py-3">
-                        <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-id-badge me-2"></i>1. Campaign Details & Sender Info</h6>
+                <!-- STEP 1: Campaign Basics & Target Audience -->
+                <div class="card border-0 shadow-sm mb-4 campaign-step-card" id="step-card-1" data-step="1">
+                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                        <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-users-viewfinder me-2"></i>1. Campaign Basics &amp; Audience</h6>
+                        <span class="badge bg-light text-secondary border">Step 1 of 5</span>
                     </div>
                     <div class="card-body">
                         <div class="row g-3">
                             <div class="col-md-5">
-                                <label class="form-label small fw-semibold">Internal Campaign Name <span class="text-danger">*</span></label>
-                                <input type="text" name="name" class="form-control" placeholder="e.g. Q4 Product Release Announcement" value="<?php echo htmlspecialchars($campaign->name ?? ''); ?>" required>
+                                <label class="form-label small fw-semibold" for="campaign_name">Internal Campaign Name <span class="text-danger">*</span></label>
+                                <input type="text" name="name" id="campaign_name" class="form-control" placeholder="e.g. Q4 Product Release Announcement" value="<?php echo htmlspecialchars($campaign->name ?? ''); ?>" required>
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label small fw-semibold">Campaign Category (Compliance Lane) <span class="text-danger">*</span></label>
+                                <label class="form-label small fw-semibold" for="campaign_category">Campaign Category (Compliance Lane) <span class="text-danger">*</span></label>
                                 <?php $curCat = $campaign->campaign_category ?? 'marketing_optin'; ?>
                                 <select name="campaign_category" id="campaign_category" class="form-select" onchange="syncCategoryPacingGuardrails(this.value);">
                                     <option value="marketing_optin" <?php echo $curCat === 'marketing_optin' ? 'selected' : ''; ?>>Permission-Based Marketing (Opt-In)</option>
@@ -58,20 +91,55 @@
                                 </select>
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label small fw-semibold">Communication Intent <span class="badge bg-secondary-subtle text-secondary">Guidance Only</span></label>
+                                <label class="form-label small fw-semibold" for="communication_intent">Communication Intent <span class="badge bg-secondary-subtle text-secondary">Guidance</span></label>
                                 <select name="communication_intent" class="form-select" id="communication_intent">
                                     <option value="promotional" <?php echo (($campaign->communication_intent ?? 'promotional') === 'promotional') ? 'selected' : ''; ?>>Promotional / Marketing</option>
                                     <option value="personal_style" <?php echo (($campaign->communication_intent ?? '') === 'personal_style') ? 'selected' : ''; ?>>Personal-Style Correspondence</option>
                                     <option value="operational" <?php echo (($campaign->communication_intent ?? '') === 'operational') ? 'selected' : ''; ?>>Operational / Transactional</option>
                                 </select>
                             </div>
-                            <div class="col-12">
-                                <div class="p-2 bg-light rounded small text-muted border-start border-3 border-info">
-                                    <i class="fa-solid fa-circle-info text-info me-1"></i>
-                                    <strong>Intent Guidance:</strong> Communication intent guides preflight rule checklists (D-001–D-020).
-                                    Observed results are sample-specific; inbox tab and spam-folder placement are not guaranteed by any email sender.
-                                </div>
+
+                            <div class="col-12"><hr class="my-1 text-muted opacity-25"></div>
+
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold" for="audience_list">Select Subscriber List</label>
+                                <select name="list_id" id="audience_list" class="form-select">
+                                    <option value="">-- None / Use Dynamic Segment --</option>
+                                    <option value="-1" data-count="-1" <?php echo (($campaign->list_id ?? 0) == -1) ? 'selected' : ''; ?>>★ All Active Subscribers (Broadcast to All Contacts)</option>
+                                    <?php foreach ($lists as $l): ?>
+                                        <option value="<?php echo $l->list_id; ?>" data-count="<?php echo (int)$l->active_subscribers; ?>" <?php echo (($campaign->list_id ?? 0) == $l->list_id) ? 'selected' : ''; ?>>
+                                            <?php echo htmlspecialchars($l->name); ?> (<?php echo number_format($l->active_subscribers); ?> subscribers)
+                                        </option>
+                                    <?php endforeach; ?>
+                                </select>
                             </div>
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold" for="audience_segment">Or Select Dynamic Segment</label>
+                                <select name="segment_id" id="audience_segment" class="form-select">
+                                    <option value="">-- None / Use List --</option>
+                                    <?php foreach ($segments as $s): ?>
+                                        <option value="<?php echo $s->segment_id; ?>" <?php echo (($campaign->segment_id ?? 0) == $s->segment_id) ? 'selected' : ''; ?>>
+                                            <?php echo htmlspecialchars($s->name); ?>
+                                        </option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                            <div class="col-12" id="audience-reach-hint"></div>
+                        </div>
+                        <div class="guided-step-nav d-none justify-content-end mt-3 pt-2 border-top">
+                            <button type="button" class="btn btn-primary btn-sm px-3" onclick="jumpToCampaignStep(2);">Next: Domain &amp; Sender Mail <i class="fa-solid fa-arrow-right ms-1"></i></button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- STEP 2: Sending Domain & Sender Mail Setup -->
+                <div class="card border-0 shadow-sm mb-4 campaign-step-card" id="step-card-2" data-step="2">
+                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                        <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-globe me-2"></i>2. Sending Domain &amp; Mail Selection</h6>
+                        <span class="badge bg-light text-secondary border">Step 2 of 5</span>
+                    </div>
+                    <div class="card-body">
+                        <div class="row g-3">
                             <?php
                                 $initialFromEmail = (!empty($campaign->from_email) && $campaign->from_email !== 'noreply@axiora.in')
                                     ? trim((string)$campaign->from_email)
@@ -326,68 +394,6 @@
                                 }
                             })();
                             </script>
-                            <div class="col-md-6">
-                                <label class="form-label small fw-semibold">Preheader Snippet</label>
-                                <input type="text" name="preheader" class="form-control" placeholder="Preview text shown next to subject line in inbox" value="<?php echo htmlspecialchars($campaign->preheader ?? ''); ?>">
-                            </div>
-                            <!-- Deliverability Guardrails: Warm-Up & Anti-Bulk Pacing -->
-                            <div class="col-md-4">
-                                <label class="form-label small fw-semibold">
-                                    <i class="fa-solid fa-stopwatch text-warning me-1"></i>Dispatch Pacing (Per-Domain Gap)
-                                </label>
-                                <?php $minPacingUi = (($campaign->campaign_category ?? 'marketing_optin') === 'cold_outreach') ? 120 : 15; ?>
-                                <div class="input-group">
-                                    <input type="number" min="<?php echo $minPacingUi; ?>" step="5" name="send_interval_seconds" id="send_interval_seconds" class="form-control font-monospace" value="<?php echo htmlspecialchars($campaign->send_interval_seconds ?? '120'); ?>" required>
-                                    <span class="input-group-text bg-light text-muted small">Sec</span>
-                                </div>
-                                <div class="form-text small text-muted" id="pacing-hint-text"><i class="fa-solid fa-shield-halved text-success me-1"></i>Opt-in min 15s/domain; Cold B2B strictly &ge;120s/domain.</div>
-                            </div>
-                            <div class="col-md-4">
-                                <label class="form-label small fw-semibold">Daily Campaign Send Limit</label>
-                                <input type="number" min="10" max="50000" name="daily_send_limit" class="form-control font-monospace" placeholder="Auto (Warmup / Pool Cap)" value="<?php echo htmlspecialchars((string)($campaign->daily_send_limit ?? '')); ?>">
-                                <div class="form-text small text-muted">Caps dispatches per 24h window.</div>
-                            </div>
-                            <div class="col-md-2">
-                                <label class="form-label small fw-semibold">Max Bounce %</label>
-                                <input type="number" step="0.1" min="0.5" max="10" name="bounce_pause_threshold" class="form-control font-monospace" value="<?php echo htmlspecialchars((string)($campaign->bounce_pause_threshold ?? '2.0')); ?>">
-                            </div>
-                            <div class="col-md-2">
-                                <label class="form-label small fw-semibold">Max Complaint %</label>
-                                <input type="number" step="0.01" min="0.02" max="1" name="complaint_pause_threshold" class="form-control font-monospace" value="<?php echo htmlspecialchars((string)($campaign->complaint_pause_threshold ?? '0.10')); ?>">
-                            </div>
-                            <script>
-                            function syncCategoryPacingGuardrails(cat) {
-                                var inp = document.getElementById('send_interval_seconds');
-                                var hint = document.getElementById('pacing-hint-text');
-                                if (!inp) return;
-                                if (cat === 'cold_outreach') {
-                                    inp.min = '120';
-                                    if (parseInt(inp.value || '0', 10) < 120) inp.value = '120';
-                                    if (hint) hint.innerHTML = '<i class="fa-solid fa-shield-halved text-warning me-1"></i>Cold B2B strictly enforces >= 120s per domain.';
-                                } else if (cat === 'transactional') {
-                                    inp.min = '0';
-                                    if (hint) hint.innerHTML = '<i class="fa-solid fa-bolt text-info me-1"></i>Transactional lane dispatches immediately via isolated queue.';
-                                } else {
-                                    inp.min = '15';
-                                    if (parseInt(inp.value || '0', 10) < 15) inp.value = '15';
-                                    if (hint) hint.innerHTML = '<i class="fa-solid fa-shield-halved text-success me-1"></i>Opt-in min 15s per domain (configurable across warmed domains).';
-                                }
-                            }
-                            </script>
-                            <div class="col-md-6">
-                                <label class="form-label small fw-semibold">
-                                    <i class="fa-solid fa-temperature-arrow-up text-info me-1"></i>Email Warmup Option
-                                </label>
-                                <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light">
-                                    <div>
-                                        <div class="fw-semibold small">Enforce Warm-Up Schedule</div>
-                                        <div class="text-muted" style="font-size:0.75rem;">Daily stage caps (50/day up to 10k/day) protect domain sender reputation.</div>
-                                    </div>
-                                    <div class="form-check form-switch mb-0">
-                                        <input class="form-check-input" type="checkbox" name="is_warmup_enabled" id="is_warmup_enabled" value="1" <?php echo (!isset($campaign->is_warmup_enabled) || (int)$campaign->is_warmup_enabled === 1) ? 'checked' : ''; ?>>
-                                    </div>
-                                </div>
-                            </div>
                             <!-- Multi-Domain Sender Rotation Pool -->
                             <?php
                                 $poolSenders = $sender_pool ?? [];
@@ -400,43 +406,16 @@
                                     }
                                 }
                             ?>
-                            <div class="col-md-6">
-                                <label class="form-label small fw-semibold">
-                                    <i class="fa-solid fa-arrows-rotate text-primary me-1"></i>Multi-Domain Sender Rotation
-                                </label>
+                            <div class="col-12">
                                 <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light">
                                     <div>
-                                        <div class="fw-semibold small">Rotate Pool &amp; Parallel Pacing</div>
+                                        <div class="fw-semibold small"><i class="fa-solid fa-arrows-rotate text-primary me-1"></i>Multi-Domain Sender Rotation (Optional Parallel Dispatch)</div>
                                         <div class="text-muted" style="font-size:0.75rem;">
-                                            <?php echo count($poolSenders); ?> active sender(s) available &bull; <a href="index.php?route=email_campaigns/domains" target="_blank">Manage Pool</a>
+                                            Rotate sends across multiple emails &amp; domains automatically (<?php echo count($poolSenders); ?> active sender(s) available &bull; <a href="index.php?route=email_campaigns/domains" target="_blank">Manage Pool</a>)
                                         </div>
                                     </div>
                                     <div class="form-check form-switch mb-0">
                                         <input class="form-check-input" type="checkbox" name="use_domain_rotation" id="use_domain_rotation" value="1" <?php echo $isRotEnabled ? 'checked' : ''; ?> onchange="document.getElementById('sender-pool-selector-box').classList.toggle('d-none', !this.checked);">
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="col-md-6">
-                                <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light">
-                                    <div>
-                                        <div class="fw-semibold small"><i class="fa-solid fa-eye text-success me-1"></i>Track Email Opens</div>
-                                        <div class="text-muted" style="font-size:0.75rem;">Updates Opens count in dashboard when recipient loads email.</div>
-                                    </div>
-                                    <div class="form-check form-switch mb-0">
-                                        <input type="hidden" name="track_opens" value="0">
-                                        <input class="form-check-input" type="checkbox" name="track_opens" id="track_opens" value="1" <?php echo (!isset($campaign->track_opens) || (int)$campaign->track_opens === 1) ? 'checked' : ''; ?>>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="col-md-6">
-                                <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light">
-                                    <div>
-                                        <div class="fw-semibold small"><i class="fa-solid fa-arrow-pointer text-info me-1"></i>Track Link Clicks</div>
-                                        <div class="text-muted" style="font-size:0.75rem;">Updates Clicks count in dashboard when recipient clicks links.</div>
-                                    </div>
-                                    <div class="form-check form-switch mb-0">
-                                        <input type="hidden" name="track_clicks" value="0">
-                                        <input class="form-check-input" type="checkbox" name="track_clicks" id="track_clicks" value="1" <?php echo (!isset($campaign->track_clicks) || (int)$campaign->track_clicks === 1) ? 'checked' : ''; ?>>
                                     </div>
                                 </div>
                             </div>
@@ -529,27 +508,34 @@
                                 </div>
                             </div>
                         </div>
+                        <div class="guided-step-nav d-none justify-content-between mt-3 pt-2 border-top">
+                            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="jumpToCampaignStep(1);"><i class="fa-solid fa-arrow-left me-1"></i>Back: Basics &amp; Audience</button>
+                            <button type="button" class="btn btn-primary btn-sm px-3" onclick="jumpToCampaignStep(3);">Next: Subject &amp; Preheader <i class="fa-solid fa-arrow-right ms-1"></i></button>
+                        </div>
                     </div>
                 </div>
 
-                <!-- 2. Subject Line & Optional A/B Split Testing -->
-                <div class="card border-0 shadow-sm mb-4">
+                <!-- STEP 3: Subject Line, Preheader & Optional A/B Testing -->
+                <div class="card border-0 shadow-sm mb-4 campaign-step-card" id="step-card-3" data-step="3">
                     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <div class="d-flex align-items-center gap-2">
-                            <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-flask-vial me-2"></i>2. Subject Line & A/B Testing</h6>
+                            <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-heading me-2"></i>3. Subject Line &amp; Preheader</h6>
                             <button type="button" class="btn btn-outline-primary btn-sm py-1 px-2" id="btn-open-ai-subject" data-bs-toggle="modal" data-bs-target="#aiSubjectModal">
                                 <i class="fa-solid fa-wand-magic-sparkles text-primary me-1"></i>AI Subject Copilot
                             </button>
                         </div>
-                        <div class="form-check form-switch mb-0">
-                            <input class="form-check-input" type="checkbox" id="ab_toggle" <?php echo (!empty($campaign->subject_b)) ? 'checked' : ''; ?>>
-                            <label class="form-check-label small fw-semibold" for="ab_toggle">Enable A/B Subject Test</label>
+                        <div class="d-flex align-items-center gap-3">
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input" type="checkbox" id="ab_toggle" <?php echo (!empty($campaign->subject_b)) ? 'checked' : ''; ?>>
+                                <label class="form-check-label small fw-semibold" for="ab_toggle">A/B Test</label>
+                            </div>
+                            <span class="badge bg-light text-secondary border">Step 3 of 5</span>
                         </div>
                     </div>
                     <div class="card-body">
                         <div class="mb-3">
                             <div class="d-flex justify-content-between align-items-center mb-1">
-                                <label class="form-label small fw-semibold mb-0">Subject Line (Variant A) <span class="text-danger">*</span></label>
+                                <label class="form-label small fw-semibold mb-0" for="subject_a">Subject Line (Variant A) <span class="text-danger">*</span></label>
                                 <span class="badge bg-secondary-subtle text-secondary small" id="subject-char-count">0 / 55 chars</span>
                             </div>
                             <div class="input-group">
@@ -562,6 +548,11 @@
                                 <div class="form-text small mb-0">Recommended: 30–55 chars. Avoid ALL-CAPS and spam triggers like "FREE", "GUARANTEED".</div>
                                 <div id="subject-spam-indicator" class="small"></div>
                             </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="preheader_input">Preheader Snippet <span class="text-muted fw-normal">(Optional inbox preview text)</span></label>
+                            <input type="text" name="preheader" id="preheader_input" class="form-control" placeholder="Preview text shown next to subject line in inbox" value="<?php echo htmlspecialchars($campaign->preheader ?? ''); ?>">
                         </div>
 
                         <!-- A/B Test Container -->
@@ -590,45 +581,15 @@
                                 </div>
                             </div>
                         </div>
-                    </div>
-                </div>
-
-                <!-- 3. Target Audience -->
-                <div class="card border-0 shadow-sm mb-4">
-                    <div class="card-header bg-white py-3">
-                        <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-users-viewfinder me-2"></i>3. Target Audience Selection</h6>
-                    </div>
-                    <div class="card-body">
-                        <div class="row g-3">
-                            <div class="col-md-6">
-                                <label class="form-label small fw-semibold">Select Subscriber List</label>
-                                <select name="list_id" id="audience_list" class="form-select">
-                                    <option value="">-- None / Use Dynamic Segment --</option>
-                                    <option value="-1" data-count="-1" <?php echo (($campaign->list_id ?? 0) == -1) ? 'selected' : ''; ?>>★ All Active Subscribers (Broadcast to All Contacts)</option>
-                                    <?php foreach ($lists as $l): ?>
-                                        <option value="<?php echo $l->list_id; ?>" data-count="<?php echo (int)$l->active_subscribers; ?>" <?php echo (($campaign->list_id ?? 0) == $l->list_id) ? 'selected' : ''; ?>>
-                                            <?php echo htmlspecialchars($l->name); ?> (<?php echo number_format($l->active_subscribers); ?> subscribers)
-                                        </option>
-                                    <?php endforeach; ?>
-                                </select>
-                            </div>
-                            <div class="col-md-6">
-                                <label class="form-label small fw-semibold">Or Select Dynamic Segment</label>
-                                <select name="segment_id" id="audience_segment" class="form-select">
-                                    <option value="">-- None / Use List --</option>
-                                    <?php foreach ($segments as $s): ?>
-                                        <option value="<?php echo $s->segment_id; ?>" <?php echo (($campaign->segment_id ?? 0) == $s->segment_id) ? 'selected' : ''; ?>>
-                                            <?php echo htmlspecialchars($s->name); ?>
-                                        </option>
-                                    <?php endforeach; ?>
-                                </select>
-                            </div>
-                            <div class="col-12" id="audience-reach-hint"></div>
+                        <div class="guided-step-nav d-none justify-content-between mt-3 pt-2 border-top">
+                            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="jumpToCampaignStep(2);"><i class="fa-solid fa-arrow-left me-1"></i>Back: Domain &amp; Mail</button>
+                            <button type="button" class="btn btn-primary btn-sm px-3" onclick="jumpToCampaignStep(4);">Next: Template &amp; Content <i class="fa-solid fa-arrow-right ms-1"></i></button>
                         </div>
                     </div>
                 </div>
 
-                <!-- 4. Template & Content Editor -->
+                <!-- STEP 4: Template & Content Editor (Untouched Editor & Template Loader) -->
+                <div class="campaign-step-card" id="step-card-4" data-step="4">
                 <div class="card border-0 shadow-sm mb-4" id="email-editor-card">
                     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-envelope-open-text me-2"></i>4. Email Content & Design</h6>
@@ -825,11 +786,131 @@
                             </div>
                         </div>
                     </div><!-- /.card-body -->
+                    <div class="guided-step-nav d-none justify-content-between px-3 pb-3 pt-2 border-top bg-white">
+                        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="jumpToCampaignStep(3);"><i class="fa-solid fa-arrow-left me-1"></i>Back: Subject &amp; Preheader</button>
+                        <button type="button" class="btn btn-primary btn-sm px-3" onclick="jumpToCampaignStep(5);">Next: Delivery &amp; Limits <i class="fa-solid fa-arrow-right ms-1"></i></button>
+                    </div>
                 </div><!-- /#email-editor-card -->
+                </div><!-- /#step-card-4 -->
+
+                <!-- STEP 5: Delivery Pacing, Tracking & Safety Limits -->
+                <div class="card border-0 shadow-sm mb-4 campaign-step-card" id="step-card-5" data-step="5">
+                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <div>
+                            <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-sliders me-2"></i>5. Delivery Pacing, Tracking &amp; Safety Limits</h6>
+                            <div class="small text-muted mt-1" id="delivery-settings-summary-text">120s per-domain gap &bull; Warm-Up ON &bull; Opens &amp; Clicks Tracked</div>
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <button type="button" class="btn btn-outline-secondary btn-sm" id="btn-toggle-delivery-settings" onclick="toggleDeliverySettingsBody();">
+                                <i class="fa-solid fa-chevron-down me-1"></i>Customize
+                            </button>
+                            <span class="badge bg-light text-secondary border">Step 5 of 5</span>
+                        </div>
+                    </div>
+                    <div class="card-body d-none" id="delivery-settings-body">
+                        <div class="row g-3">
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold">
+                                    <i class="fa-solid fa-stopwatch text-warning me-1"></i>Dispatch Pacing (Per-Domain Gap)
+                                </label>
+                                <?php $minPacingUi = (($campaign->campaign_category ?? 'marketing_optin') === 'cold_outreach') ? 120 : 15; ?>
+                                <div class="input-group">
+                                    <input type="number" min="<?php echo $minPacingUi; ?>" step="5" name="send_interval_seconds" id="send_interval_seconds" class="form-control font-monospace" value="<?php echo htmlspecialchars($campaign->send_interval_seconds ?? '120'); ?>" required>
+                                    <span class="input-group-text bg-light text-muted small">Sec</span>
+                                </div>
+                                <div class="form-text small text-muted" id="pacing-hint-text"><i class="fa-solid fa-shield-halved text-success me-1"></i>Opt-in min 15s/domain; Cold B2B strictly &ge;120s/domain.</div>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold">Daily Campaign Send Limit</label>
+                                <input type="number" min="10" max="50000" name="daily_send_limit" id="daily_send_limit" class="form-control font-monospace" placeholder="Auto (Warmup / Pool Cap)" value="<?php echo htmlspecialchars((string)($campaign->daily_send_limit ?? '')); ?>">
+                                <div class="form-text small text-muted">Caps dispatches per 24h window.</div>
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label small fw-semibold">Max Bounce %</label>
+                                <input type="number" step="0.1" min="0.5" max="10" name="bounce_pause_threshold" class="form-control font-monospace" value="<?php echo htmlspecialchars((string)($campaign->bounce_pause_threshold ?? '2.0')); ?>">
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label small fw-semibold">Max Complaint %</label>
+                                <input type="number" step="0.01" min="0.02" max="1" name="complaint_pause_threshold" class="form-control font-monospace" value="<?php echo htmlspecialchars((string)($campaign->complaint_pause_threshold ?? '0.10')); ?>">
+                            </div>
+                            <div class="col-md-4">
+                                <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light h-100">
+                                    <div>
+                                        <div class="fw-semibold small"><i class="fa-solid fa-temperature-arrow-up text-info me-1"></i>Warm-Up Schedule</div>
+                                        <div class="text-muted" style="font-size:0.72rem;">Progressive daily caps (50–10k/day).</div>
+                                    </div>
+                                    <div class="form-check form-switch mb-0">
+                                        <input class="form-check-input" type="checkbox" name="is_warmup_enabled" id="is_warmup_enabled" value="1" <?php echo (!isset($campaign->is_warmup_enabled) || (int)$campaign->is_warmup_enabled === 1) ? 'checked' : ''; ?>>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light h-100">
+                                    <div>
+                                        <div class="fw-semibold small"><i class="fa-solid fa-eye text-success me-1"></i>Track Email Opens</div>
+                                        <div class="text-muted" style="font-size:0.72rem;">Updates Opens metric automatically.</div>
+                                    </div>
+                                    <div class="form-check form-switch mb-0">
+                                        <input type="hidden" name="track_opens" value="0">
+                                        <input class="form-check-input" type="checkbox" name="track_opens" id="track_opens" value="1" <?php echo (!isset($campaign->track_opens) || (int)$campaign->track_opens === 1) ? 'checked' : ''; ?>>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light h-100">
+                                    <div>
+                                        <div class="fw-semibold small"><i class="fa-solid fa-arrow-pointer text-info me-1"></i>Track Link Clicks</div>
+                                        <div class="text-muted" style="font-size:0.72rem;">Updates Clicks metric automatically.</div>
+                                    </div>
+                                    <div class="form-check form-switch mb-0">
+                                        <input type="hidden" name="track_clicks" value="0">
+                                        <input class="form-check-input" type="checkbox" name="track_clicks" id="track_clicks" value="1" <?php echo (!isset($campaign->track_clicks) || (int)$campaign->track_clicks === 1) ? 'checked' : ''; ?>>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <script>
+                        function syncCategoryPacingGuardrails(cat) {
+                            var inp = document.getElementById('send_interval_seconds');
+                            var hint = document.getElementById('pacing-hint-text');
+                            if (!inp) return;
+                            if (cat === 'cold_outreach') {
+                                inp.min = '120';
+                                if (parseInt(inp.value || '0', 10) < 120) inp.value = '120';
+                                if (hint) hint.innerHTML = '<i class="fa-solid fa-shield-halved text-warning me-1"></i>Cold B2B strictly enforces >= 120s per domain.';
+                            } else if (cat === 'transactional') {
+                                inp.min = '0';
+                                if (hint) hint.innerHTML = '<i class="fa-solid fa-bolt text-info me-1"></i>Transactional lane dispatches immediately via isolated queue.';
+                            } else {
+                                inp.min = '15';
+                                if (parseInt(inp.value || '0', 10) < 15) inp.value = '15';
+                                if (hint) hint.innerHTML = '<i class="fa-solid fa-shield-halved text-success me-1"></i>Opt-in min 15s per domain (configurable across warmed domains).';
+                            }
+                            if (typeof updateCampaignFlowUI === 'function') updateCampaignFlowUI();
+                        }
+                        function toggleDeliverySettingsBody(forceOpen) {
+                            var body = document.getElementById('delivery-settings-body');
+                            var btn = document.getElementById('btn-toggle-delivery-settings');
+                            if (!body) return;
+                            var shouldOpen = (typeof forceOpen === 'boolean') ? forceOpen : body.classList.contains('d-none');
+                            body.classList.toggle('d-none', !shouldOpen);
+                            if (btn) {
+                                btn.innerHTML = shouldOpen
+                                    ? '<i class="fa-solid fa-chevron-up me-1"></i>Hide'
+                                    : '<i class="fa-solid fa-chevron-down me-1"></i>Customize';
+                            }
+                        }
+                        </script>
+                        <div class="guided-step-nav d-none justify-content-start mt-3 pt-2 border-top">
+                            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="jumpToCampaignStep(4);"><i class="fa-solid fa-arrow-left me-1"></i>Back: Template &amp; Content</button>
+                        </div>
+                    </div>
+                </div>
             </div>
 
-            <!-- Right 4 Cols: Live Preview & Deliverability Health Meter Action Center -->
+            <!-- Right 4 Cols: Sticky Readiness Summary, Deliverability & Launch Action Center -->
             <div class="col-lg-4">
+                <div style="position: sticky; top: 1rem;">
                 <!-- Visual Deliverability Health Meter & Quality Gate Action Card -->
                 <div class="card border-0 shadow-sm mb-4 border-start border-4 border-primary">
                     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
@@ -903,6 +984,15 @@
                             <div id="audit-checklist-items" class="small"></div>
                         </div>
 
+                        <!-- Campaign Flow Quick Summary -->
+                        <div class="p-2 mb-3 bg-light rounded border small" id="sidebar-flow-summary">
+                            <div class="fw-bold text-dark mb-1"><i class="fa-solid fa-list-check text-primary me-1"></i>Campaign Flow Summary</div>
+                            <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-muted">Audience:</span><span class="fw-semibold text-end text-truncate ms-2" style="max-width: 175px;" id="sum-audience">Not selected</span></div>
+                            <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-muted">Sender:</span><span class="fw-semibold font-monospace text-end text-truncate ms-2" style="max-width: 175px;" id="sum-sender">--</span></div>
+                            <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-muted">Subject:</span><span class="fw-semibold text-end text-truncate ms-2" style="max-width: 175px;" id="sum-subject">Not entered</span></div>
+                            <div class="d-flex justify-content-between pt-1"><span class="text-muted">Delivery:</span><span class="fw-semibold text-end text-truncate ms-2" style="max-width: 175px;" id="sum-delivery">120s &bull; Warm-up</span></div>
+                        </div>
+
                         <div class="d-grid gap-2">
                             <button type="submit" class="btn btn-primary shadow-sm" onclick="var l=document.getElementById('launch_after_save'); if(l) l.value='0';"><i class="fa-solid fa-floppy-disk me-2"></i>Save Draft</button>
 
@@ -952,6 +1042,7 @@
                         <iframe id="camp-preview-frame" style="width: 100%; height: 350px; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff;" sandbox="allow-same-origin"></iframe>
                     </div>
                 </div>
+                </div><!-- /sticky wrapper -->
             </div>
         </div>
     </form>
@@ -2859,6 +2950,162 @@ ${bodyContent}
     // =========================================================================
     // END VISUAL EDITOR
     // =========================================================================
+
+    // =========================================================================
+    // 5-STEP CAMPAIGN BUILDER FLOW CONTROLLER
+    // =========================================================================
+    let currentFlowMode = 'all';
+    let currentFlowStep = 1;
+
+    window.setCampaignFlowMode = function(mode) {
+        currentFlowMode = (mode === 'guided') ? 'guided' : 'all';
+        const btnAll = document.getElementById('btn-mode-all-steps');
+        const btnGuided = document.getElementById('btn-mode-guided');
+        if (btnAll) btnAll.classList.toggle('active', currentFlowMode === 'all');
+        if (btnGuided) btnGuided.classList.toggle('active', currentFlowMode === 'guided');
+
+        document.querySelectorAll('.guided-step-nav').forEach(function(nav) {
+            nav.classList.toggle('d-none', currentFlowMode !== 'guided');
+            nav.classList.toggle('d-flex', currentFlowMode === 'guided');
+        });
+
+        document.querySelectorAll('.campaign-step-card').forEach(function(card) {
+            if (currentFlowMode === 'all') {
+                card.classList.remove('d-none');
+            } else {
+                const st = parseInt(card.getAttribute('data-step') || '1', 10);
+                card.classList.toggle('d-none', st !== currentFlowStep);
+            }
+        });
+
+        if (currentFlowMode === 'guided' && currentFlowStep === 5 && typeof toggleDeliverySettingsBody === 'function') {
+            toggleDeliverySettingsBody(true);
+        }
+        window.updateCampaignFlowUI();
+    };
+
+    window.jumpToCampaignStep = function(stepNum) {
+        currentFlowStep = Math.max(1, Math.min(5, parseInt(stepNum, 10) || 1));
+        if (currentFlowMode === 'guided') {
+            document.querySelectorAll('.campaign-step-card').forEach(function(card) {
+                const st = parseInt(card.getAttribute('data-step') || '1', 10);
+                card.classList.toggle('d-none', st !== currentFlowStep);
+            });
+        }
+        if (currentFlowStep === 5 && typeof toggleDeliverySettingsBody === 'function') {
+            toggleDeliverySettingsBody(true);
+        }
+        const target = document.getElementById('step-card-' + currentFlowStep);
+        if (target && typeof target.scrollIntoView === 'function') {
+            target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        window.updateCampaignFlowUI();
+    };
+
+    window.updateCampaignFlowUI = function() {
+        const nameEl = document.getElementById('campaign_name');
+        const listEl = document.getElementById('audience_list');
+        const segEl = document.getElementById('audience_segment');
+        const fromEmailEl = document.getElementById('from_email');
+        const fromNameEl = document.getElementById('from_name');
+        const rotEl = document.getElementById('use_domain_rotation');
+        const subAEl = document.getElementById('subject_a');
+        const htmlEl = document.getElementById('camp_html');
+        const pacingEl = document.getElementById('send_interval_seconds');
+        const warmupEl = document.getElementById('is_warmup_enabled');
+        const opensEl = document.getElementById('track_opens');
+        const clicksEl = document.getElementById('track_clicks');
+
+        const hasName = !!(nameEl && nameEl.value.trim());
+        const hasAudience = !!(
+            (listEl && listEl.value && listEl.value !== '')
+            || (segEl && segEl.value && segEl.value !== '')
+        );
+        const step1Done = hasName && hasAudience;
+        const step2Done = !!(fromEmailEl && fromEmailEl.value.trim() && fromNameEl && fromNameEl.value.trim());
+        const step3Done = !!(subAEl && subAEl.value.trim());
+        const step4Done = !!(htmlEl && htmlEl.value.trim().length > 20);
+        const stepDoneMap = { 1: step1Done, 2: step2Done, 3: step3Done, 4: step4Done, 5: true };
+
+        document.querySelectorAll('.flow-step-btn').forEach(function(btn) {
+            const st = parseInt(btn.getAttribute('data-step') || '1', 10);
+            const isActive = (st === currentFlowStep);
+            const isDone = !!stepDoneMap[st];
+            const badgeEl = btn.querySelector('.flow-step-badge');
+            if (badgeEl) {
+                badgeEl.innerHTML = isDone ? '<i class="fa-solid fa-check"></i>' : String(st);
+            }
+            btn.classList.remove('btn-primary', 'btn-outline-secondary', 'btn-outline-success');
+            if (isActive) {
+                btn.classList.add('btn-primary');
+            } else if (isDone) {
+                btn.classList.add('btn-outline-success');
+            } else {
+                btn.classList.add('btn-outline-secondary');
+            }
+        });
+
+        // Update Sidebar Quick Summary & Delivery Summary
+        const sumAud = document.getElementById('sum-audience');
+        if (sumAud) {
+            if (listEl && listEl.value) {
+                const opt = listEl.options[listEl.selectedIndex];
+                sumAud.textContent = opt ? opt.textContent.replace(/\s+/g, ' ').trim() : 'List #' + listEl.value;
+            } else if (segEl && segEl.value) {
+                const opt = segEl.options[segEl.selectedIndex];
+                sumAud.textContent = opt ? opt.textContent.trim() : 'Segment #' + segEl.value;
+            } else {
+                sumAud.textContent = 'Not selected';
+            }
+        }
+        const sumSender = document.getElementById('sum-sender');
+        if (sumSender) {
+            if (rotEl && rotEl.checked) {
+                const cnt = document.querySelectorAll('.pool-sender-checkbox:checked').length;
+                sumSender.textContent = 'Pool Rotation (' + cnt + ' mails)';
+            } else {
+                sumSender.textContent = (fromEmailEl && fromEmailEl.value.trim()) ? fromEmailEl.value.trim() : '--';
+            }
+        }
+        const sumSub = document.getElementById('sum-subject');
+        if (sumSub) {
+            sumSub.textContent = (subAEl && subAEl.value.trim()) ? subAEl.value.trim() : 'Not entered';
+        }
+
+        const gapSec = (pacingEl && pacingEl.value) ? pacingEl.value : '120';
+        const warmTxt = (warmupEl && warmupEl.checked) ? 'Warm-Up ON' : 'Warm-Up OFF';
+        const trkTxt = ((opensEl && opensEl.checked) || (clicksEl && clicksEl.checked)) ? 'Opens & Clicks Tracked' : 'Tracking Minimal';
+        const delivHeaderSum = document.getElementById('delivery-settings-summary-text');
+        if (delivHeaderSum) {
+            delivHeaderSum.innerHTML = gapSec + 's per-domain gap &bull; ' + warmTxt + ' &bull; ' + trkTxt;
+        }
+        const sumDeliv = document.getElementById('sum-delivery');
+        if (sumDeliv) {
+            sumDeliv.textContent = gapSec + 's • ' + warmTxt;
+        }
+    };
+
+    // Ensure HTML5 validation reveals the step holding an invalid field when in Guided mode
+    const campForm = document.getElementById('campaign-form');
+    if (campForm) {
+        campForm.addEventListener('invalid', function(ev) {
+            if (currentFlowMode === 'guided' && ev.target) {
+                const card = ev.target.closest('.campaign-step-card');
+                if (card) {
+                    const st = parseInt(card.getAttribute('data-step') || '1', 10);
+                    window.jumpToCampaignStep(st);
+                }
+            }
+        }, true);
+
+        ['input', 'change'].forEach(function(evtName) {
+            campForm.addEventListener(evtName, function() {
+                window.updateCampaignFlowUI();
+            });
+        });
+    }
+
+    window.updateCampaignFlowUI();
 });
 </script>
 
