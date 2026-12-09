@@ -267,7 +267,7 @@
             </div>
             <div class="d-flex align-items-center gap-2">
                 <?php if (!empty($poolDomainCounts)): ?>
-                    <select id="poolDomainFilter" class="form-select form-select-sm font-monospace" style="width:auto;" onchange="filterPoolByDomain(this.value);">
+                    <select id="poolDomainFilter" class="form-select form-select-sm" style="width:auto;" onchange="filterPoolByDomain(this.value);">
                         <option value="all">All Domains (<?php echo count($poolList); ?>)</option>
                         <?php foreach ($poolDomainCounts as $pDomKey => $pDomCnt): ?>
                             <option value="<?php echo htmlspecialchars($pDomKey); ?>"><?php echo htmlspecialchars($pDomKey); ?> (<?php echo $pDomCnt; ?>)</option>
@@ -311,12 +311,12 @@
                                 $cooldown = (int)($st['seconds_until_next'] ?? 0);
                             ?>
                             <tr class="pool-sender-row" data-domain="<?php echo htmlspecialchars($domKey); ?>">
-                                <td class="font-monospace fw-semibold">
+                                <td class="fw-semibold">
                                     <?php echo htmlspecialchars($ps->from_email); ?>
                                     <span class="badge bg-light text-secondary border ms-1 fw-normal"><?php echo htmlspecialchars($domKey); ?></span>
                                 </td>
                                 <td><?php echo htmlspecialchars($ps->from_name); ?></td>
-                                <td class="font-monospace small text-muted"><?php echo htmlspecialchars($ps->reply_to ?: 'Same as From'); ?></td>
+                                <td class="small text-muted"><?php echo htmlspecialchars($ps->reply_to ?: 'Same as From'); ?></td>
                                 <td>
                                     <span class="badge bg-info-subtle text-info border">Stage <?php echo (int)$stage; ?></span>
                                     <span class="small ms-1 text-dark fw-medium"><?php echo (int)$sentToday; ?> / <?php echo number_format((int)$dailyCap); ?> today</span>
@@ -378,7 +378,7 @@
                 <div class="modal-body">
                     <div class="mb-3">
                         <label class="form-label fw-medium" for="pool_add_domain_select">Select Sending Domain</label>
-                        <select name="domain_name" id="pool_add_domain_select" class="form-select font-monospace" onchange="syncPoolAddDomainSuffix(this.value);">
+                        <select name="domain_name" id="pool_add_domain_select" class="form-select" onchange="syncPoolAddDomainSuffix(this.value);">
                             <?php foreach (($domains ?? []) as $dOpt): ?>
                                 <option value="<?php echo htmlspecialchars(strtolower(trim((string)$dOpt->domain_name))); ?>">
                                     <?php echo htmlspecialchars($dOpt->domain_name); ?><?php echo !empty($dOpt->is_default) ? ' (Default)' : ''; ?>
@@ -391,10 +391,10 @@
                     <div class="mb-3">
                         <label class="form-label fw-medium" for="pool_add_from_email">Sender Email Username(s) or Full Address(es) <span class="text-danger">*</span></label>
                         <div class="input-group">
-                            <textarea name="from_email" id="pool_add_from_email" rows="2" class="form-control font-monospace" placeholder="outreach&#10;sales, hello, connect" required></textarea>
-                            <span class="input-group-text bg-light font-monospace small" id="pool_add_domain_suffix"></span>
+                            <textarea name="from_email" id="pool_add_from_email" rows="2" class="form-control" placeholder="outreach&#10;sales, hello, connect" required></textarea>
+                            <span class="input-group-text bg-light small" id="pool_add_domain_suffix"></span>
                         </div>
-                        <div class="form-text">Enter one local username (e.g. <code>outreach</code>) or multiple comma/newline-separated names (e.g. <code>outreach, sales, team</code>) to add multiple emails under the selected domain at once.</div>
+                        <div class="form-text">Enter one local username (e.g. <strong>outreach</strong>) or multiple comma/newline-separated names (e.g. <strong>outreach, sales, team</strong>) to add multiple emails under the selected domain at once.</div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label fw-medium">From Display Name</label>
@@ -402,7 +402,7 @@
                     </div>
                     <div class="mb-3">
                         <label class="form-label fw-medium">Reply-To Address</label>
-                        <input type="email" name="reply_to" class="form-control font-monospace" placeholder="contacts@axioraglobalsolutions.com" value="contacts@axioraglobalsolutions.com">
+                        <input type="email" name="reply_to" class="form-control" placeholder="contacts@axioraglobalsolutions.com" value="contacts@axioraglobalsolutions.com">
                     </div>
                     <div class="mb-3">
                         <label class="form-label fw-medium">Category Scope (Strict Isolation)</label>

@@ -190,7 +190,7 @@
                                     <label class="form-label small fw-semibold mb-0" for="sending_domain_select">Select Sending Domain <span class="text-danger">*</span></label>
                                     <a href="index.php?route=email_campaigns/domains" target="_blank" class="small text-decoration-none"><i class="fa-solid fa-plus-circle me-1"></i>Add Domain / Mails</a>
                                 </div>
-                                <select id="sending_domain_select" class="form-select font-monospace" onchange="handleSendingDomainChange(this.value);">
+                                <select id="sending_domain_select" class="form-select" onchange="handleSendingDomainChange(this.value);">
                                     <?php foreach ($domainSenderGroups as $dg): ?>
                                         <?php
                                             $dgName = (string)$dg['domain_name'];
@@ -215,8 +215,8 @@
                                         <i class="fa-solid fa-list me-1"></i>Select from list
                                     </button>
                                 </div>
-                                <select id="sender_email_select" class="form-select font-monospace <?php echo $initialSelectedDomain === '__custom__' ? 'd-none' : ''; ?>" onchange="handleSenderEmailSelectChange(this.value);"></select>
-                                <input type="email" name="from_email" id="from_email" list="pool-senders-datalist" class="form-control font-monospace <?php echo $initialSelectedDomain === '__custom__' ? '' : 'd-none mt-2'; ?>" placeholder="contacts@axioraglobalsolutions.in" value="<?php echo htmlspecialchars($initialFromEmail); ?>" required>
+                                <select id="sender_email_select" class="form-select <?php echo $initialSelectedDomain === '__custom__' ? 'd-none' : ''; ?>" onchange="handleSenderEmailSelectChange(this.value);"></select>
+                                <input type="email" name="from_email" id="from_email" list="pool-senders-datalist" class="form-control <?php echo $initialSelectedDomain === '__custom__' ? '' : 'd-none mt-2'; ?>" placeholder="contacts@axioraglobalsolutions.in" value="<?php echo htmlspecialchars($initialFromEmail); ?>" required>
                                 <datalist id="pool-senders-datalist">
                                     <?php foreach (($sender_pool ?? []) as $sp): ?>
                                         <option value="<?php echo htmlspecialchars($sp->from_email); ?>"><?php echo htmlspecialchars($sp->from_name . ' (' . $sp->from_email . ')'); ?></option>
@@ -230,7 +230,7 @@
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label small fw-semibold">Reply-To Email <span class="text-success small fw-medium">(Customer Replies)</span></label>
-                                <input type="email" name="reply_to" id="reply_to" class="form-control font-monospace" placeholder="contacts@axioraglobalsolutions.com" value="<?php echo htmlspecialchars(!empty($campaign->reply_to) ? $campaign->reply_to : ($default_reply_to ?? 'contacts@axioraglobalsolutions.com')); ?>">
+                                <input type="email" name="reply_to" id="reply_to" class="form-control" placeholder="contacts@axioraglobalsolutions.com" value="<?php echo htmlspecialchars(!empty($campaign->reply_to) ? $campaign->reply_to : ($default_reply_to ?? 'contacts@axioraglobalsolutions.com')); ?>">
                                 <div class="form-text small"><i class="fa-solid fa-inbox text-info me-1"></i>Auto-syncs with selected mail or customize for Zoho replies.</div>
                             </div>
                             <script>
@@ -301,7 +301,7 @@
                                         }
                                         fromEmailInput.placeholder = 'contacts@' + dom;
                                         if (emailHint) {
-                                            emailHint.innerHTML = '<i class="fa-solid fa-circle-info text-warning me-1"></i>No saved mails for <code>' + dom + '</code> yet. Type an email above or add mails under Domains &amp; DNS.';
+                                            emailHint.innerHTML = '<i class="fa-solid fa-circle-info text-warning me-1"></i>No saved mails for <strong class="text-dark">' + dom + '</strong> yet. Type an email above or add mails under Domains &amp; DNS.';
                                         }
                                         return;
                                     }
@@ -309,7 +309,7 @@
                                     senders.forEach(s => {
                                         const opt = document.createElement('option');
                                         opt.value = s.from_email;
-                                        opt.textContent = s.from_email + (s.reply_to ? ' (Reply-To: ' + s.reply_to + ')' : '');
+                                        opt.textContent = s.from_email;
                                         mailSelect.appendChild(opt);
                                     });
 
@@ -344,7 +344,7 @@
                                     }
 
                                     if (emailHint) {
-                                        emailHint.innerHTML = '<i class="fa-solid fa-circle-check text-success me-1"></i>' + senders.length + ' sender mail(s) available under <code>' + dom + '</code>.';
+                                        emailHint.innerHTML = '<i class="fa-solid fa-circle-check text-success me-1"></i>' + senders.length + ' sender mail(s) available under <strong class="text-dark">' + dom + '</strong>.';
                                     }
                                 };
 
@@ -454,7 +454,7 @@
                                             <?php foreach ($poolByDomain as $pDom => $domSenders): ?>
                                                 <div class="border rounded bg-white p-2">
                                                     <div class="d-flex justify-content-between align-items-center pb-2 mb-2 border-bottom">
-                                                        <div class="small fw-bold text-primary font-monospace">
+                                                        <div class="small fw-bold text-primary">
                                                             <i class="fa-solid fa-globe me-1"></i><?php echo htmlspecialchars($pDom); ?>
                                                             <span class="badge bg-primary-subtle text-primary ms-1"><?php echo count($domSenders); ?> mail(s)</span>
                                                         </div>
@@ -472,7 +472,7 @@
                                                             <div class="col-md-6">
                                                                 <label class="d-flex align-items-center gap-2 p-2 bg-light-subtle border rounded small mb-0" style="cursor:pointer;">
                                                                     <input class="form-check-input mt-0 pool-sender-checkbox" type="checkbox" name="sender_pool_emails[]" data-domain="<?php echo htmlspecialchars($pDom); ?>" value="<?php echo htmlspecialchars($pe); ?>" <?php echo $isChecked ? 'checked' : ''; ?> onchange="updatePoolSelectionSummary();">
-                                                                    <span class="font-monospace fw-semibold text-truncate"><?php echo htmlspecialchars($pe); ?></span>
+                                                                    <span class="fw-semibold text-truncate"><?php echo htmlspecialchars($pe); ?></span>
                                                                 </label>
                                                             </div>
                                                         <?php endforeach; ?>
@@ -815,23 +815,23 @@
                                 </label>
                                 <?php $minPacingUi = (($campaign->campaign_category ?? 'marketing_optin') === 'cold_outreach') ? 120 : 15; ?>
                                 <div class="input-group">
-                                    <input type="number" min="<?php echo $minPacingUi; ?>" step="5" name="send_interval_seconds" id="send_interval_seconds" class="form-control font-monospace" value="<?php echo htmlspecialchars($campaign->send_interval_seconds ?? '120'); ?>" required>
+                                    <input type="number" min="<?php echo $minPacingUi; ?>" step="5" name="send_interval_seconds" id="send_interval_seconds" class="form-control" value="<?php echo htmlspecialchars($campaign->send_interval_seconds ?? '120'); ?>" required>
                                     <span class="input-group-text bg-light text-muted small">Sec</span>
                                 </div>
                                 <div class="form-text small text-muted" id="pacing-hint-text"><i class="fa-solid fa-shield-halved text-success me-1"></i>Opt-in min 15s/domain; Cold B2B strictly &ge;120s/domain.</div>
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label small fw-semibold">Daily Campaign Send Limit</label>
-                                <input type="number" min="10" max="50000" name="daily_send_limit" id="daily_send_limit" class="form-control font-monospace" placeholder="Auto (Warmup / Pool Cap)" value="<?php echo htmlspecialchars((string)($campaign->daily_send_limit ?? '')); ?>">
+                                <input type="number" min="10" max="50000" name="daily_send_limit" id="daily_send_limit" class="form-control" placeholder="Auto (Warmup / Pool Cap)" value="<?php echo htmlspecialchars((string)($campaign->daily_send_limit ?? '')); ?>">
                                 <div class="form-text small text-muted">Caps dispatches per 24h window.</div>
                             </div>
                             <div class="col-md-2">
                                 <label class="form-label small fw-semibold">Max Bounce %</label>
-                                <input type="number" step="0.1" min="0.5" max="10" name="bounce_pause_threshold" class="form-control font-monospace" value="<?php echo htmlspecialchars((string)($campaign->bounce_pause_threshold ?? '2.0')); ?>">
+                                <input type="number" step="0.1" min="0.5" max="10" name="bounce_pause_threshold" class="form-control" value="<?php echo htmlspecialchars((string)($campaign->bounce_pause_threshold ?? '2.0')); ?>">
                             </div>
                             <div class="col-md-2">
                                 <label class="form-label small fw-semibold">Max Complaint %</label>
-                                <input type="number" step="0.01" min="0.02" max="1" name="complaint_pause_threshold" class="form-control font-monospace" value="<?php echo htmlspecialchars((string)($campaign->complaint_pause_threshold ?? '0.10')); ?>">
+                                <input type="number" step="0.01" min="0.02" max="1" name="complaint_pause_threshold" class="form-control" value="<?php echo htmlspecialchars((string)($campaign->complaint_pause_threshold ?? '0.10')); ?>">
                             </div>
                             <div class="col-md-4">
                                 <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light h-100">
@@ -988,7 +988,7 @@
                         <div class="p-2 mb-3 bg-light rounded border small" id="sidebar-flow-summary">
                             <div class="fw-bold text-dark mb-1"><i class="fa-solid fa-list-check text-primary me-1"></i>Campaign Flow Summary</div>
                             <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-muted">Audience:</span><span class="fw-semibold text-end text-truncate ms-2" style="max-width: 175px;" id="sum-audience">Not selected</span></div>
-                            <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-muted">Sender:</span><span class="fw-semibold font-monospace text-end text-truncate ms-2" style="max-width: 175px;" id="sum-sender">--</span></div>
+                            <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-muted">Sender:</span><span class="fw-semibold text-end text-truncate ms-2" style="max-width: 175px;" id="sum-sender">--</span></div>
                             <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-muted">Subject:</span><span class="fw-semibold text-end text-truncate ms-2" style="max-width: 175px;" id="sum-subject">Not entered</span></div>
                             <div class="d-flex justify-content-between pt-1"><span class="text-muted">Delivery:</span><span class="fw-semibold text-end text-truncate ms-2" style="max-width: 175px;" id="sum-delivery">120s &bull; Warm-up</span></div>
                         </div>
