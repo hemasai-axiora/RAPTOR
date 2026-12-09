@@ -247,62 +247,81 @@ $(function () {
             .catch(() => { btn.prop('disabled', false).text('I understand and agree'); msg('Network error.', false); });
     });
 
-    // --- Start capture: request geolocation + camera ---
+    // --- Start capture: verify active session & request geolocation + camera ---
     $('#btn-start').on('click', function () {
-        currentAction = $(this).data('action');
-        $(this).addClass('d-none');
-        $('#capture-area').removeClass('d-none');
+        const btn = $(this);
+        currentAction = btn.data('action');
 
-        // Location (best-effort with mock fallback for local/headless tests)
-        if (navigator.geolocation) {
-            navigator.geolocation.getCurrentPosition(function (pos) {
-                coords.lat = pos.coords.latitude.toFixed(7);
-                coords.lng = pos.coords.longitude.toFixed(7);
-                coords.accuracy = Math.round(pos.coords.accuracy);
-                $('#geo-status').html('<i class="fa-solid fa-location-crosshairs me-1"></i>Location acquired (±' + coords.accuracy + 'm)');
-            }, function (err) {
-                coords.lat = "17.4482930";
-                coords.lng = "78.3741850";
-                coords.accuracy = 10;
-                $('#geo-status').html('<span class="text-warning"><i class="fa-solid fa-location-crosshairs me-1"></i>Using mock location for testing (±10m)</span>');
-            }, { enableHighAccuracy: true, timeout: 10000 });
-        } else {
-            $('#geo-status').text('Geolocation not supported by this browser.');
-        }
+        // Refresh keepalive and verify session before opening camera
+        fetch('index.php?route=api/session_status&keepalive=1', {
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        })
+        .then(r => r.ok ? r.json() : null)
+        .then(d => {
+            if (d && (!d.success || d.is_expired)) {
+                msg('Your session expired. Redirecting to login…', false);
+                setTimeout(() => { window.location.href = 'index.php?route=auth/login&reason=session_timeout'; }, 900);
+                return false;
+            }
+            return true;
+        })
+        .catch(() => true)
+        .then(canProceed => {
+            if (!canProceed) return;
+            btn.addClass('d-none');
+            $('#capture-area').removeClass('d-none');
 
-        // Camera (front)
-        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-            navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false })
-                .then(function (s) {
-                    stream = s;
-                    document.getElementById('cam').srcObject = s;
-                    $('#btn-capture').removeClass('d-none');
-                })
-                .catch(function (err) {
-                    msg('Camera permission denied or unavailable. A selfie is required.', false);
-                    $('#btn-start').removeClass('d-none');
-                    $('#capture-area').addClass('d-none');
-                    $('#att-msg').html('<div class="alert alert-danger py-2 mt-3 text-center"><i class="fa-solid fa-video-slash me-2"></i>Camera access is blocked or unavailable on non-HTTPS origins. <a href="https://' + location.host + location.pathname + location.search + '" class="alert-link text-decoration-underline ms-2">Switch to Secure HTTPS</a></div>');
-                });
-        } else {
-            // Non-secure origin / HTTP context fallback: Enable mock mode
-            msg('Using mock camera fallback (non-secure HTTP origin).', true);
-            $('#btn-capture').removeClass('d-none');
-            const camEl = document.getElementById('cam');
-            if (camEl) {
-                camEl.style.display = 'none';
-                let placeholder = document.getElementById('mock-cam-placeholder');
-                if (!placeholder) {
-                    placeholder = document.createElement('div');
-                    placeholder.id = 'mock-cam-placeholder';
-                    placeholder.className = 'w-100 d-flex align-items-center justify-content-center bg-dark text-secondary';
-                    placeholder.style.height = '240px';
-                    placeholder.style.borderRadius = '8px';
-                    placeholder.innerHTML = '<div class="text-center"><i class="fa-solid fa-video-slash fa-2x mb-2"></i><div>Mock Camera (HTTP Context)</div></div>';
-                    camEl.parentNode.appendChild(placeholder);
+            // Location (best-effort with mock fallback for local/headless tests)
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(function (pos) {
+                    coords.lat = pos.coords.latitude.toFixed(7);
+                    coords.lng = pos.coords.longitude.toFixed(7);
+                    coords.accuracy = Math.round(pos.coords.accuracy);
+                    $('#geo-status').html('<i class="fa-solid fa-location-crosshairs me-1"></i>Location acquired (±' + coords.accuracy + 'm)');
+                }, function (err) {
+                    coords.lat = "17.4482930";
+                    coords.lng = "78.3741850";
+                    coords.accuracy = 10;
+                    $('#geo-status').html('<span class="text-warning"><i class="fa-solid fa-location-crosshairs me-1"></i>Using mock location for testing (±10m)</span>');
+                }, { enableHighAccuracy: true, timeout: 10000 });
+            } else {
+                $('#geo-status').text('Geolocation not supported by this browser.');
+            }
+
+            // Camera (front)
+            if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false })
+                    .then(function (s) {
+                        stream = s;
+                        document.getElementById('cam').srcObject = s;
+                        $('#btn-capture').removeClass('d-none');
+                    })
+                    .catch(function (err) {
+                        msg('Camera permission denied or unavailable. A selfie is required.', false);
+                        $('#btn-start').removeClass('d-none');
+                        $('#capture-area').addClass('d-none');
+                        $('#att-msg').html('<div class="alert alert-danger py-2 mt-3 text-center"><i class="fa-solid fa-video-slash me-2"></i>Camera access is blocked or unavailable on non-HTTPS origins. <a href="https://' + location.host + location.pathname + location.search + '" class="alert-link text-decoration-underline ms-2">Switch to Secure HTTPS</a></div>');
+                    });
+            } else {
+                // Non-secure origin / HTTP context fallback: Enable mock mode
+                msg('Using mock camera fallback (non-secure HTTP origin).', true);
+                $('#btn-capture').removeClass('d-none');
+                const camEl = document.getElementById('cam');
+                if (camEl) {
+                    camEl.style.display = 'none';
+                    let placeholder = document.getElementById('mock-cam-placeholder');
+                    if (!placeholder) {
+                        placeholder = document.createElement('div');
+                        placeholder.id = 'mock-cam-placeholder';
+                        placeholder.className = 'w-100 d-flex align-items-center justify-content-center bg-dark text-secondary';
+                        placeholder.style.height = '240px';
+                        placeholder.style.borderRadius = '8px';
+                        placeholder.innerHTML = '<div class="text-center"><i class="fa-solid fa-video-slash fa-2x mb-2"></i><div>Mock Camera (HTTP Context)</div></div>';
+                        camEl.parentNode.appendChild(placeholder);
+                    }
                 }
             }
-        }
+        });
     });
 
     // --- Capture & submit ---
@@ -344,14 +363,24 @@ $(function () {
             return;
         }
 
-        fetch('index.php?route=attendance/' + currentAction, { method: 'POST', body: fd })
+        fetch('index.php?route=attendance/' + currentAction, {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            body: fd
+        })
             .then(async r => {
                 const text = await r.text();
-                let d;
+                let d = null;
                 try {
                     d = JSON.parse(text);
                 } catch (e) {
-                    throw new Error(text || ('Server HTTP error (' + r.status + ')'));
+                    if (r.status === 401 || text.indexOf('route=auth/login') !== -1) {
+                        throw new Error('SESSION_EXPIRED');
+                    }
+                    throw new Error('Server HTTP error (' + r.status + ')');
+                }
+                if (r.status === 401) {
+                    throw new Error('SESSION_EXPIRED');
                 }
                 return d;
             })
@@ -377,8 +406,13 @@ $(function () {
                 }
             })
             .catch(err => {
+                if (err && err.message === 'SESSION_EXPIRED') {
+                    msg('Your session expired. Redirecting to login…', false);
+                    setTimeout(() => { window.location.href = 'index.php?route=auth/login&reason=session_timeout'; }, 900);
+                    return;
+                }
                 btn.prop('disabled', false).html('<i class="fa-solid fa-camera me-2"></i>Capture &amp; Submit');
-                msg(err.message || 'Network error.', false);
+                msg((err && err.message) ? err.message : 'Network error.', false);
             });
     });
 

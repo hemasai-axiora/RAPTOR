@@ -273,29 +273,53 @@ class AuthController extends Controller {
         $this->view('auth/reset_forced', $data);
     }
 
-    // Logout Action
-    public function logout() {
-        $reason = $_GET['reason'] ?? $_POST['reason'] ?? 'user_logout';
-        $auditAction = ($reason === 'session_timeout') ? 'SESSION_LOGOUT_TIMEOUT' : 'SESSION_LOGOUT_USER';
-        
-        if ($this->isLoggedIn()) {
-            $this->logActivity($_SESSION['user_id'], $auditAction);
-            try {
-                $sid = session_id();
-                $db = Database::getInstance()->getConnection();
-                $stmt = $db->prepare('DELETE FROM sessions WHERE session_id = :sid OR user_id = :uid');
-                $stmt->execute([':sid' => $sid, ':uid' => (int) $_SESSION['user_id']]);
-            } catch (Exception $e) {
-                // Fail safe
-            }
-        }
-        
+    /**
+     * Destroy PHP session data, DB session rows (best-effort), and expire session cookie.
+     */
+    private function clearSessionAndCookie(): void {
         if (session_status() === PHP_SESSION_NONE) {
             session_start();
         }
         $_SESSION = array();
-        session_destroy();
-        
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_destroy();
+        }
+        if (ini_get('session.use_cookies')) {
+            $params = session_get_cookie_params();
+            setcookie(
+                session_name(),
+                '',
+                time() - 42000,
+                $params['path'] ?: '/',
+                $params['domain'] ?: '',
+                (bool) $params['secure'],
+                (bool) $params['httponly']
+            );
+        }
+    }
+
+    // Logout Action
+    public function logout() {
+        $reason = $_GET['reason'] ?? $_POST['reason'] ?? 'user_logout';
+        $auditAction = ($reason === 'session_timeout') ? 'SESSION_LOGOUT_TIMEOUT' : 'SESSION_LOGOUT_USER';
+
+        $uid = isset($_SESSION['user_id']) ? (int) $_SESSION['user_id'] : null;
+        if ($this->isLoggedIn() || $uid) {
+            $logUid = isset($_SESSION['user_id']) ? (int) $_SESSION['user_id'] : $uid;
+            if ($logUid) {
+                $this->logActivity($logUid, $auditAction);
+                try {
+                    $sid = session_id();
+                    $db = Database::getInstance()->getConnection();
+                    $stmt = $db->prepare('DELETE FROM sessions WHERE session_id = :sid OR user_id = :uid');
+                    $stmt->execute([':sid' => $sid, ':uid' => $logUid]);
+                } catch (Exception $e) {
+                    // Fail safe
+                }
+            }
+        }
+
+        $this->clearSessionAndCookie();
         $this->redirect('index.php?route=auth/login&reason=' . urlencode($reason));
     }
 
@@ -446,11 +470,7 @@ class AuthController extends Controller {
             }
         }
 
-        if (session_status() === PHP_SESSION_NONE) {
-            session_start();
-        }
-        $_SESSION = array();
-        session_destroy();
+        $this->clearSessionAndCookie();
 
         echo json_encode([
             'success'  => true,

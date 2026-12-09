@@ -5,6 +5,9 @@ require_once dirname(dirname(__DIR__)) . '/app/config/config.php';
 $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
     || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
 
+$gcMaxLifetime = max(43200, defined('SESSION_TIMEOUT') ? (int) SESSION_TIMEOUT : 1800);
+@ini_set('session.gc_maxlifetime', (string) $gcMaxLifetime);
+
 session_set_cookie_params([
     'lifetime' => 0,
     'path' => '/',
