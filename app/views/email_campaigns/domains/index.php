@@ -22,53 +22,7 @@
     </div>
 
     <!-- Sub-navigation Tabs -->
-    <ul class="nav nav-pills mb-4 gap-2 border-bottom pb-3">
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/campaigns">
-                <i class="fa-solid fa-paper-plane me-1"></i>Campaigns
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/analytics">
-                <i class="fa-solid fa-chart-pie me-1"></i>Analytics
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link active fw-medium" href="index.php?route=email_campaigns/domains">
-                <i class="fa-solid fa-shield-halved me-1"></i>Domains & DNS
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/deliverabilityGuidance">
-                <i class="fa-solid fa-book-bookmark me-1"></i>Deliverability Guidance
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/healthReport">
-                <i class="fa-solid fa-heart-pulse me-1"></i>Daily Health Report
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/templates">
-                <i class="fa-solid fa-file-code me-1"></i>Templates
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/contacts">
-                <i class="fa-solid fa-users me-1"></i>Contacts
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/lists">
-                <i class="fa-solid fa-list me-1"></i>Lists
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium text-danger" href="index.php?route=email_campaigns/suppressions">
-                <i class="fa-solid fa-ban me-1"></i>Global Suppression
-            </a>
-        </li>
-    </ul>
+    <?php require __DIR__ . '/../_nav.php'; ?>
 
     <!-- Domain Best Practices Banner -->
     <div class="alert alert-info border-0 shadow-sm mb-4">

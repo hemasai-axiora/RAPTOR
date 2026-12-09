@@ -2692,6 +2692,28 @@ assertOpt(
     'Campaign builder and Domains views render 5-step flow, cascading Domain->Mail selectors, and multi-mail addition modal cleanly'
 );
 
+$mainNavHtml = file_get_contents(__DIR__ . '/../app/views/layouts/main.php');
+$navCheckContacts = $renderView(__DIR__ . '/../app/views/email_campaigns/_nav.php', [
+    'active_tab' => 'email_campaigns_contacts',
+    'total_count' => 42,
+]);
+$navCheckLists = $renderView(__DIR__ . '/../app/views/email_campaigns/_nav.php', [
+    'active_tab' => 'email_campaigns_lists',
+    'lists' => [1, 2],
+]);
+assertOpt(
+    strpos($mainNavHtml, '<span>Contacts</span>') !== false
+    && strpos($mainNavHtml, '<span>Contact Lists</span>') !== false
+    && strpos($mainNavHtml, '<span>Audiences & Lists</span>') === false
+    && strpos($mainNavHtml, "route=email_campaigns/lists") !== false
+    && preg_match('/class="nav-link[^"]*active[^"]*"[^>]*href="index\.php\?route=email_campaigns\/contacts"/', $navCheckContacts) === 1
+    && preg_match('/class="nav-link[^"]*active[^"]*"[^>]*href="index\.php\?route=email_campaigns\/lists"/', $navCheckContacts) === 0
+    && preg_match('/class="nav-link[^"]*active[^"]*"[^>]*href="index\.php\?route=email_campaigns\/lists"/', $navCheckLists) === 1
+    && strpos($navCheckContacts, 'Domains &amp; DNS') !== false
+    && strpos($navCheckContacts, 'Analytics &amp; Health') !== false,
+    'Marketing sidebar and unified sub-nav map Contacts, Contact Lists, Domains, Analytics, and Suppression 1-to-1 with zero false highlighting'
+);
+
 echo "\n====================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";

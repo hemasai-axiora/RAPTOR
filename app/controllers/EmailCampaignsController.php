@@ -2611,7 +2611,7 @@ PROMPT;
         $tags = $this->tagModel->getAllTags();
 
         $data = [
-            'title' => 'Email Contacts & Audiences | Raptor CRM',
+            'title' => 'Email Contacts | Raptor CRM',
             'active_tab' => 'email_campaigns_contacts',
             'contacts' => $contacts,
             'total_count' => $totalCount,
