@@ -21,33 +21,7 @@ $q = $health['queue'];
     </div>
 
     <!-- Sub-navigation Tabs -->
-    <ul class="nav nav-pills mb-4 gap-2 border-bottom pb-3">
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/campaigns">
-                <i class="fa-solid fa-paper-plane me-1"></i>Campaigns
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/analytics">
-                <i class="fa-solid fa-chart-pie me-1"></i>Analytics
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/domains">
-                <i class="fa-solid fa-shield-halved me-1"></i>Domains & DNS
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/deliverabilityGuidance">
-                <i class="fa-solid fa-book-bookmark me-1"></i>Deliverability Guidance
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link active fw-medium" href="index.php?route=email_campaigns/healthReport">
-                <i class="fa-solid fa-heart-pulse me-1"></i>Daily Health Report
-            </a>
-        </li>
-    </ul>
+    <?php require __DIR__ . '/../_nav.php'; ?>
 
     <!-- 24-Hour Tripwire Alert Banner if Any Issue -->
     <?php if ($m['bounce_status'] === 'critical' || $m['complaint_status'] === 'critical'): ?>

@@ -8,7 +8,10 @@
             <h3 class="fw-bold mb-1 text-danger"><i class="fa-solid fa-ban me-2"></i>Global Suppression List</h3>
             <p class="text-secondary small mb-0">Critical deliverability firewall: Addresses on this list are permanently blocked from all campaign sends to safeguard sender domain reputation.</p>
         </div>
-        <div>
+        <div class="d-flex gap-2">
+            <a href="index.php?route=email_campaigns/bounced" class="btn btn-outline-danger btn-sm px-3">
+                <i class="fa-solid fa-envelope-circle-xmark me-1"></i>View Bounced Emails Only
+            </a>
             <button type="button" class="btn btn-danger btn-sm px-3" data-bs-toggle="modal" data-bs-target="#addSuppressionModal">
                 <i class="fa-solid fa-plus me-1"></i>Add Suppression
             </button>
@@ -16,28 +19,7 @@
     </div>
 
     <!-- Sub-navigation Tabs -->
-    <ul class="nav nav-pills mb-4 gap-2 border-bottom pb-3">
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/contacts">
-                <i class="fa-solid fa-users me-1"></i>Contacts
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/lists">
-                <i class="fa-solid fa-layer-group me-1"></i>Contact Lists
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/segments">
-                <i class="fa-solid fa-filter me-1"></i>Segments
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link active fw-medium bg-danger text-white" href="index.php?route=email_campaigns/suppressions">
-                <i class="fa-solid fa-ban me-1"></i>Global Suppression List (<?php echo number_format($total_count); ?>)
-            </a>
-        </li>
-    </ul>
+    <?php require __DIR__ . '/../_nav.php'; ?>
 
     <!-- Flash Messages -->
     <?php if (!empty($_SESSION['flash_success'])): ?>

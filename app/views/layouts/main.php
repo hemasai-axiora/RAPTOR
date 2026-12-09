@@ -1502,9 +1502,14 @@
                                 <i class="fa-solid fa-palette"></i><span>Email Templates</span>
                             </a>
                         </li>
-                        <li class="menu-item <?php echo ((isset($_GET['route']) && (strpos($_GET['route'], 'email_campaigns/contact') === 0 || strpos($_GET['route'], 'email_campaigns/list') === 0 || strpos($_GET['route'], 'email_campaigns/import') === 0)) || (isset($active_tab) && in_array($active_tab, ['email_campaigns_contacts', 'email_campaigns_lists'], true))) ? 'active' : ''; ?>">
+                        <li class="menu-item <?php echo ((isset($_GET['route']) && (strpos($_GET['route'], 'email_campaigns/contact') === 0 || strpos($_GET['route'], 'email_campaigns/import') === 0)) || (isset($active_tab) && $active_tab === 'email_campaigns_contacts')) ? 'active' : ''; ?>">
                             <a href="index.php?route=email_campaigns/contacts">
-                                <i class="fa-solid fa-users-rectangle"></i><span>Audiences & Lists</span>
+                                <i class="fa-solid fa-users"></i><span>Contacts</span>
+                            </a>
+                        </li>
+                        <li class="menu-item <?php echo ((isset($_GET['route']) && strpos($_GET['route'], 'email_campaigns/list') === 0) || (isset($active_tab) && $active_tab === 'email_campaigns_lists')) ? 'active' : ''; ?>">
+                            <a href="index.php?route=email_campaigns/lists">
+                                <i class="fa-solid fa-layer-group"></i><span>Contact Lists</span>
                             </a>
                         </li>
                         <li class="menu-item <?php echo ((isset($_GET['route']) && strpos($_GET['route'], 'email_campaigns/segment') === 0) || (isset($active_tab) && $active_tab === 'email_campaigns_segments')) ? 'active' : ''; ?>">
@@ -1512,17 +1517,22 @@
                                 <i class="fa-solid fa-filter"></i><span>Audience Segments</span>
                             </a>
                         </li>
+                        <li class="menu-item <?php echo ((isset($_GET['route']) && strpos($_GET['route'], 'email_campaigns/bounced') === 0) || (isset($active_tab) && $active_tab === 'email_campaigns_bounced')) ? 'active' : ''; ?>">
+                            <a href="index.php?route=email_campaigns/bounced">
+                                <i class="fa-solid fa-envelope-circle-xmark text-danger"></i><span>Bounced Emails</span>
+                            </a>
+                        </li>
                         <li class="menu-item <?php echo ((isset($_GET['route']) && strpos($_GET['route'], 'email_campaigns/suppression') === 0) || (isset($active_tab) && $active_tab === 'email_campaigns_suppressions')) ? 'active' : ''; ?>">
                             <a href="index.php?route=email_campaigns/suppressions">
                                 <i class="fa-solid fa-ban text-danger"></i><span>Global Suppression</span>
                             </a>
                         </li>
-                        <li class="menu-item <?php echo ((isset($_GET['route']) && strpos($_GET['route'], 'email_campaigns/domain') === 0) || (isset($active_tab) && in_array($active_tab, ['email_campaigns_domains', 'email_campaigns_guidance', 'email_campaigns_health'], true))) ? 'active' : ''; ?>">
+                        <li class="menu-item <?php echo ((isset($_GET['route']) && (strpos($_GET['route'], 'email_campaigns/domain') === 0 || $_GET['route'] === 'email_campaigns/deliverabilityGuidance' || $_GET['route'] === 'email_campaigns/healthReport')) || (isset($active_tab) && in_array($active_tab, ['email_campaigns_domains', 'email_campaigns_guidance', 'email_campaigns_health'], true))) ? 'active' : ''; ?>">
                             <a href="index.php?route=email_campaigns/domains">
                                 <i class="fa-solid fa-shield-halved"></i><span>Domains & DNS</span>
                             </a>
                         </li>
-                        <li class="menu-item <?php echo ((isset($_GET['route']) && (strpos($_GET['route'], 'email_campaigns/analytic') === 0 || strpos($_GET['route'], 'email_campaigns/preflight') === 0 || strpos($_GET['route'], 'email_campaigns/health') === 0)) || (isset($active_tab) && $active_tab === 'email_campaigns_analytics')) ? 'active' : ''; ?>">
+                        <li class="menu-item <?php echo ((isset($_GET['route']) && (strpos($_GET['route'], 'email_campaigns/analytic') === 0 || strpos($_GET['route'], 'email_campaigns/preflight') === 0 || strpos($_GET['route'], 'email_campaigns/alert') === 0 || strpos($_GET['route'], 'email_campaigns/audit') === 0)) || (isset($active_tab) && in_array($active_tab, ['email_campaigns_analytics', 'email_campaigns_alerts'], true))) ? 'active' : ''; ?>">
                             <a href="index.php?route=email_campaigns/analytics">
                                 <i class="fa-solid fa-shield-virus"></i><span>Deliverability Health</span>
                             </a>

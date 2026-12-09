@@ -31,38 +31,7 @@ $stats = $stats ?? [
     </div>
 
     <!-- Sub-navigation Pills -->
-    <ul class="nav nav-pills mb-4 gap-2 border-bottom pb-3">
-        <li class="nav-item">
-            <a class="nav-link active fw-medium rounded-pill px-3 py-2" href="index.php?route=email_campaigns/campaigns">
-                <i class="fa-solid fa-paper-plane me-1"></i>Campaigns (<?php echo number_format($total_count); ?>)
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium rounded-pill px-3 py-2 text-secondary" href="index.php?route=email_campaigns/templates">
-                <i class="fa-solid fa-file-code me-1"></i>Templates
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium rounded-pill px-3 py-2 text-secondary" href="index.php?route=email_campaigns/contacts">
-                <i class="fa-solid fa-users me-1"></i>Contacts
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium rounded-pill px-3 py-2 text-secondary" href="index.php?route=email_campaigns/lists">
-                <i class="fa-solid fa-layer-group me-1"></i>Contact Lists
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium rounded-pill px-3 py-2 text-secondary" href="index.php?route=email_campaigns/segments">
-                <i class="fa-solid fa-filter me-1"></i>Segments
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium rounded-pill px-3 py-2 text-danger" href="index.php?route=email_campaigns/suppressions">
-                <i class="fa-solid fa-ban me-1"></i>Global Suppression
-            </a>
-        </li>
-    </ul>
+    <?php require __DIR__ . '/../_nav.php'; ?>
 
     <!-- Flash Messages -->
     <?php if (!empty($_SESSION['flash_success'])): ?>

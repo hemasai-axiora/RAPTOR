@@ -8,7 +8,7 @@
             <p class="text-secondary small mb-0">Real-time alert lifecycle for deliverability issues, DNS authentication faults, intent conflicts, and quota warnings.</p>
         </div>
         <div class="d-flex gap-2">
-            <a href="index.php?route=email_campaigns/domainsHealth" class="btn btn-outline-info btn-sm">
+            <a href="index.php?route=email_campaigns/healthReport" class="btn btn-outline-info btn-sm">
                 <i class="fa-solid fa-heart-pulse me-1"></i>Health Dashboard
             </a>
             <a href="index.php?route=email_campaigns/campaigns" class="btn btn-outline-secondary btn-sm">
@@ -16,6 +16,9 @@
             </a>
         </div>
     </div>
+
+    <!-- Sub-navigation Tabs -->
+    <?php require __DIR__ . '/../_nav.php'; ?>
 
     <!-- Mandatory Deliverability Non-Negotiable Notice -->
     <div class="alert alert-dark border-0 shadow-sm d-flex align-items-center gap-3 mb-4">

@@ -5,7 +5,7 @@
     <!-- Header & Subnav -->
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
         <div>
-            <h3 class="fw-bold mb-1"><i class="fa-solid fa-layer-group text-primary me-2"></i>Email Lists & Contact Groups</h3>
+            <h3 class="fw-bold mb-1"><i class="fa-solid fa-layer-group text-primary me-2"></i>Contact Lists</h3>
             <p class="text-secondary small mb-0">Organize subscribers into targeted contact groups for focused bulk email campaigns.</p>
         </div>
         <div>
@@ -16,28 +16,7 @@
     </div>
 
     <!-- Sub-navigation Tabs -->
-    <ul class="nav nav-pills mb-4 gap-2 border-bottom pb-3">
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/contacts">
-                <i class="fa-solid fa-users me-1"></i>Contacts
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link active fw-medium" href="index.php?route=email_campaigns/lists">
-                <i class="fa-solid fa-layer-group me-1"></i>Contact Lists (<?php echo count($lists); ?>)
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/segments">
-                <i class="fa-solid fa-filter me-1"></i>Segments
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium text-danger" href="index.php?route=email_campaigns/suppressions">
-                <i class="fa-solid fa-ban me-1"></i>Global Suppression List
-            </a>
-        </li>
-    </ul>
+    <?php require __DIR__ . '/../_nav.php'; ?>
 
     <!-- Flash Messages -->
     <?php if (!empty($_SESSION['flash_success'])): ?>

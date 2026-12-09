@@ -264,6 +264,12 @@ class CampaignDomain extends Model {
         $domainName = strtolower(trim((string)substr(strrchr($cleanEmail, '@') ?: '', 1)));
         $db = Database::getInstance()->getConnection();
 
+        $dupStmt = $db->prepare('SELECT sender_id FROM campaign_sender_pool WHERE LOWER(from_email) = :fe LIMIT 1');
+        $dupStmt->execute([':fe' => $cleanEmail]);
+        if ($dupStmt->fetchColumn()) {
+            throw new InvalidArgumentException("Sender email '{$cleanEmail}' already exists in the rotation pool.");
+        }
+
         $domainId = null;
         try {
             $domStmt = $db->prepare('SELECT domain_id FROM campaign_domains WHERE domain_name = :d LIMIT 1');
@@ -487,5 +493,93 @@ class CampaignDomain extends Model {
         $db = Database::getInstance()->getConnection();
         $stmt = $db->prepare('DELETE FROM campaign_sender_pool WHERE sender_id = :id');
         return $stmt->execute([':id' => $senderId]);
+    }
+
+    /**
+     * Parse single or comma/newline-separated sender addresses or local-parts for a domain.
+     *
+     * @return string[] Deduplicated valid lowercase email addresses
+     */
+    public static function parsePoolEmailCandidates(string $rawInput, string $selectedDomain = ''): array {
+        $cleanDomain = strtolower(trim($selectedDomain));
+        $tokens = preg_split('/[\r\n,;]+/', $rawInput) ?: [];
+        $emails = [];
+        foreach ($tokens as $tok) {
+            $item = strtolower(trim($tok));
+            if ($item === '') {
+                continue;
+            }
+            if (strpos($item, '@') === false && $cleanDomain !== '') {
+                $item .= '@' . $cleanDomain;
+            }
+            if (filter_var($item, FILTER_VALIDATE_EMAIL)) {
+                $emails[$item] = $item;
+            }
+        }
+        return array_values($emails);
+    }
+
+    /**
+     * Return registered sending domains together with their configured sender emails.
+     * Includes pool-only domains so every active sender can always be picked under a domain.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getDomainsWithSenders(bool $activeSendersOnly = true): array {
+        $domains = $this->getAllDomains();
+        $senders = $this->getSenderPool($activeSendersOnly);
+
+        $grouped = [];
+        foreach ($domains as $d) {
+            $domKey = strtolower(trim((string)($d->domain_name ?? '')));
+            if ($domKey === '') {
+                continue;
+            }
+            $grouped[$domKey] = [
+                'domain_id'             => (int)($d->domain_id ?? 0),
+                'domain_name'           => $domKey,
+                'is_default'            => !empty($d->is_default),
+                'reputation_status'     => (string)($d->reputation_status ?? 'healthy'),
+                'category_scope'        => (string)($d->category_scope ?? self::CATEGORY_MARKETING_OPTIN),
+                'ses_configuration_set' => $d->ses_configuration_set ?? null,
+                'senders'               => [],
+            ];
+        }
+
+        foreach ($senders as $s) {
+            $email = strtolower(trim((string)($s->from_email ?? '')));
+            if ($email === '') {
+                continue;
+            }
+            $domKey = strtolower(trim((string)($s->domain_name ?? '')));
+            if ($domKey === '' && strrchr($email, '@') !== false) {
+                $domKey = strtolower(trim((string)substr(strrchr($email, '@'), 1)));
+            }
+            if ($domKey === '') {
+                continue;
+            }
+            if (!isset($grouped[$domKey])) {
+                $grouped[$domKey] = [
+                    'domain_id'             => (int)($s->domain_id ?? 0),
+                    'domain_name'           => $domKey,
+                    'is_default'            => false,
+                    'reputation_status'     => 'healthy',
+                    'category_scope'        => (string)($s->category_scope ?? self::CATEGORY_MARKETING_OPTIN),
+                    'ses_configuration_set' => $s->ses_configuration_set ?? null,
+                    'senders'               => [],
+                ];
+            }
+            $grouped[$domKey]['senders'][] = [
+                'sender_id'          => (int)($s->sender_id ?? 0),
+                'from_email'         => $email,
+                'from_name'          => trim((string)($s->from_name ?? '')) ?: 'Axiora Global Solutions',
+                'reply_to'           => trim((string)($s->reply_to ?? '')),
+                'is_active'          => !isset($s->is_active) || !empty($s->is_active),
+                'category_scope'     => (string)($s->category_scope ?? self::CATEGORY_MARKETING_OPTIN),
+                'daily_cap_override' => !empty($s->daily_cap_override) ? (int)$s->daily_cap_override : null,
+            ];
+        }
+
+        return array_values($grouped);
     }
 }

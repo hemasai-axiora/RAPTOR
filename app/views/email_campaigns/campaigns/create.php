@@ -34,22 +34,55 @@
             <input type="hidden" name="campaign_id" value="<?php echo $campaign->campaign_id; ?>">
         <?php endif; ?>
 
+        <div class="card border-0 shadow-sm mb-4" id="campaign-flow-stepper">
+            <div class="card-body py-2 px-3">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <div class="d-flex flex-wrap align-items-center gap-1 flex-grow-1" id="flow-step-pills">
+                        <button type="button" class="btn btn-sm btn-primary rounded-pill px-3 flow-step-btn" data-step="1" onclick="jumpToCampaignStep(1);">
+                            <span class="flow-step-badge me-1">1</span>Basics &amp; Audience
+                        </button>
+                        <i class="fa-solid fa-chevron-right text-muted small d-none d-md-inline"></i>
+                        <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 flow-step-btn" data-step="2" onclick="jumpToCampaignStep(2);">
+                            <span class="flow-step-badge me-1">2</span>Domain &amp; Mail
+                        </button>
+                        <i class="fa-solid fa-chevron-right text-muted small d-none d-md-inline"></i>
+                        <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 flow-step-btn" data-step="3" onclick="jumpToCampaignStep(3);">
+                            <span class="flow-step-badge me-1">3</span>Subject &amp; Preheader
+                        </button>
+                        <i class="fa-solid fa-chevron-right text-muted small d-none d-md-inline"></i>
+                        <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 flow-step-btn" data-step="4" onclick="jumpToCampaignStep(4);">
+                            <span class="flow-step-badge me-1">4</span>Template &amp; Content
+                        </button>
+                        <i class="fa-solid fa-chevron-right text-muted small d-none d-md-inline"></i>
+                        <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 flow-step-btn" data-step="5" onclick="jumpToCampaignStep(5);">
+                            <span class="flow-step-badge me-1">5</span>Delivery &amp; Limits
+                        </button>
+                    </div>
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Builder View Mode">
+                        <button type="button" class="btn btn-outline-primary active" id="btn-mode-all-steps" onclick="setCampaignFlowMode('all');">All Steps</button>
+                        <button type="button" class="btn btn-outline-primary" id="btn-mode-guided" onclick="setCampaignFlowMode('guided');">Step-by-Step</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <div class="row g-4">
-            <!-- Left 8 Cols: Setup, Audience, Content -->
+            <!-- Left 8 Cols: Clear 5-Step Flow -->
             <div class="col-lg-8">
-                <!-- 1. Campaign Identity & Senders -->
-                <div class="card border-0 shadow-sm mb-4">
-                    <div class="card-header bg-white py-3">
-                        <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-id-badge me-2"></i>1. Campaign Details & Sender Info</h6>
+                <!-- STEP 1: Campaign Basics & Target Audience -->
+                <div class="card border-0 shadow-sm mb-4 campaign-step-card" id="step-card-1" data-step="1">
+                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                        <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-users-viewfinder me-2"></i>1. Campaign Basics &amp; Audience</h6>
+                        <span class="badge bg-light text-secondary border">Step 1 of 5</span>
                     </div>
                     <div class="card-body">
                         <div class="row g-3">
                             <div class="col-md-5">
-                                <label class="form-label small fw-semibold">Internal Campaign Name <span class="text-danger">*</span></label>
-                                <input type="text" name="name" class="form-control" placeholder="e.g. Q4 Product Release Announcement" value="<?php echo htmlspecialchars($campaign->name ?? ''); ?>" required>
+                                <label class="form-label small fw-semibold" for="campaign_name">Internal Campaign Name <span class="text-danger">*</span></label>
+                                <input type="text" name="name" id="campaign_name" class="form-control" placeholder="e.g. Q4 Product Release Announcement" value="<?php echo htmlspecialchars($campaign->name ?? ''); ?>" required>
                             </div>
                             <div class="col-md-4">
-                                <label class="form-label small fw-semibold">Campaign Category (Compliance Lane) <span class="text-danger">*</span></label>
+                                <label class="form-label small fw-semibold" for="campaign_category">Campaign Category (Compliance Lane) <span class="text-danger">*</span></label>
                                 <?php $curCat = $campaign->campaign_category ?? 'marketing_optin'; ?>
                                 <select name="campaign_category" id="campaign_category" class="form-select" onchange="syncCategoryPacingGuardrails(this.value);">
                                     <option value="marketing_optin" <?php echo $curCat === 'marketing_optin' ? 'selected' : ''; ?>>Permission-Based Marketing (Opt-In)</option>
@@ -58,101 +91,330 @@
                                 </select>
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label small fw-semibold">Communication Intent <span class="badge bg-secondary-subtle text-secondary">Guidance Only</span></label>
+                                <label class="form-label small fw-semibold" for="communication_intent">Communication Intent <span class="badge bg-secondary-subtle text-secondary">Guidance</span></label>
                                 <select name="communication_intent" class="form-select" id="communication_intent">
                                     <option value="promotional" <?php echo (($campaign->communication_intent ?? 'promotional') === 'promotional') ? 'selected' : ''; ?>>Promotional / Marketing</option>
                                     <option value="personal_style" <?php echo (($campaign->communication_intent ?? '') === 'personal_style') ? 'selected' : ''; ?>>Personal-Style Correspondence</option>
                                     <option value="operational" <?php echo (($campaign->communication_intent ?? '') === 'operational') ? 'selected' : ''; ?>>Operational / Transactional</option>
                                 </select>
                             </div>
-                            <div class="col-12">
-                                <div class="p-2 bg-light rounded small text-muted border-start border-3 border-info">
-                                    <i class="fa-solid fa-circle-info text-info me-1"></i>
-                                    <strong>Intent Guidance:</strong> Communication intent guides preflight rule checklists (D-001–D-020).
-                                    Observed results are sample-specific; inbox tab and spam-folder placement are not guaranteed by any email sender.
+
+                            <div class="col-12"><hr class="my-1 text-muted opacity-25"></div>
+
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold" for="audience_list">Select Subscriber List</label>
+                                <select name="list_id" id="audience_list" class="form-select">
+                                    <option value="">-- None / Use Dynamic Segment --</option>
+                                    <option value="-1" data-count="-1" <?php echo (($campaign->list_id ?? 0) == -1) ? 'selected' : ''; ?>>★ All Active Subscribers (Broadcast to All Contacts)</option>
+                                    <?php foreach ($lists as $l): ?>
+                                        <option value="<?php echo $l->list_id; ?>" data-count="<?php echo (int)$l->active_subscribers; ?>" <?php echo (($campaign->list_id ?? 0) == $l->list_id) ? 'selected' : ''; ?>>
+                                            <?php echo htmlspecialchars($l->name); ?> (<?php echo number_format($l->active_subscribers); ?> subscribers)
+                                        </option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold" for="audience_segment">Or Select Dynamic Segment</label>
+                                <select name="segment_id" id="audience_segment" class="form-select">
+                                    <option value="">-- None / Use List --</option>
+                                    <?php foreach ($segments as $s): ?>
+                                        <option value="<?php echo $s->segment_id; ?>" <?php echo (($campaign->segment_id ?? 0) == $s->segment_id) ? 'selected' : ''; ?>>
+                                            <?php echo htmlspecialchars($s->name); ?>
+                                        </option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                            <div class="col-12" id="audience-reach-hint"></div>
+                            <div class="col-12" id="audience-verification-bar">
+                                <div class="p-2 px-3 border rounded bg-light d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                    <div class="small">
+                                        <strong class="text-dark"><i class="fa-solid fa-shield-check text-primary me-1"></i>Pre-Send Email Check:</strong>
+                                        <span class="text-muted">Check domains, typos, dead servers &amp; past bounces before launch to reduce bounce rate.</span>
+                                    </div>
+                                    <div class="d-flex flex-wrap align-items-center gap-2">
+                                        <label class="form-check-label small text-muted mb-0 d-flex align-items-center gap-1" style="cursor:pointer;">
+                                            <input type="checkbox" id="verify-force-recheck" class="form-check-input mt-0">
+                                            <span>Re-check all MX</span>
+                                        </label>
+                                        <a href="index.php?route=email_campaigns/bounced" target="_blank" class="btn btn-outline-danger btn-sm">
+                                            <i class="fa-solid fa-envelope-circle-xmark me-1"></i>Bounced List
+                                        </a>
+                                        <button type="button" class="btn btn-outline-primary btn-sm" id="btn-verify-audience-emails">
+                                            <i class="fa-solid fa-magnifying-glass-chart me-1"></i>Verify Audience Emails
+                                        </button>
+                                    </div>
                                 </div>
+                                <div id="audience-verification-result" class="mt-2 d-none"></div>
                             </div>
-                            <div class="col-md-4">
-                                <label class="form-label small fw-semibold">From Name <span class="text-danger">*</span></label>
-                                <input type="text" name="from_name" class="form-control" placeholder="Axiora Global" value="<?php echo htmlspecialchars($campaign->from_name ?? ($default_from_name ?? 'Axiora Global')); ?>" required>
+                        </div>
+                        <div class="guided-step-nav d-none justify-content-end mt-3 pt-2 border-top">
+                            <button type="button" class="btn btn-primary btn-sm px-3" onclick="jumpToCampaignStep(2);">Next: Domain &amp; Sender Mail <i class="fa-solid fa-arrow-right ms-1"></i></button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- STEP 2: Sending Domain & Sender Mail Setup -->
+                <div class="card border-0 shadow-sm mb-4 campaign-step-card" id="step-card-2" data-step="2">
+                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                        <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-globe me-2"></i>2. Sending Domain &amp; Mail Selection</h6>
+                        <span class="badge bg-light text-secondary border">Step 2 of 5</span>
+                    </div>
+                    <div class="card-body">
+                        <div class="row g-3">
+                            <?php
+                                $initialFromEmail = (!empty($campaign->from_email) && $campaign->from_email !== 'noreply@axiora.in')
+                                    ? trim((string)$campaign->from_email)
+                                    : ($default_from_email ?? 'contacts@axioraglobalsolutions.in');
+                                $initialFromEmailLower = strtolower($initialFromEmail);
+                                $initialFromDomain = strrchr($initialFromEmailLower, '@') !== false
+                                    ? strtolower(trim((string)substr(strrchr($initialFromEmailLower, '@'), 1)))
+                                    : '';
+
+                                $domainSenderGroups = $domain_sender_map ?? [];
+                                if (empty($domainSenderGroups) && !empty($sender_pool)) {
+                                    $tmpGroups = [];
+                                    foreach ($sender_pool as $sp) {
+                                        $spEmail = strtolower(trim((string)($sp->from_email ?? '')));
+                                        if ($spEmail === '') continue;
+                                        $spDom = strtolower(trim((string)($sp->domain_name ?? '')));
+                                        if ($spDom === '' && strrchr($spEmail, '@') !== false) {
+                                            $spDom = strtolower(trim((string)substr(strrchr($spEmail, '@'), 1)));
+                                        }
+                                        if ($spDom === '') continue;
+                                        if (!isset($tmpGroups[$spDom])) {
+                                            $tmpGroups[$spDom] = [
+                                                'domain_id' => (int)($sp->domain_id ?? 0),
+                                                'domain_name' => $spDom,
+                                                'is_default' => false,
+                                                'reputation_status' => 'healthy',
+                                                'category_scope' => (string)($sp->category_scope ?? 'marketing_optin'),
+                                                'senders' => []
+                                            ];
+                                        }
+                                        $tmpGroups[$spDom]['senders'][] = [
+                                            'sender_id' => (int)($sp->sender_id ?? 0),
+                                            'from_email' => $spEmail,
+                                            'from_name' => trim((string)($sp->from_name ?? '')) ?: 'Axiora Global Solutions',
+                                            'reply_to' => trim((string)($sp->reply_to ?? '')),
+                                            'is_active' => true,
+                                            'category_scope' => (string)($sp->category_scope ?? 'marketing_optin'),
+                                        ];
+                                    }
+                                    $domainSenderGroups = array_values($tmpGroups);
+                                }
+                                $availableDomainNames = array_column($domainSenderGroups, 'domain_name');
+                                $isInitialDomainKnown = ($initialFromDomain !== '' && in_array($initialFromDomain, $availableDomainNames, true));
+                                $initialSelectedDomain = $isInitialDomainKnown ? $initialFromDomain : '__custom__';
+                            ?>
+                            <div class="col-md-6">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <label class="form-label small fw-semibold mb-0" for="sending_domain_select">Select Sending Domain <span class="text-danger">*</span></label>
+                                    <a href="index.php?route=email_campaigns/domains" target="_blank" class="small text-decoration-none"><i class="fa-solid fa-plus-circle me-1"></i>Add Domain / Mails</a>
+                                </div>
+                                <select id="sending_domain_select" class="form-select" onchange="handleSendingDomainChange(this.value);">
+                                    <?php foreach ($domainSenderGroups as $dg): ?>
+                                        <?php
+                                            $dgName = (string)$dg['domain_name'];
+                                            $dgCount = count($dg['senders'] ?? []);
+                                            $isQuarantined = (($dg['reputation_status'] ?? 'healthy') === 'quarantined');
+                                            $dgLabel = $dgName . ' (' . $dgCount . ($dgCount === 1 ? ' mail' : ' mails') . ')'
+                                                . (!empty($dg['is_default']) ? ' ★' : '')
+                                                . ($isQuarantined ? ' [Quarantined]' : '');
+                                        ?>
+                                        <option value="<?php echo htmlspecialchars($dgName); ?>" <?php echo $initialSelectedDomain === $dgName ? 'selected' : ''; ?> <?php echo $isQuarantined ? 'disabled' : ''; ?>>
+                                            <?php echo htmlspecialchars($dgLabel); ?>
+                                        </option>
+                                    <?php endforeach; ?>
+                                    <option value="__custom__" <?php echo $initialSelectedDomain === '__custom__' ? 'selected' : ''; ?>>-- Custom Email / Manual Entry --</option>
+                                </select>
+                                <div class="form-text small"><i class="fa-solid fa-globe text-primary me-1"></i>Choose a verified domain to filter its available sender emails.</div>
                             </div>
-                            <div class="col-md-4">
-                                <label class="form-label small fw-semibold">From Email Address <span class="text-danger">*</span></label>
-                                <input type="email" name="from_email" id="from_email" list="pool-senders-datalist" class="form-control font-monospace" placeholder="contacts@axioraglobalsolutions.in" value="<?php echo htmlspecialchars((!empty($campaign->from_email) && $campaign->from_email !== 'noreply@axiora.in') ? $campaign->from_email : ($default_from_email ?? 'contacts@axioraglobalsolutions.in')); ?>" required>
+                            <div class="col-md-6">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <label class="form-label small fw-semibold mb-0" for="sender_email_select">From Email Address (Select Mail) <span class="text-danger">*</span></label>
+                                    <button type="button" class="btn btn-link btn-sm p-0 small text-decoration-none d-none" id="btn_back_to_domain_mails" onclick="restoreDomainEmailDropdown();">
+                                        <i class="fa-solid fa-list me-1"></i>Select from list
+                                    </button>
+                                </div>
+                                <select id="sender_email_select" class="form-select <?php echo $initialSelectedDomain === '__custom__' ? 'd-none' : ''; ?>" onchange="handleSenderEmailSelectChange(this.value);"></select>
+                                <input type="email" name="from_email" id="from_email" list="pool-senders-datalist" class="form-control <?php echo $initialSelectedDomain === '__custom__' ? '' : 'd-none mt-2'; ?>" placeholder="contacts@axioraglobalsolutions.in" value="<?php echo htmlspecialchars($initialFromEmail); ?>" required>
                                 <datalist id="pool-senders-datalist">
                                     <?php foreach (($sender_pool ?? []) as $sp): ?>
                                         <option value="<?php echo htmlspecialchars($sp->from_email); ?>"><?php echo htmlspecialchars($sp->from_name . ' (' . $sp->from_email . ')'); ?></option>
                                     <?php endforeach; ?>
                                 </datalist>
-                                <div class="form-text small"><i class="fa-solid fa-circle-check text-success me-1"></i>Pick any pool sender for parallel campaigns (e.g. <code>contacts@</code>, <code>grow@</code>).</div>
-                            </div>
-                            <div class="col-md-4">
-                                <label class="form-label small fw-semibold">Reply-To Email <span class="text-success small fw-medium">(Customer Replies)</span></label>
-                                <input type="email" name="reply_to" class="form-control font-monospace" placeholder="contacts@axioraglobalsolutions.com" value="<?php echo htmlspecialchars(!empty($campaign->reply_to) ? $campaign->reply_to : ($default_reply_to ?? 'contacts@axioraglobalsolutions.com')); ?>">
-                                <div class="form-text small"><i class="fa-solid fa-inbox text-info me-1"></i>Customer replies route directly to your active Zoho inbox.</div>
+                                <div class="form-text small" id="sender_email_hint"><i class="fa-solid fa-circle-check text-success me-1"></i>Shows active sender emails configured under the selected domain.</div>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label small fw-semibold">Preheader Snippet</label>
-                                <input type="text" name="preheader" class="form-control" placeholder="Preview text shown next to subject line in inbox" value="<?php echo htmlspecialchars($campaign->preheader ?? ''); ?>">
+                                <label class="form-label small fw-semibold">From Name <span class="text-danger">*</span></label>
+                                <input type="text" name="from_name" id="from_name" class="form-control" placeholder="Axiora Global" value="<?php echo htmlspecialchars($campaign->from_name ?? ($default_from_name ?? 'Axiora Global')); ?>" required>
                             </div>
-                            <!-- Deliverability Guardrails: Warm-Up & Anti-Bulk Pacing -->
-                            <div class="col-md-4">
-                                <label class="form-label small fw-semibold">
-                                    <i class="fa-solid fa-stopwatch text-warning me-1"></i>Dispatch Pacing (Per-Domain Gap)
-                                </label>
-                                <?php $minPacingUi = (($campaign->campaign_category ?? 'marketing_optin') === 'cold_outreach') ? 120 : 15; ?>
-                                <div class="input-group">
-                                    <input type="number" min="<?php echo $minPacingUi; ?>" step="5" name="send_interval_seconds" id="send_interval_seconds" class="form-control font-monospace" value="<?php echo htmlspecialchars($campaign->send_interval_seconds ?? '120'); ?>" required>
-                                    <span class="input-group-text bg-light text-muted small">Sec</span>
-                                </div>
-                                <div class="form-text small text-muted" id="pacing-hint-text"><i class="fa-solid fa-shield-halved text-success me-1"></i>Opt-in min 15s/domain; Cold B2B strictly &ge;120s/domain.</div>
-                            </div>
-                            <div class="col-md-4">
-                                <label class="form-label small fw-semibold">Daily Campaign Send Limit</label>
-                                <input type="number" min="10" max="50000" name="daily_send_limit" class="form-control font-monospace" placeholder="Auto (Warmup / Pool Cap)" value="<?php echo htmlspecialchars((string)($campaign->daily_send_limit ?? '')); ?>">
-                                <div class="form-text small text-muted">Caps dispatches per 24h window.</div>
-                            </div>
-                            <div class="col-md-2">
-                                <label class="form-label small fw-semibold">Max Bounce %</label>
-                                <input type="number" step="0.1" min="0.5" max="10" name="bounce_pause_threshold" class="form-control font-monospace" value="<?php echo htmlspecialchars((string)($campaign->bounce_pause_threshold ?? '2.0')); ?>">
-                            </div>
-                            <div class="col-md-2">
-                                <label class="form-label small fw-semibold">Max Complaint %</label>
-                                <input type="number" step="0.01" min="0.02" max="1" name="complaint_pause_threshold" class="form-control font-monospace" value="<?php echo htmlspecialchars((string)($campaign->complaint_pause_threshold ?? '0.10')); ?>">
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold">Reply-To Email <span class="text-success small fw-medium">(Customer Replies)</span></label>
+                                <input type="email" name="reply_to" id="reply_to" class="form-control" placeholder="contacts@axioraglobalsolutions.com" value="<?php echo htmlspecialchars(!empty($campaign->reply_to) ? $campaign->reply_to : ($default_reply_to ?? 'contacts@axioraglobalsolutions.com')); ?>">
+                                <div class="form-text small"><i class="fa-solid fa-inbox text-info me-1"></i>Auto-syncs with selected mail or customize for Zoho replies.</div>
                             </div>
                             <script>
-                            function syncCategoryPacingGuardrails(cat) {
-                                var inp = document.getElementById('send_interval_seconds');
-                                var hint = document.getElementById('pacing-hint-text');
-                                if (!inp) return;
-                                if (cat === 'cold_outreach') {
-                                    inp.min = '120';
-                                    if (parseInt(inp.value || '0', 10) < 120) inp.value = '120';
-                                    if (hint) hint.innerHTML = '<i class="fa-solid fa-shield-halved text-warning me-1"></i>Cold B2B strictly enforces >= 120s per domain.';
-                                } else if (cat === 'transactional') {
-                                    inp.min = '0';
-                                    if (hint) hint.innerHTML = '<i class="fa-solid fa-bolt text-info me-1"></i>Transactional lane dispatches immediately via isolated queue.';
-                                } else {
-                                    inp.min = '15';
-                                    if (parseInt(inp.value || '0', 10) < 15) inp.value = '15';
-                                    if (hint) hint.innerHTML = '<i class="fa-solid fa-shield-halved text-success me-1"></i>Opt-in min 15s per domain (configurable across warmed domains).';
+                            (function() {
+                                const DOMAIN_SENDER_GROUPS = <?php echo json_encode($domainSenderGroups, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>;
+                                const IS_EDIT_MODE = <?php echo $campaign ? 'true' : 'false'; ?>;
+                                const INITIAL_FROM_EMAIL = <?php echo json_encode($initialFromEmailLower, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>;
+
+                                const domainSelect = document.getElementById('sending_domain_select');
+                                const mailSelect = document.getElementById('sender_email_select');
+                                const fromEmailInput = document.getElementById('from_email');
+                                const fromNameInput = document.getElementById('from_name');
+                                const replyToInput = document.getElementById('reply_to');
+                                const backToListBtn = document.getElementById('btn_back_to_domain_mails');
+                                const emailHint = document.getElementById('sender_email_hint');
+
+                                let userEditedFromName = IS_EDIT_MODE;
+                                let userEditedReplyTo = IS_EDIT_MODE;
+                                if (fromNameInput) {
+                                    fromNameInput.addEventListener('input', function() { userEditedFromName = true; });
                                 }
-                            }
+                                if (replyToInput) {
+                                    replyToInput.addEventListener('input', function() { userEditedReplyTo = true; });
+                                }
+
+                                function findDomainGroup(domainName) {
+                                    const key = String(domainName || '').trim().toLowerCase();
+                                    return DOMAIN_SENDER_GROUPS.find(g => String(g.domain_name || '').toLowerCase() === key) || null;
+                                }
+
+                                function applySenderMetadata(senderObj, forceSync) {
+                                    if (!senderObj) return;
+                                    if (fromNameInput && senderObj.from_name && (forceSync || !userEditedFromName)) {
+                                        fromNameInput.value = senderObj.from_name;
+                                    }
+                                    if (replyToInput && senderObj.reply_to && (forceSync || !userEditedReplyTo)) {
+                                        replyToInput.value = senderObj.reply_to;
+                                    }
+                                }
+
+                                window.handleSendingDomainChange = function(domainVal, isInitialLoad) {
+                                    if (!mailSelect || !fromEmailInput) return;
+                                    const dom = String(domainVal || '').trim().toLowerCase();
+
+                                    if (dom === '__custom__' || dom === '') {
+                                        mailSelect.classList.add('d-none');
+                                        fromEmailInput.classList.remove('d-none');
+                                        if (backToListBtn) backToListBtn.classList.add('d-none');
+                                        if (emailHint) {
+                                            emailHint.innerHTML = '<i class="fa-solid fa-keyboard text-secondary me-1"></i>Enter any verified AWS SES sender email address manually.';
+                                        }
+                                        return;
+                                    }
+
+                                    const group = findDomainGroup(dom);
+                                    const senders = (group && Array.isArray(group.senders)) ? group.senders : [];
+                                    mailSelect.innerHTML = '';
+
+                                    if (senders.length === 0) {
+                                        mailSelect.classList.add('d-none');
+                                        fromEmailInput.classList.remove('d-none');
+                                        if (backToListBtn) backToListBtn.classList.add('d-none');
+                                        if (!isInitialLoad) {
+                                            const curVal = String(fromEmailInput.value || '').trim().toLowerCase();
+                                            if (!curVal.endsWith('@' + dom)) {
+                                                fromEmailInput.value = 'contacts@' + dom;
+                                            }
+                                        }
+                                        fromEmailInput.placeholder = 'contacts@' + dom;
+                                        if (emailHint) {
+                                            emailHint.innerHTML = '<i class="fa-solid fa-circle-info text-warning me-1"></i>No saved mails for <strong class="text-dark">' + dom + '</strong> yet. Type an email above or add mails under Domains &amp; DNS.';
+                                        }
+                                        return;
+                                    }
+
+                                    senders.forEach(s => {
+                                        const opt = document.createElement('option');
+                                        opt.value = s.from_email;
+                                        opt.textContent = s.from_email;
+                                        mailSelect.appendChild(opt);
+                                    });
+
+                                    const customOpt = document.createElement('option');
+                                    customOpt.value = '__custom_for_domain__';
+                                    customOpt.textContent = '+ Enter custom @' + dom + ' email...';
+                                    mailSelect.appendChild(customOpt);
+
+                                    const targetEmail = isInitialLoad ? INITIAL_FROM_EMAIL : String(fromEmailInput.value || '').trim().toLowerCase();
+                                    const matched = senders.find(s => String(s.from_email || '').toLowerCase() === targetEmail);
+
+                                    if (matched) {
+                                        mailSelect.value = matched.from_email;
+                                        mailSelect.classList.remove('d-none');
+                                        fromEmailInput.classList.add('d-none');
+                                        fromEmailInput.value = matched.from_email;
+                                        if (backToListBtn) backToListBtn.classList.add('d-none');
+                                        if (!isInitialLoad) applySenderMetadata(matched, true);
+                                    } else if (isInitialLoad && targetEmail && targetEmail.endsWith('@' + dom)) {
+                                        mailSelect.value = '__custom_for_domain__';
+                                        mailSelect.classList.add('d-none');
+                                        fromEmailInput.classList.remove('d-none');
+                                        if (backToListBtn) backToListBtn.classList.remove('d-none');
+                                    } else {
+                                        const firstSender = senders[0];
+                                        mailSelect.value = firstSender.from_email;
+                                        mailSelect.classList.remove('d-none');
+                                        fromEmailInput.classList.add('d-none');
+                                        fromEmailInput.value = firstSender.from_email;
+                                        if (backToListBtn) backToListBtn.classList.add('d-none');
+                                        if (!isInitialLoad) applySenderMetadata(firstSender, true);
+                                    }
+
+                                    if (emailHint) {
+                                        emailHint.innerHTML = '<i class="fa-solid fa-circle-check text-success me-1"></i>' + senders.length + ' sender mail(s) available under <strong class="text-dark">' + dom + '</strong>.';
+                                    }
+                                };
+
+                                window.handleSenderEmailSelectChange = function(val) {
+                                    if (!domainSelect || !mailSelect || !fromEmailInput) return;
+                                    const dom = String(domainSelect.value || '').trim().toLowerCase();
+                                    const group = findDomainGroup(dom);
+                                    const senders = (group && Array.isArray(group.senders)) ? group.senders : [];
+
+                                    if (val === '__custom_for_domain__') {
+                                        mailSelect.classList.add('d-none');
+                                        fromEmailInput.classList.remove('d-none');
+                                        if (backToListBtn) backToListBtn.classList.remove('d-none');
+                                        if (!String(fromEmailInput.value || '').trim().toLowerCase().endsWith('@' + dom)) {
+                                            fromEmailInput.value = 'contacts@' + dom;
+                                        }
+                                        fromEmailInput.focus();
+                                        return;
+                                    }
+
+                                    mailSelect.classList.remove('d-none');
+                                    fromEmailInput.classList.add('d-none');
+                                    if (backToListBtn) backToListBtn.classList.add('d-none');
+                                    fromEmailInput.value = val;
+
+                                    const chosen = senders.find(s => String(s.from_email || '').toLowerCase() === String(val || '').toLowerCase());
+                                    applySenderMetadata(chosen, true);
+                                };
+
+                                window.restoreDomainEmailDropdown = function() {
+                                    if (!domainSelect || !mailSelect || !fromEmailInput) return;
+                                    const dom = String(domainSelect.value || '').trim().toLowerCase();
+                                    const group = findDomainGroup(dom);
+                                    const senders = (group && Array.isArray(group.senders)) ? group.senders : [];
+                                    if (senders.length === 0) return;
+
+                                    mailSelect.classList.remove('d-none');
+                                    fromEmailInput.classList.add('d-none');
+                                    if (backToListBtn) backToListBtn.classList.add('d-none');
+                                    mailSelect.value = senders[0].from_email;
+                                    fromEmailInput.value = senders[0].from_email;
+                                    applySenderMetadata(senders[0], true);
+                                };
+
+                                if (domainSelect) {
+                                    handleSendingDomainChange(domainSelect.value, true);
+                                }
+                            })();
                             </script>
-                            <div class="col-md-6">
-                                <label class="form-label small fw-semibold">
-                                    <i class="fa-solid fa-temperature-arrow-up text-info me-1"></i>Email Warmup Option
-                                </label>
-                                <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light">
-                                    <div>
-                                        <div class="fw-semibold small">Enforce Warm-Up Schedule</div>
-                                        <div class="text-muted" style="font-size:0.75rem;">Daily stage caps (50/day up to 10k/day) protect domain sender reputation.</div>
-                                    </div>
-                                    <div class="form-check form-switch mb-0">
-                                        <input class="form-check-input" type="checkbox" name="is_warmup_enabled" id="is_warmup_enabled" value="1" <?php echo (!isset($campaign->is_warmup_enabled) || (int)$campaign->is_warmup_enabled === 1) ? 'checked' : ''; ?>>
-                                    </div>
-                                </div>
-                            </div>
                             <!-- Multi-Domain Sender Rotation Pool -->
                             <?php
                                 $poolSenders = $sender_pool ?? [];
@@ -165,15 +427,12 @@
                                     }
                                 }
                             ?>
-                            <div class="col-md-6">
-                                <label class="form-label small fw-semibold">
-                                    <i class="fa-solid fa-arrows-rotate text-primary me-1"></i>Multi-Domain Sender Rotation
-                                </label>
+                            <div class="col-12">
                                 <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light">
                                     <div>
-                                        <div class="fw-semibold small">Rotate Pool &amp; Parallel Pacing</div>
+                                        <div class="fw-semibold small"><i class="fa-solid fa-arrows-rotate text-primary me-1"></i>Multi-Domain Sender Rotation (Optional Parallel Dispatch)</div>
                                         <div class="text-muted" style="font-size:0.75rem;">
-                                            <?php echo count($poolSenders); ?> active sender(s) available &bull; <a href="index.php?route=email_campaigns/domains" target="_blank">Manage Pool</a>
+                                            Rotate sends across multiple emails &amp; domains automatically (<?php echo count($poolSenders); ?> active sender(s) available &bull; <a href="index.php?route=email_campaigns/domains" target="_blank">Manage Pool</a>)
                                         </div>
                                     </div>
                                     <div class="form-check form-switch mb-0">
@@ -181,78 +440,123 @@
                                     </div>
                                 </div>
                             </div>
-                            <div class="col-md-6">
-                                <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light">
-                                    <div>
-                                        <div class="fw-semibold small"><i class="fa-solid fa-eye text-success me-1"></i>Track Email Opens</div>
-                                        <div class="text-muted" style="font-size:0.75rem;">Updates Opens count in dashboard when recipient loads email.</div>
-                                    </div>
-                                    <div class="form-check form-switch mb-0">
-                                        <input type="hidden" name="track_opens" value="0">
-                                        <input class="form-check-input" type="checkbox" name="track_opens" id="track_opens" value="1" <?php echo (!isset($campaign->track_opens) || (int)$campaign->track_opens === 1) ? 'checked' : ''; ?>>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="col-md-6">
-                                <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light">
-                                    <div>
-                                        <div class="fw-semibold small"><i class="fa-solid fa-arrow-pointer text-info me-1"></i>Track Link Clicks</div>
-                                        <div class="text-muted" style="font-size:0.75rem;">Updates Clicks count in dashboard when recipient clicks links.</div>
-                                    </div>
-                                    <div class="form-check form-switch mb-0">
-                                        <input type="hidden" name="track_clicks" value="0">
-                                        <input class="form-check-input" type="checkbox" name="track_clicks" id="track_clicks" value="1" <?php echo (!isset($campaign->track_clicks) || (int)$campaign->track_clicks === 1) ? 'checked' : ''; ?>>
-                                    </div>
-                                </div>
-                            </div>
                             <div class="col-12 <?php echo $isRotEnabled ? '' : 'd-none'; ?>" id="sender-pool-selector-box">
                                 <div class="p-3 border rounded bg-light-subtle">
-                                    <div class="small fw-semibold mb-2 text-dark">
-                                        <i class="fa-solid fa-layer-group text-primary me-1"></i>Select Active Pool Senders for Parallel Dispatch (120s per domain):
+                                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                                        <div>
+                                            <div class="small fw-semibold text-dark">
+                                                <i class="fa-solid fa-layer-group text-primary me-1"></i>Select Domains &amp; Sender Emails for Parallel Dispatch (per-domain pacing):
+                                            </div>
+                                            <div class="small text-muted" id="pool-selection-summary">Calculating selected pool senders...</div>
+                                        </div>
+                                        <?php if (!empty($poolSenders)): ?>
+                                            <div class="btn-group btn-group-sm">
+                                                <button type="button" class="btn btn-outline-primary py-0 px-2" onclick="toggleAllPoolSenders(true);">Select All</button>
+                                                <button type="button" class="btn btn-outline-secondary py-0 px-2" onclick="toggleAllPoolSenders(false);">Clear All</button>
+                                            </div>
+                                        <?php endif; ?>
                                     </div>
                                     <?php if (empty($poolSenders)): ?>
-                                        <div class="small text-muted">No active pool senders found. Add multiple verified domains under <a href="index.php?route=email_campaigns/domains">Domains &amp; DNS &rarr; Sender Rotation Pool</a>.</div>
+                                        <div class="small text-muted">No active pool senders found. Add multiple verified domains and mails under <a href="index.php?route=email_campaigns/domains">Domains &amp; DNS &rarr; Sender Rotation Pool</a>.</div>
                                     <?php else: ?>
-                                        <div class="row g-2">
-                                            <?php foreach ($poolSenders as $ps): ?>
-                                                <?php
-                                                    $pe = strtolower(trim((string)$ps->from_email));
-                                                    $isChecked = empty($selectedPoolEmails) || in_array($pe, $selectedPoolEmails, true);
-                                                ?>
-                                                <div class="col-md-6">
-                                                    <label class="d-flex align-items-center gap-2 p-2 bg-white border rounded small mb-0" style="cursor:pointer;">
-                                                        <input class="form-check-input mt-0" type="checkbox" name="sender_pool_emails[]" value="<?php echo htmlspecialchars($pe); ?>" <?php echo $isChecked ? 'checked' : ''; ?>>
-                                                        <span class="font-monospace fw-semibold text-truncate"><?php echo htmlspecialchars($pe); ?></span>
-                                                        <span class="badge bg-secondary-subtle text-secondary ms-auto"><?php echo htmlspecialchars($ps->domain_name); ?></span>
-                                                    </label>
+                                        <?php
+                                            $poolByDomain = [];
+                                            foreach ($poolSenders as $ps) {
+                                                $pe = strtolower(trim((string)$ps->from_email));
+                                                $pDom = strtolower(trim((string)($ps->domain_name ?? '')));
+                                                if ($pDom === '' && strrchr($pe, '@') !== false) {
+                                                    $pDom = strtolower(trim((string)substr(strrchr($pe, '@'), 1)));
+                                                }
+                                                $poolByDomain[$pDom][] = $ps;
+                                            }
+                                            ksort($poolByDomain);
+                                        ?>
+                                        <div class="d-flex flex-column gap-3">
+                                            <?php foreach ($poolByDomain as $pDom => $domSenders): ?>
+                                                <div class="border rounded bg-white p-2">
+                                                    <div class="d-flex justify-content-between align-items-center pb-2 mb-2 border-bottom">
+                                                        <div class="small fw-bold text-primary">
+                                                            <i class="fa-solid fa-globe me-1"></i><?php echo htmlspecialchars($pDom); ?>
+                                                            <span class="badge bg-primary-subtle text-primary ms-1"><?php echo count($domSenders); ?> mail(s)</span>
+                                                        </div>
+                                                        <div class="btn-group btn-group-sm">
+                                                            <button type="button" class="btn btn-link btn-sm py-0 px-1 text-decoration-none" onclick="toggleDomainPoolGroup('<?php echo htmlspecialchars($pDom, ENT_QUOTES); ?>', true);">All</button>
+                                                            <button type="button" class="btn btn-link btn-sm py-0 px-1 text-decoration-none text-secondary" onclick="toggleDomainPoolGroup('<?php echo htmlspecialchars($pDom, ENT_QUOTES); ?>', false);">None</button>
+                                                        </div>
+                                                    </div>
+                                                    <div class="row g-2">
+                                                        <?php foreach ($domSenders as $ps): ?>
+                                                            <?php
+                                                                $pe = strtolower(trim((string)$ps->from_email));
+                                                                $isChecked = empty($selectedPoolEmails) || in_array($pe, $selectedPoolEmails, true);
+                                                            ?>
+                                                            <div class="col-md-6">
+                                                                <label class="d-flex align-items-center gap-2 p-2 bg-light-subtle border rounded small mb-0" style="cursor:pointer;">
+                                                                    <input class="form-check-input mt-0 pool-sender-checkbox" type="checkbox" name="sender_pool_emails[]" data-domain="<?php echo htmlspecialchars($pDom); ?>" value="<?php echo htmlspecialchars($pe); ?>" <?php echo $isChecked ? 'checked' : ''; ?> onchange="updatePoolSelectionSummary();">
+                                                                    <span class="fw-semibold text-truncate"><?php echo htmlspecialchars($pe); ?></span>
+                                                                </label>
+                                                            </div>
+                                                        <?php endforeach; ?>
+                                                    </div>
                                                 </div>
                                             <?php endforeach; ?>
                                         </div>
+                                        <script>
+                                        function toggleDomainPoolGroup(dom, checked) {
+                                            document.querySelectorAll('.pool-sender-checkbox').forEach(function(cb) {
+                                                if ((cb.getAttribute('data-domain') || '') === dom) {
+                                                    cb.checked = !!checked;
+                                                }
+                                            });
+                                            updatePoolSelectionSummary();
+                                        }
+                                        function toggleAllPoolSenders(checked) {
+                                            document.querySelectorAll('.pool-sender-checkbox').forEach(function(cb) {
+                                                cb.checked = !!checked;
+                                            });
+                                            updatePoolSelectionSummary();
+                                        }
+                                        function updatePoolSelectionSummary() {
+                                            const el = document.getElementById('pool-selection-summary');
+                                            if (!el) return;
+                                            const checked = Array.from(document.querySelectorAll('.pool-sender-checkbox:checked'));
+                                            const domains = new Set(checked.map(cb => cb.getAttribute('data-domain') || ''));
+                                            el.textContent = checked.length + ' mail(s) across ' + domains.size + ' domain(s) selected for rotation';
+                                        }
+                                        updatePoolSelectionSummary();
+                                        </script>
                                     <?php endif; ?>
                                 </div>
                             </div>
                         </div>
+                        <div class="guided-step-nav d-none justify-content-between mt-3 pt-2 border-top">
+                            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="jumpToCampaignStep(1);"><i class="fa-solid fa-arrow-left me-1"></i>Back: Basics &amp; Audience</button>
+                            <button type="button" class="btn btn-primary btn-sm px-3" onclick="jumpToCampaignStep(3);">Next: Subject &amp; Preheader <i class="fa-solid fa-arrow-right ms-1"></i></button>
+                        </div>
                     </div>
                 </div>
 
-                <!-- 2. Subject Line & Optional A/B Split Testing -->
-                <div class="card border-0 shadow-sm mb-4">
+                <!-- STEP 3: Subject Line, Preheader & Optional A/B Testing -->
+                <div class="card border-0 shadow-sm mb-4 campaign-step-card" id="step-card-3" data-step="3">
                     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <div class="d-flex align-items-center gap-2">
-                            <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-flask-vial me-2"></i>2. Subject Line & A/B Testing</h6>
+                            <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-heading me-2"></i>3. Subject Line &amp; Preheader</h6>
                             <button type="button" class="btn btn-outline-primary btn-sm py-1 px-2" id="btn-open-ai-subject" data-bs-toggle="modal" data-bs-target="#aiSubjectModal">
                                 <i class="fa-solid fa-wand-magic-sparkles text-primary me-1"></i>AI Subject Copilot
                             </button>
                         </div>
-                        <div class="form-check form-switch mb-0">
-                            <input class="form-check-input" type="checkbox" id="ab_toggle" <?php echo (!empty($campaign->subject_b)) ? 'checked' : ''; ?>>
-                            <label class="form-check-label small fw-semibold" for="ab_toggle">Enable A/B Subject Test</label>
+                        <div class="d-flex align-items-center gap-3">
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input" type="checkbox" id="ab_toggle" <?php echo (!empty($campaign->subject_b)) ? 'checked' : ''; ?>>
+                                <label class="form-check-label small fw-semibold" for="ab_toggle">A/B Test</label>
+                            </div>
+                            <span class="badge bg-light text-secondary border">Step 3 of 5</span>
                         </div>
                     </div>
                     <div class="card-body">
                         <div class="mb-3">
                             <div class="d-flex justify-content-between align-items-center mb-1">
-                                <label class="form-label small fw-semibold mb-0">Subject Line (Variant A) <span class="text-danger">*</span></label>
+                                <label class="form-label small fw-semibold mb-0" for="subject_a">Subject Line (Variant A) <span class="text-danger">*</span></label>
                                 <span class="badge bg-secondary-subtle text-secondary small" id="subject-char-count">0 / 55 chars</span>
                             </div>
                             <div class="input-group">
@@ -265,6 +569,11 @@
                                 <div class="form-text small mb-0">Recommended: 30–55 chars. Avoid ALL-CAPS and spam triggers like "FREE", "GUARANTEED".</div>
                                 <div id="subject-spam-indicator" class="small"></div>
                             </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" for="preheader_input">Preheader Snippet <span class="text-muted fw-normal">(Optional inbox preview text)</span></label>
+                            <input type="text" name="preheader" id="preheader_input" class="form-control" placeholder="Preview text shown next to subject line in inbox" value="<?php echo htmlspecialchars($campaign->preheader ?? ''); ?>">
                         </div>
 
                         <!-- A/B Test Container -->
@@ -293,45 +602,15 @@
                                 </div>
                             </div>
                         </div>
-                    </div>
-                </div>
-
-                <!-- 3. Target Audience -->
-                <div class="card border-0 shadow-sm mb-4">
-                    <div class="card-header bg-white py-3">
-                        <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-users-viewfinder me-2"></i>3. Target Audience Selection</h6>
-                    </div>
-                    <div class="card-body">
-                        <div class="row g-3">
-                            <div class="col-md-6">
-                                <label class="form-label small fw-semibold">Select Subscriber List</label>
-                                <select name="list_id" id="audience_list" class="form-select">
-                                    <option value="">-- None / Use Dynamic Segment --</option>
-                                    <option value="-1" data-count="-1" <?php echo (($campaign->list_id ?? 0) == -1) ? 'selected' : ''; ?>>★ All Active Subscribers (Broadcast to All Contacts)</option>
-                                    <?php foreach ($lists as $l): ?>
-                                        <option value="<?php echo $l->list_id; ?>" data-count="<?php echo (int)$l->active_subscribers; ?>" <?php echo (($campaign->list_id ?? 0) == $l->list_id) ? 'selected' : ''; ?>>
-                                            <?php echo htmlspecialchars($l->name); ?> (<?php echo number_format($l->active_subscribers); ?> subscribers)
-                                        </option>
-                                    <?php endforeach; ?>
-                                </select>
-                            </div>
-                            <div class="col-md-6">
-                                <label class="form-label small fw-semibold">Or Select Dynamic Segment</label>
-                                <select name="segment_id" id="audience_segment" class="form-select">
-                                    <option value="">-- None / Use List --</option>
-                                    <?php foreach ($segments as $s): ?>
-                                        <option value="<?php echo $s->segment_id; ?>" <?php echo (($campaign->segment_id ?? 0) == $s->segment_id) ? 'selected' : ''; ?>>
-                                            <?php echo htmlspecialchars($s->name); ?>
-                                        </option>
-                                    <?php endforeach; ?>
-                                </select>
-                            </div>
-                            <div class="col-12" id="audience-reach-hint"></div>
+                        <div class="guided-step-nav d-none justify-content-between mt-3 pt-2 border-top">
+                            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="jumpToCampaignStep(2);"><i class="fa-solid fa-arrow-left me-1"></i>Back: Domain &amp; Mail</button>
+                            <button type="button" class="btn btn-primary btn-sm px-3" onclick="jumpToCampaignStep(4);">Next: Template &amp; Content <i class="fa-solid fa-arrow-right ms-1"></i></button>
                         </div>
                     </div>
                 </div>
 
-                <!-- 4. Template & Content Editor -->
+                <!-- STEP 4: Template & Content Editor (Untouched Editor & Template Loader) -->
+                <div class="campaign-step-card" id="step-card-4" data-step="4">
                 <div class="card border-0 shadow-sm mb-4" id="email-editor-card">
                     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-envelope-open-text me-2"></i>4. Email Content & Design</h6>
@@ -528,11 +807,131 @@
                             </div>
                         </div>
                     </div><!-- /.card-body -->
+                    <div class="guided-step-nav d-none justify-content-between px-3 pb-3 pt-2 border-top bg-white">
+                        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="jumpToCampaignStep(3);"><i class="fa-solid fa-arrow-left me-1"></i>Back: Subject &amp; Preheader</button>
+                        <button type="button" class="btn btn-primary btn-sm px-3" onclick="jumpToCampaignStep(5);">Next: Delivery &amp; Limits <i class="fa-solid fa-arrow-right ms-1"></i></button>
+                    </div>
                 </div><!-- /#email-editor-card -->
+                </div><!-- /#step-card-4 -->
+
+                <!-- STEP 5: Delivery Pacing, Tracking & Safety Limits -->
+                <div class="card border-0 shadow-sm mb-4 campaign-step-card" id="step-card-5" data-step="5">
+                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <div>
+                            <h6 class="fw-bold mb-0 text-primary"><i class="fa-solid fa-sliders me-2"></i>5. Delivery Pacing, Tracking &amp; Safety Limits</h6>
+                            <div class="small text-muted mt-1" id="delivery-settings-summary-text">120s per-domain gap &bull; Warm-Up ON &bull; Opens &amp; Clicks Tracked</div>
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <button type="button" class="btn btn-outline-secondary btn-sm" id="btn-toggle-delivery-settings" onclick="toggleDeliverySettingsBody();">
+                                <i class="fa-solid fa-chevron-down me-1"></i>Customize
+                            </button>
+                            <span class="badge bg-light text-secondary border">Step 5 of 5</span>
+                        </div>
+                    </div>
+                    <div class="card-body d-none" id="delivery-settings-body">
+                        <div class="row g-3">
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold">
+                                    <i class="fa-solid fa-stopwatch text-warning me-1"></i>Dispatch Pacing (Per-Domain Gap)
+                                </label>
+                                <?php $minPacingUi = (($campaign->campaign_category ?? 'marketing_optin') === 'cold_outreach') ? 120 : 15; ?>
+                                <div class="input-group">
+                                    <input type="number" min="<?php echo $minPacingUi; ?>" step="5" name="send_interval_seconds" id="send_interval_seconds" class="form-control" value="<?php echo htmlspecialchars($campaign->send_interval_seconds ?? '120'); ?>" required>
+                                    <span class="input-group-text bg-light text-muted small">Sec</span>
+                                </div>
+                                <div class="form-text small text-muted" id="pacing-hint-text"><i class="fa-solid fa-shield-halved text-success me-1"></i>Opt-in min 15s/domain; Cold B2B strictly &ge;120s/domain.</div>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold">Daily Campaign Send Limit</label>
+                                <input type="number" min="10" max="50000" name="daily_send_limit" id="daily_send_limit" class="form-control" placeholder="Auto (Warmup / Pool Cap)" value="<?php echo htmlspecialchars((string)($campaign->daily_send_limit ?? '')); ?>">
+                                <div class="form-text small text-muted">Caps dispatches per 24h window.</div>
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label small fw-semibold">Max Bounce %</label>
+                                <input type="number" step="0.1" min="0.5" max="10" name="bounce_pause_threshold" class="form-control" value="<?php echo htmlspecialchars((string)($campaign->bounce_pause_threshold ?? '2.0')); ?>">
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label small fw-semibold">Max Complaint %</label>
+                                <input type="number" step="0.01" min="0.02" max="1" name="complaint_pause_threshold" class="form-control" value="<?php echo htmlspecialchars((string)($campaign->complaint_pause_threshold ?? '0.10')); ?>">
+                            </div>
+                            <div class="col-md-4">
+                                <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light h-100">
+                                    <div>
+                                        <div class="fw-semibold small"><i class="fa-solid fa-temperature-arrow-up text-info me-1"></i>Warm-Up Schedule</div>
+                                        <div class="text-muted" style="font-size:0.72rem;">Progressive daily caps (50–10k/day).</div>
+                                    </div>
+                                    <div class="form-check form-switch mb-0">
+                                        <input class="form-check-input" type="checkbox" name="is_warmup_enabled" id="is_warmup_enabled" value="1" <?php echo (!isset($campaign->is_warmup_enabled) || (int)$campaign->is_warmup_enabled === 1) ? 'checked' : ''; ?>>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light h-100">
+                                    <div>
+                                        <div class="fw-semibold small"><i class="fa-solid fa-eye text-success me-1"></i>Track Email Opens</div>
+                                        <div class="text-muted" style="font-size:0.72rem;">Updates Opens metric automatically.</div>
+                                    </div>
+                                    <div class="form-check form-switch mb-0">
+                                        <input type="hidden" name="track_opens" value="0">
+                                        <input class="form-check-input" type="checkbox" name="track_opens" id="track_opens" value="1" <?php echo (!isset($campaign->track_opens) || (int)$campaign->track_opens === 1) ? 'checked' : ''; ?>>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="p-2 border rounded d-flex justify-content-between align-items-center bg-light h-100">
+                                    <div>
+                                        <div class="fw-semibold small"><i class="fa-solid fa-arrow-pointer text-info me-1"></i>Track Link Clicks</div>
+                                        <div class="text-muted" style="font-size:0.72rem;">Updates Clicks metric automatically.</div>
+                                    </div>
+                                    <div class="form-check form-switch mb-0">
+                                        <input type="hidden" name="track_clicks" value="0">
+                                        <input class="form-check-input" type="checkbox" name="track_clicks" id="track_clicks" value="1" <?php echo (!isset($campaign->track_clicks) || (int)$campaign->track_clicks === 1) ? 'checked' : ''; ?>>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <script>
+                        function syncCategoryPacingGuardrails(cat) {
+                            var inp = document.getElementById('send_interval_seconds');
+                            var hint = document.getElementById('pacing-hint-text');
+                            if (!inp) return;
+                            if (cat === 'cold_outreach') {
+                                inp.min = '120';
+                                if (parseInt(inp.value || '0', 10) < 120) inp.value = '120';
+                                if (hint) hint.innerHTML = '<i class="fa-solid fa-shield-halved text-warning me-1"></i>Cold B2B strictly enforces >= 120s per domain.';
+                            } else if (cat === 'transactional') {
+                                inp.min = '0';
+                                if (hint) hint.innerHTML = '<i class="fa-solid fa-bolt text-info me-1"></i>Transactional lane dispatches immediately via isolated queue.';
+                            } else {
+                                inp.min = '15';
+                                if (parseInt(inp.value || '0', 10) < 15) inp.value = '15';
+                                if (hint) hint.innerHTML = '<i class="fa-solid fa-shield-halved text-success me-1"></i>Opt-in min 15s per domain (configurable across warmed domains).';
+                            }
+                            if (typeof updateCampaignFlowUI === 'function') updateCampaignFlowUI();
+                        }
+                        function toggleDeliverySettingsBody(forceOpen) {
+                            var body = document.getElementById('delivery-settings-body');
+                            var btn = document.getElementById('btn-toggle-delivery-settings');
+                            if (!body) return;
+                            var shouldOpen = (typeof forceOpen === 'boolean') ? forceOpen : body.classList.contains('d-none');
+                            body.classList.toggle('d-none', !shouldOpen);
+                            if (btn) {
+                                btn.innerHTML = shouldOpen
+                                    ? '<i class="fa-solid fa-chevron-up me-1"></i>Hide'
+                                    : '<i class="fa-solid fa-chevron-down me-1"></i>Customize';
+                            }
+                        }
+                        </script>
+                        <div class="guided-step-nav d-none justify-content-start mt-3 pt-2 border-top">
+                            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="jumpToCampaignStep(4);"><i class="fa-solid fa-arrow-left me-1"></i>Back: Template &amp; Content</button>
+                        </div>
+                    </div>
+                </div>
             </div>
 
-            <!-- Right 4 Cols: Live Preview & Deliverability Health Meter Action Center -->
+            <!-- Right 4 Cols: Sticky Readiness Summary, Deliverability & Launch Action Center -->
             <div class="col-lg-4">
+                <div style="position: sticky; top: 1rem;">
                 <!-- Visual Deliverability Health Meter & Quality Gate Action Card -->
                 <div class="card border-0 shadow-sm mb-4 border-start border-4 border-primary">
                     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
@@ -606,6 +1005,15 @@
                             <div id="audit-checklist-items" class="small"></div>
                         </div>
 
+                        <!-- Campaign Flow Quick Summary -->
+                        <div class="p-2 mb-3 bg-light rounded border small" id="sidebar-flow-summary">
+                            <div class="fw-bold text-dark mb-1"><i class="fa-solid fa-list-check text-primary me-1"></i>Campaign Flow Summary</div>
+                            <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-muted">Audience:</span><span class="fw-semibold text-end text-truncate ms-2" style="max-width: 175px;" id="sum-audience">Not selected</span></div>
+                            <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-muted">Sender:</span><span class="fw-semibold text-end text-truncate ms-2" style="max-width: 175px;" id="sum-sender">--</span></div>
+                            <div class="d-flex justify-content-between py-1 border-bottom"><span class="text-muted">Subject:</span><span class="fw-semibold text-end text-truncate ms-2" style="max-width: 175px;" id="sum-subject">Not entered</span></div>
+                            <div class="d-flex justify-content-between pt-1"><span class="text-muted">Delivery:</span><span class="fw-semibold text-end text-truncate ms-2" style="max-width: 175px;" id="sum-delivery">120s &bull; Warm-up</span></div>
+                        </div>
+
                         <div class="d-grid gap-2">
                             <button type="submit" class="btn btn-primary shadow-sm" onclick="var l=document.getElementById('launch_after_save'); if(l) l.value='0';"><i class="fa-solid fa-floppy-disk me-2"></i>Save Draft</button>
 
@@ -655,6 +1063,7 @@
                         <iframe id="camp-preview-frame" style="width: 100%; height: 350px; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff;" sandbox="allow-same-origin"></iframe>
                     </div>
                 </div>
+                </div><!-- /sticky wrapper -->
             </div>
         </div>
     </form>
@@ -1954,15 +2363,144 @@ ${bodyContent}
         audienceListEl.addEventListener('change', function() {
             if (this.value && audienceSegEl) audienceSegEl.value = '';
             updateAudienceHint();
+            resetAudienceVerificationBox();
         });
     }
     if (audienceSegEl) {
         audienceSegEl.addEventListener('change', function() {
             if (this.value && audienceListEl) audienceListEl.value = '';
             updateAudienceHint();
+            resetAudienceVerificationBox();
         });
     }
     updateAudienceHint();
+
+    const btnVerifyAudience = document.getElementById('btn-verify-audience-emails');
+    const verifyResultBox = document.getElementById('audience-verification-result');
+    let lastFlaggedContactIds = [];
+
+    function resetAudienceVerificationBox() {
+        lastFlaggedContactIds = [];
+        if (verifyResultBox) {
+            verifyResultBox.classList.add('d-none');
+            verifyResultBox.innerHTML = '';
+        }
+    }
+
+    if (btnVerifyAudience && verifyResultBox) {
+        btnVerifyAudience.addEventListener('click', function() {
+            const listVal = audienceListEl ? audienceListEl.value : '';
+            const segVal = audienceSegEl ? audienceSegEl.value : '';
+            if (!listVal && !segVal) {
+                verifyResultBox.classList.remove('d-none');
+                verifyResultBox.innerHTML = '<div class="alert alert-warning py-2 small mb-0"><i class="fa-solid fa-triangle-exclamation me-1"></i>Please select a Subscriber List or Dynamic Segment first.</div>';
+                return;
+            }
+
+            const csrfEl = document.querySelector('#campaign-form input[name="csrf_token"]');
+            const forceRecheckEl = document.getElementById('verify-force-recheck');
+            const fd = new FormData();
+            if (csrfEl) fd.append('csrf_token', csrfEl.value);
+            if (listVal) fd.append('list_id', listVal);
+            if (segVal) fd.append('segment_id', segVal);
+            if (forceRecheckEl && forceRecheckEl.checked) fd.append('force_recheck', '1');
+
+            btnVerifyAudience.disabled = true;
+            btnVerifyAudience.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i>Checking Emails...';
+            verifyResultBox.classList.remove('d-none');
+            verifyResultBox.innerHTML = '<div class="p-2 border rounded bg-white small text-muted"><i class="fa-solid fa-spinner fa-spin me-1"></i>Validating email syntax, past bounces/suppressions, domain typos, and DNS MX mail servers...</div>';
+
+            fetch('index.php?route=email_campaigns/verifyAudienceAjax', {
+                method: 'POST',
+                body: fd
+            })
+            .then(r => r.json())
+            .then(data => {
+                btnVerifyAudience.disabled = false;
+                btnVerifyAudience.innerHTML = '<i class="fa-solid fa-magnifying-glass-chart me-1"></i>Verify Audience Emails';
+                if (!data || !data.success) {
+                    verifyResultBox.innerHTML = '<div class="alert alert-danger py-2 small mb-0">' + escapeHtml((data && data.error) || 'Failed to verify audience.') + '</div>';
+                    return;
+                }
+
+                const c = data.counts || {};
+                lastFlaggedContactIds = Array.isArray(data.flagged_contact_ids) ? data.flagged_contact_ids : [];
+                const riskyCount = parseInt(data.flagged_risky_total || 0, 10);
+                const exclCount = parseInt(data.already_excluded_total || 0, 10);
+                const readyCount = parseInt(c.ready_to_send || 0, 10);
+                const totalCount = parseInt(c.total_audience || 0, 10);
+
+                let html = '<div class="p-3 border rounded bg-white shadow-sm small">';
+                html += '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">';
+                html += '<div class="fw-bold text-dark"><i class="fa-solid fa-clipboard-check text-primary me-1"></i>Pre-Campaign Verification Report (' + totalCount.toLocaleString() + ' checked)</div>';
+                if (lastFlaggedContactIds.length > 0) {
+                    html += '<button type="button" class="btn btn-danger btn-sm" id="btn-exclude-risky-audience"><i class="fa-solid fa-shield-halved me-1"></i>Exclude ' + lastFlaggedContactIds.length + ' Risky Email(s) Before Send</button>';
+                } else {
+                    html += '<span class="badge bg-success-subtle text-success border"><i class="fa-solid fa-circle-check me-1"></i>No New Risky Emails Detected</span>';
+                }
+                html += '</div>';
+
+                html += '<div class="row g-2 mb-2">';
+                html += '<div class="col-md-4"><div class="p-2 rounded bg-success-subtle border border-success-subtle"><div class="text-muted">Ready to Send</div><div class="fw-bold fs-6 text-success">' + readyCount.toLocaleString() + '</div></div></div>';
+                html += '<div class="col-md-4"><div class="p-2 rounded bg-secondary-subtle border"><div class="text-muted">Already Bounced / Blocked</div><div class="fw-bold fs-6 text-dark">' + exclCount.toLocaleString() + ' <span class="fw-normal small">(' + (c.already_bounced || 0) + ' bounced)</span></div></div></div>';
+                html += '<div class="col-md-4"><div class="p-2 rounded ' + (riskyCount > 0 ? 'bg-danger-subtle border border-danger-subtle' : 'bg-light border') + '"><div class="text-muted">Dead Domain / Typo / Bad</div><div class="fw-bold fs-6 ' + (riskyCount > 0 ? 'text-danger' : 'text-dark') + '">' + riskyCount.toLocaleString() + '</div></div></div>';
+                html += '</div>';
+
+                if (Array.isArray(data.sample_issues) && data.sample_issues.length > 0) {
+                    html += '<div class="table-responsive mb-2" style="max-height:180px;overflow-y:auto;"><table class="table table-sm table-bordered mb-0 align-middle">';
+                    html += '<thead class="table-light"><tr><th>Email</th><th>Issue</th><th>Details</th><th>Suggestion</th></tr></thead><tbody>';
+                    data.sample_issues.forEach(function(item) {
+                        html += '<tr>';
+                        html += '<td class="fw-semibold">' + escapeHtml(item.email || '') + '</td>';
+                        html += '<td><span class="badge bg-danger-subtle text-danger">' + escapeHtml(item.issue || '') + '</span></td>';
+                        html += '<td class="text-muted">' + escapeHtml(item.reason || '') + '</td>';
+                        html += '<td class="text-primary">' + escapeHtml(item.suggestion || '--') + '</td>';
+                        html += '</tr>';
+                    });
+                    html += '</tbody></table></div>';
+                }
+
+                if (data.smtp_mailbox_note) {
+                    html += '<div class="text-muted mt-1" style="font-size:0.75rem;"><i class="fa-solid fa-circle-info text-info me-1"></i>' + escapeHtml(data.smtp_mailbox_note) + '</div>';
+                }
+                html += '</div>';
+                verifyResultBox.innerHTML = html;
+
+                const btnExclude = document.getElementById('btn-exclude-risky-audience');
+                if (btnExclude) {
+                    btnExclude.addEventListener('click', function() {
+                        const exFd = new FormData();
+                        if (csrfEl) exFd.append('csrf_token', csrfEl.value);
+                        exFd.append('contact_ids', lastFlaggedContactIds.join(','));
+                        btnExclude.disabled = true;
+                        btnExclude.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i>Excluding...';
+                        fetch('index.php?route=email_campaigns/suppressInvalidAudienceAjax', {
+                            method: 'POST',
+                            body: exFd
+                        })
+                        .then(r => r.json())
+                        .then(exRes => {
+                            if (exRes && exRes.success) {
+                                btnExclude.className = 'btn btn-success btn-sm';
+                                btnExclude.innerHTML = '<i class="fa-solid fa-check me-1"></i>Excluded ' + (exRes.excluded_count || 0) + ' Email(s)';
+                            } else {
+                                btnExclude.disabled = false;
+                                btnExclude.innerHTML = 'Exclude Risky Emails Before Send';
+                            }
+                        })
+                        .catch(() => {
+                            btnExclude.disabled = false;
+                        });
+                    });
+                }
+            })
+            .catch(() => {
+                btnVerifyAudience.disabled = false;
+                btnVerifyAudience.innerHTML = '<i class="fa-solid fa-magnifying-glass-chart me-1"></i>Verify Audience Emails';
+                verifyResultBox.innerHTML = '<div class="alert alert-danger py-2 small mb-0">Error running pre-campaign email verification.</div>';
+            });
+        });
+    }
 
     // Launch Campaign Trigger: always persist current form fields (audience, tracking, content) before launching
     const btnLaunch = document.getElementById('btn-launch-campaign');
@@ -2562,6 +3100,162 @@ ${bodyContent}
     // =========================================================================
     // END VISUAL EDITOR
     // =========================================================================
+
+    // =========================================================================
+    // 5-STEP CAMPAIGN BUILDER FLOW CONTROLLER
+    // =========================================================================
+    let currentFlowMode = 'all';
+    let currentFlowStep = 1;
+
+    window.setCampaignFlowMode = function(mode) {
+        currentFlowMode = (mode === 'guided') ? 'guided' : 'all';
+        const btnAll = document.getElementById('btn-mode-all-steps');
+        const btnGuided = document.getElementById('btn-mode-guided');
+        if (btnAll) btnAll.classList.toggle('active', currentFlowMode === 'all');
+        if (btnGuided) btnGuided.classList.toggle('active', currentFlowMode === 'guided');
+
+        document.querySelectorAll('.guided-step-nav').forEach(function(nav) {
+            nav.classList.toggle('d-none', currentFlowMode !== 'guided');
+            nav.classList.toggle('d-flex', currentFlowMode === 'guided');
+        });
+
+        document.querySelectorAll('.campaign-step-card').forEach(function(card) {
+            if (currentFlowMode === 'all') {
+                card.classList.remove('d-none');
+            } else {
+                const st = parseInt(card.getAttribute('data-step') || '1', 10);
+                card.classList.toggle('d-none', st !== currentFlowStep);
+            }
+        });
+
+        if (currentFlowMode === 'guided' && currentFlowStep === 5 && typeof toggleDeliverySettingsBody === 'function') {
+            toggleDeliverySettingsBody(true);
+        }
+        window.updateCampaignFlowUI();
+    };
+
+    window.jumpToCampaignStep = function(stepNum) {
+        currentFlowStep = Math.max(1, Math.min(5, parseInt(stepNum, 10) || 1));
+        if (currentFlowMode === 'guided') {
+            document.querySelectorAll('.campaign-step-card').forEach(function(card) {
+                const st = parseInt(card.getAttribute('data-step') || '1', 10);
+                card.classList.toggle('d-none', st !== currentFlowStep);
+            });
+        }
+        if (currentFlowStep === 5 && typeof toggleDeliverySettingsBody === 'function') {
+            toggleDeliverySettingsBody(true);
+        }
+        const target = document.getElementById('step-card-' + currentFlowStep);
+        if (target && typeof target.scrollIntoView === 'function') {
+            target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        window.updateCampaignFlowUI();
+    };
+
+    window.updateCampaignFlowUI = function() {
+        const nameEl = document.getElementById('campaign_name');
+        const listEl = document.getElementById('audience_list');
+        const segEl = document.getElementById('audience_segment');
+        const fromEmailEl = document.getElementById('from_email');
+        const fromNameEl = document.getElementById('from_name');
+        const rotEl = document.getElementById('use_domain_rotation');
+        const subAEl = document.getElementById('subject_a');
+        const htmlEl = document.getElementById('camp_html');
+        const pacingEl = document.getElementById('send_interval_seconds');
+        const warmupEl = document.getElementById('is_warmup_enabled');
+        const opensEl = document.getElementById('track_opens');
+        const clicksEl = document.getElementById('track_clicks');
+
+        const hasName = !!(nameEl && nameEl.value.trim());
+        const hasAudience = !!(
+            (listEl && listEl.value && listEl.value !== '')
+            || (segEl && segEl.value && segEl.value !== '')
+        );
+        const step1Done = hasName && hasAudience;
+        const step2Done = !!(fromEmailEl && fromEmailEl.value.trim() && fromNameEl && fromNameEl.value.trim());
+        const step3Done = !!(subAEl && subAEl.value.trim());
+        const step4Done = !!(htmlEl && htmlEl.value.trim().length > 20);
+        const stepDoneMap = { 1: step1Done, 2: step2Done, 3: step3Done, 4: step4Done, 5: true };
+
+        document.querySelectorAll('.flow-step-btn').forEach(function(btn) {
+            const st = parseInt(btn.getAttribute('data-step') || '1', 10);
+            const isActive = (st === currentFlowStep);
+            const isDone = !!stepDoneMap[st];
+            const badgeEl = btn.querySelector('.flow-step-badge');
+            if (badgeEl) {
+                badgeEl.innerHTML = isDone ? '<i class="fa-solid fa-check"></i>' : String(st);
+            }
+            btn.classList.remove('btn-primary', 'btn-outline-secondary', 'btn-outline-success');
+            if (isActive) {
+                btn.classList.add('btn-primary');
+            } else if (isDone) {
+                btn.classList.add('btn-outline-success');
+            } else {
+                btn.classList.add('btn-outline-secondary');
+            }
+        });
+
+        // Update Sidebar Quick Summary & Delivery Summary
+        const sumAud = document.getElementById('sum-audience');
+        if (sumAud) {
+            if (listEl && listEl.value) {
+                const opt = listEl.options[listEl.selectedIndex];
+                sumAud.textContent = opt ? opt.textContent.replace(/\s+/g, ' ').trim() : 'List #' + listEl.value;
+            } else if (segEl && segEl.value) {
+                const opt = segEl.options[segEl.selectedIndex];
+                sumAud.textContent = opt ? opt.textContent.trim() : 'Segment #' + segEl.value;
+            } else {
+                sumAud.textContent = 'Not selected';
+            }
+        }
+        const sumSender = document.getElementById('sum-sender');
+        if (sumSender) {
+            if (rotEl && rotEl.checked) {
+                const cnt = document.querySelectorAll('.pool-sender-checkbox:checked').length;
+                sumSender.textContent = 'Pool Rotation (' + cnt + ' mails)';
+            } else {
+                sumSender.textContent = (fromEmailEl && fromEmailEl.value.trim()) ? fromEmailEl.value.trim() : '--';
+            }
+        }
+        const sumSub = document.getElementById('sum-subject');
+        if (sumSub) {
+            sumSub.textContent = (subAEl && subAEl.value.trim()) ? subAEl.value.trim() : 'Not entered';
+        }
+
+        const gapSec = (pacingEl && pacingEl.value) ? pacingEl.value : '120';
+        const warmTxt = (warmupEl && warmupEl.checked) ? 'Warm-Up ON' : 'Warm-Up OFF';
+        const trkTxt = ((opensEl && opensEl.checked) || (clicksEl && clicksEl.checked)) ? 'Opens & Clicks Tracked' : 'Tracking Minimal';
+        const delivHeaderSum = document.getElementById('delivery-settings-summary-text');
+        if (delivHeaderSum) {
+            delivHeaderSum.innerHTML = gapSec + 's per-domain gap &bull; ' + warmTxt + ' &bull; ' + trkTxt;
+        }
+        const sumDeliv = document.getElementById('sum-delivery');
+        if (sumDeliv) {
+            sumDeliv.textContent = gapSec + 's • ' + warmTxt;
+        }
+    };
+
+    // Ensure HTML5 validation reveals the step holding an invalid field when in Guided mode
+    const campForm = document.getElementById('campaign-form');
+    if (campForm) {
+        campForm.addEventListener('invalid', function(ev) {
+            if (currentFlowMode === 'guided' && ev.target) {
+                const card = ev.target.closest('.campaign-step-card');
+                if (card) {
+                    const st = parseInt(card.getAttribute('data-step') || '1', 10);
+                    window.jumpToCampaignStep(st);
+                }
+            }
+        }, true);
+
+        ['input', 'change'].forEach(function(evtName) {
+            campForm.addEventListener(evtName, function() {
+                window.updateCampaignFlowUI();
+            });
+        });
+    }
+
+    window.updateCampaignFlowUI();
 });
 </script>
 

@@ -22,53 +22,7 @@
     </div>
 
     <!-- Sub-navigation Tabs -->
-    <ul class="nav nav-pills mb-4 gap-2 border-bottom pb-3">
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/campaigns">
-                <i class="fa-solid fa-paper-plane me-1"></i>Campaigns
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/analytics">
-                <i class="fa-solid fa-chart-pie me-1"></i>Analytics
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link active fw-medium" href="index.php?route=email_campaigns/domains">
-                <i class="fa-solid fa-shield-halved me-1"></i>Domains & DNS
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/deliverabilityGuidance">
-                <i class="fa-solid fa-book-bookmark me-1"></i>Deliverability Guidance
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/healthReport">
-                <i class="fa-solid fa-heart-pulse me-1"></i>Daily Health Report
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/templates">
-                <i class="fa-solid fa-file-code me-1"></i>Templates
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/contacts">
-                <i class="fa-solid fa-users me-1"></i>Contacts
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/lists">
-                <i class="fa-solid fa-list me-1"></i>Lists
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium text-danger" href="index.php?route=email_campaigns/suppressions">
-                <i class="fa-solid fa-ban me-1"></i>Global Suppression
-            </a>
-        </li>
-    </ul>
+    <?php require __DIR__ . '/../_nav.php'; ?>
 
     <!-- Domain Best Practices Banner -->
     <div class="alert alert-info border-0 shadow-sm mb-4">
@@ -155,12 +109,26 @@
                             </td>
                         </tr>
                     <?php else: ?>
+                        <?php
+                            $senderCountsByDomain = [];
+                            foreach (($sender_pool ?? []) as $spRow) {
+                                $dKey = strtolower(trim((string)($spRow->domain_name ?? '')));
+                                if ($dKey === '' && strrchr((string)($spRow->from_email ?? ''), '@') !== false) {
+                                    $dKey = strtolower(trim((string)substr(strrchr((string)$spRow->from_email, '@'), 1)));
+                                }
+                                if ($dKey !== '') {
+                                    $senderCountsByDomain[$dKey] = ($senderCountsByDomain[$dKey] ?? 0) + 1;
+                                }
+                            }
+                        ?>
                         <?php foreach ($domains as $d): ?>
                             <?php 
                                 $isAllValid = ($d->spf_status === 'valid' && $d->dkim_status === 'valid' && $d->dmarc_status === 'valid');
                                 $statusBadge = $isAllValid 
                                     ? '<span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1"><i class="fa-solid fa-check-circle me-1"></i>Fully Verified</span>'
                                     : '<span class="badge bg-warning-subtle text-warning border border-warning-subtle px-2 py-1"><i class="fa-solid fa-triangle-exclamation me-1"></i>Action Needed</span>';
+                                $domKeyLower = strtolower(trim((string)$d->domain_name));
+                                $domMailCount = $senderCountsByDomain[$domKeyLower] ?? 0;
                             ?>
                             <tr>
                                 <td>
@@ -173,6 +141,7 @@
                                         <?php endif; ?>
                                     </div>
                                     <small class="text-muted">Selector: <code><?php echo htmlspecialchars($d->dkim_selector ?: 'raptor'); ?></code></small>
+                                    <span class="badge bg-secondary-subtle text-secondary ms-1" style="font-size:10px;"><?php echo $domMailCount; ?> mail(s)</span>
                                 </td>
                                 <td>
                                     <?php $catScope = $d->category_scope ?? 'marketing_optin'; ?>
@@ -229,6 +198,9 @@
                                 </td>
                                 <td class="text-end">
                                     <div class="btn-group btn-group-sm">
+                                        <button type="button" class="btn btn-outline-primary" title="Add Sender Mail(s) to this Domain" onclick="openAddPoolSenderForDomain('<?php echo htmlspecialchars($d->domain_name, ENT_QUOTES); ?>')">
+                                            <i class="fa-solid fa-envelope-circle-check me-1"></i>+ Mail
+                                        </button>
                                         <button type="button" class="btn btn-outline-secondary" title="Configure Governance" onclick="openDomainGovernanceModal(<?php echo (int)$d->domain_id; ?>, '<?php echo htmlspecialchars($d->domain_name, ENT_QUOTES); ?>', '<?php echo htmlspecialchars($d->category_scope ?? 'marketing_optin', ENT_QUOTES); ?>', '<?php echo htmlspecialchars($d->ses_configuration_set ?? '', ENT_QUOTES); ?>', '<?php echo htmlspecialchars($d->custom_mail_from_domain ?? '', ENT_QUOTES); ?>', '<?php echo htmlspecialchars((string)($d->daily_limit_override ?? ''), ENT_QUOTES); ?>')">
                                             <i class="fa-solid fa-sliders"></i>
                                         </button>
@@ -271,6 +243,17 @@
         $telemetryBySender = $sender_telemetry ?? [];
         $poolList = $sender_pool ?? [];
         $activePoolCount = count(array_filter($poolList, fn($s) => !empty($s->is_active)));
+        $poolDomainCounts = [];
+        foreach ($poolList as $pItem) {
+            $pDomKey = strtolower(trim((string)($pItem->domain_name ?? '')));
+            if ($pDomKey === '' && strrchr((string)($pItem->from_email ?? ''), '@') !== false) {
+                $pDomKey = strtolower(trim((string)substr(strrchr((string)$pItem->from_email, '@'), 1)));
+            }
+            if ($pDomKey !== '') {
+                $poolDomainCounts[$pDomKey] = ($poolDomainCounts[$pDomKey] ?? 0) + 1;
+            }
+        }
+        ksort($poolDomainCounts);
     ?>
     <div class="card border-0 shadow-sm rounded-3 mt-4">
         <div class="card-header bg-transparent border-bottom py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -279,12 +262,22 @@
                     <i class="fa-solid fa-arrows-rotate text-primary me-2"></i>Multi-Domain Sender Rotation Pool
                 </h5>
                 <div class="small text-secondary mt-1">
-                    Each active sender tracks its own independent pacing interval &amp; daily quota (<strong><?php echo $activePoolCount; ?> active sender(s)</strong> running in parallel across campaigns).
+                    Each active sender tracks its own independent pacing interval &amp; daily quota (<strong><?php echo $activePoolCount; ?> active sender(s)</strong> across <strong><?php echo count($poolDomainCounts); ?> domain(s)</strong>).
                 </div>
             </div>
-            <button type="button" class="btn btn-primary btn-sm px-3" data-bs-toggle="modal" data-bs-target="#addPoolSenderModal">
-                <i class="fa-solid fa-plus me-1"></i>Add Pool Sender
-            </button>
+            <div class="d-flex align-items-center gap-2">
+                <?php if (!empty($poolDomainCounts)): ?>
+                    <select id="poolDomainFilter" class="form-select form-select-sm" style="width:auto;" onchange="filterPoolByDomain(this.value);">
+                        <option value="all">All Domains (<?php echo count($poolList); ?>)</option>
+                        <?php foreach ($poolDomainCounts as $pDomKey => $pDomCnt): ?>
+                            <option value="<?php echo htmlspecialchars($pDomKey); ?>"><?php echo htmlspecialchars($pDomKey); ?> (<?php echo $pDomCnt; ?>)</option>
+                        <?php endforeach; ?>
+                    </select>
+                <?php endif; ?>
+                <button type="button" class="btn btn-primary btn-sm px-3" data-bs-toggle="modal" data-bs-target="#addPoolSenderModal">
+                    <i class="fa-solid fa-plus me-1"></i>Add Pool Sender(s)
+                </button>
+            </div>
         </div>
         <div class="table-responsive">
             <table class="table table-hover align-middle mb-0">
@@ -317,10 +310,13 @@
                                 $dailyCap = !empty($ps->daily_cap_override) ? (int)$ps->daily_cap_override : ($st['daily_cap'] ?? 50);
                                 $cooldown = (int)($st['seconds_until_next'] ?? 0);
                             ?>
-                            <tr>
-                                <td class="font-monospace fw-semibold"><?php echo htmlspecialchars($ps->from_email); ?></td>
+                            <tr class="pool-sender-row" data-domain="<?php echo htmlspecialchars($domKey); ?>">
+                                <td class="fw-semibold">
+                                    <?php echo htmlspecialchars($ps->from_email); ?>
+                                    <span class="badge bg-light text-secondary border ms-1 fw-normal"><?php echo htmlspecialchars($domKey); ?></span>
+                                </td>
                                 <td><?php echo htmlspecialchars($ps->from_name); ?></td>
-                                <td class="font-monospace small text-muted"><?php echo htmlspecialchars($ps->reply_to ?: 'Same as From'); ?></td>
+                                <td class="small text-muted"><?php echo htmlspecialchars($ps->reply_to ?: 'Same as From'); ?></td>
                                 <td>
                                     <span class="badge bg-info-subtle text-info border">Stage <?php echo (int)$stage; ?></span>
                                     <span class="small ms-1 text-dark fw-medium"><?php echo (int)$sentToday; ?> / <?php echo number_format((int)$dailyCap); ?> today</span>
@@ -381,9 +377,24 @@
                 </div>
                 <div class="modal-body">
                     <div class="mb-3">
-                        <label class="form-label fw-medium">Verified Sender Email <span class="text-danger">*</span></label>
-                        <input type="email" name="from_email" class="form-control font-monospace" placeholder="outreach@yourseconddomain.in" required>
-                        <div class="form-text">Domain must be verified in your AWS SES identity before sending live mail.</div>
+                        <label class="form-label fw-medium" for="pool_add_domain_select">Select Sending Domain</label>
+                        <select name="domain_name" id="pool_add_domain_select" class="form-select" onchange="syncPoolAddDomainSuffix(this.value);">
+                            <?php foreach (($domains ?? []) as $dOpt): ?>
+                                <option value="<?php echo htmlspecialchars(strtolower(trim((string)$dOpt->domain_name))); ?>">
+                                    <?php echo htmlspecialchars($dOpt->domain_name); ?><?php echo !empty($dOpt->is_default) ? ' (Default)' : ''; ?>
+                                </option>
+                            <?php endforeach; ?>
+                            <option value="">-- Other / Enter Full Email Address(es) --</option>
+                        </select>
+                        <div class="form-text">Domain must be verified in AWS SES before sending live mail.</div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-medium" for="pool_add_from_email">Sender Email Username(s) or Full Address(es) <span class="text-danger">*</span></label>
+                        <div class="input-group">
+                            <textarea name="from_email" id="pool_add_from_email" rows="2" class="form-control" placeholder="outreach&#10;sales, hello, connect" required></textarea>
+                            <span class="input-group-text bg-light small" id="pool_add_domain_suffix"></span>
+                        </div>
+                        <div class="form-text">Enter one local username (e.g. <strong>outreach</strong>) or multiple comma/newline-separated names (e.g. <strong>outreach, sales, team</strong>) to add multiple emails under the selected domain at once.</div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label fw-medium">From Display Name</label>
@@ -391,7 +402,7 @@
                     </div>
                     <div class="mb-3">
                         <label class="form-label fw-medium">Reply-To Address</label>
-                        <input type="email" name="reply_to" class="form-control font-monospace" placeholder="contacts@axioraglobalsolutions.com" value="contacts@axioraglobalsolutions.com">
+                        <input type="email" name="reply_to" class="form-control" placeholder="contacts@axioraglobalsolutions.com" value="contacts@axioraglobalsolutions.com">
                     </div>
                     <div class="mb-3">
                         <label class="form-label fw-medium">Category Scope (Strict Isolation)</label>
@@ -504,6 +515,44 @@
     </div>
 </div>
 <script>
+function syncPoolAddDomainSuffix(dom) {
+    var suffixEl = document.getElementById('pool_add_domain_suffix');
+    var inputEl = document.getElementById('pool_add_from_email');
+    if (!suffixEl) return;
+    if (dom) {
+        suffixEl.textContent = '@' + dom;
+        suffixEl.classList.remove('d-none');
+        if (inputEl) inputEl.placeholder = 'outreach, sales, hello';
+    } else {
+        suffixEl.textContent = '';
+        suffixEl.classList.add('d-none');
+        if (inputEl) inputEl.placeholder = 'outreach@yourdomain.com';
+    }
+}
+function openAddPoolSenderForDomain(domName) {
+    var sel = document.getElementById('pool_add_domain_select');
+    if (sel) {
+        sel.value = String(domName || '').toLowerCase();
+        syncPoolAddDomainSuffix(sel.value);
+    }
+    var m = bootstrap.Modal.getOrCreateInstance(document.getElementById('addPoolSenderModal'));
+    m.show();
+    setTimeout(function() {
+        var inp = document.getElementById('pool_add_from_email');
+        if (inp) inp.focus();
+    }, 250);
+}
+function filterPoolByDomain(domVal) {
+    var rows = document.querySelectorAll('.pool-sender-row');
+    rows.forEach(function(tr) {
+        var rowDom = tr.getAttribute('data-domain') || '';
+        tr.style.display = (domVal === 'all' || rowDom === domVal) ? '' : 'none';
+    });
+}
+document.addEventListener('DOMContentLoaded', function() {
+    var sel = document.getElementById('pool_add_domain_select');
+    if (sel) syncPoolAddDomainSuffix(sel.value);
+});
 function openPoolCapModal(senderId, fromEmail, currentCap) {
     document.getElementById('pool_cap_sender_id').value = senderId;
     document.getElementById('pool_cap_email_label').textContent = fromEmail;

@@ -237,4 +237,106 @@ class CampaignSuppression extends Model {
         $row = $this->single();
         return (int)($row ? current((array)$row) : 0);
     }
+
+    /**
+     * Paginated bounced email directory (hard_bounce & soft_bounce_repeat).
+     * Joins campaign name and contact profile cleanly using prepared statements.
+     */
+    public function getBouncedEmails(array $filters = [], int $limit = 50, int $offset = 0): array {
+        $db = Database::getInstance()->getConnection();
+        $params = [];
+        $where = "WHERE s.reason IN ('hard_bounce', 'soft_bounce_repeat') ";
+
+        if (!empty($filters['bounce_type']) && in_array($filters['bounce_type'], ['hard_bounce', 'soft_bounce_repeat'], true)) {
+            $where = 'WHERE s.reason = :btype ';
+            $params[':btype'] = $filters['bounce_type'];
+        }
+        if (!empty($filters['campaign_id'])) {
+            $where .= 'AND s.source_campaign_id = :cid ';
+            $params[':cid'] = (int)$filters['campaign_id'];
+        }
+        if (!empty($filters['search'])) {
+            $where .= 'AND (LOWER(s.email) LIKE :s OR LOWER(COALESCE(s.notes, "")) LIKE :s2) ';
+            $q = '%' . strtolower(trim((string)$filters['search'])) . '%';
+            $params[':s'] = $q;
+            $params[':s2'] = $q;
+        }
+
+        $lim = max(1, min(1000, $limit));
+        $off = max(0, $offset);
+
+        try {
+            $sql = "SELECT s.*, c.name AS campaign_name,
+                           cc.contact_id, cc.first_name, cc.last_name, cc.company_name, cc.status AS contact_status
+                    FROM campaign_suppressions s
+                    LEFT JOIN campaigns_broadcast c ON s.source_campaign_id = c.campaign_id
+                    LEFT JOIN campaign_contacts cc ON LOWER(cc.email) = LOWER(s.email)
+                    {$where}
+                    ORDER BY s.created_at DESC, s.suppression_id DESC
+                    LIMIT {$lim} OFFSET {$off}";
+            $stmt = $db->prepare($sql);
+            $stmt->execute($params);
+            return $stmt->fetchAll(PDO::FETCH_OBJ) ?: [];
+        } catch (Throwable $e) {
+            $sql = "SELECT s.*, c.name AS campaign_name
+                    FROM campaign_suppressions s
+                    LEFT JOIN campaigns_broadcast c ON s.source_campaign_id = c.campaign_id
+                    {$where}
+                    ORDER BY s.created_at DESC, s.suppression_id DESC
+                    LIMIT {$lim} OFFSET {$off}";
+            $stmt = $db->prepare($sql);
+            $stmt->execute($params);
+            return $stmt->fetchAll(PDO::FETCH_OBJ) ?: [];
+        }
+    }
+
+    public function countBouncedEmails(array $filters = []): int {
+        $db = Database::getInstance()->getConnection();
+        $params = [];
+        $where = "WHERE reason IN ('hard_bounce', 'soft_bounce_repeat') ";
+
+        if (!empty($filters['bounce_type']) && in_array($filters['bounce_type'], ['hard_bounce', 'soft_bounce_repeat'], true)) {
+            $where = 'WHERE reason = :btype ';
+            $params[':btype'] = $filters['bounce_type'];
+        }
+        if (!empty($filters['campaign_id'])) {
+            $where .= 'AND source_campaign_id = :cid ';
+            $params[':cid'] = (int)$filters['campaign_id'];
+        }
+        if (!empty($filters['search'])) {
+            $where .= 'AND (LOWER(email) LIKE :s OR LOWER(COALESCE(notes, "")) LIKE :s2) ';
+            $q = '%' . strtolower(trim((string)$filters['search'])) . '%';
+            $params[':s'] = $q;
+            $params[':s2'] = $q;
+        }
+
+        $stmt = $db->prepare("SELECT COUNT(*) FROM campaign_suppressions {$where}");
+        $stmt->execute($params);
+        return (int)$stmt->fetchColumn();
+    }
+
+    /**
+     * Breakdown of bounced suppression totals for the Bounced Emails dashboard.
+     *
+     * @return array{total_bounced:int, hard_bounce:int, soft_bounce_repeat:int}
+     */
+    public function getBouncedSummary(): array {
+        $db = Database::getInstance()->getConnection();
+        $summary = ['total_bounced' => 0, 'hard_bounce' => 0, 'soft_bounce_repeat' => 0];
+        try {
+            $stmt = $db->query("SELECT reason, COUNT(*) AS cnt FROM campaign_suppressions WHERE reason IN ('hard_bounce', 'soft_bounce_repeat') GROUP BY reason");
+            if ($stmt) {
+                foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                    $r = (string)($row['reason'] ?? '');
+                    $c = (int)($row['cnt'] ?? 0);
+                    if (isset($summary[$r])) {
+                        $summary[$r] = $c;
+                    }
+                    $summary['total_bounced'] += $c;
+                }
+            }
+        } catch (Throwable $e) {
+        }
+        return $summary;
+    }
 }

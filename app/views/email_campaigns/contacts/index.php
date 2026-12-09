@@ -5,10 +5,13 @@
     <!-- Header & Subnav -->
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
         <div>
-            <h3 class="fw-bold mb-1"><i class="fa-solid fa-envelope-open-text text-primary me-2"></i>Email Campaigns: Contacts & Audiences</h3>
+            <h3 class="fw-bold mb-1"><i class="fa-solid fa-users text-primary me-2"></i>Email Contacts</h3>
             <p class="text-secondary small mb-0">Manage email subscribers, tags, consent metadata, and deliverability compliance.</p>
         </div>
         <div class="d-flex flex-wrap gap-2">
+            <a href="index.php?route=email_campaigns/bounced" class="btn btn-outline-danger btn-sm px-3">
+                <i class="fa-solid fa-envelope-circle-xmark me-1"></i>Bounced List
+            </a>
             <a href="index.php?route=email_campaigns/import" class="btn btn-outline-primary btn-sm px-3">
                 <i class="fa-solid fa-file-csv me-1"></i>Import CSV
             </a>
@@ -19,28 +22,7 @@
     </div>
 
     <!-- Sub-navigation Tabs -->
-    <ul class="nav nav-pills mb-4 gap-2 border-bottom pb-3">
-        <li class="nav-item">
-            <a class="nav-link active fw-medium" href="index.php?route=email_campaigns/contacts">
-                <i class="fa-solid fa-users me-1"></i>Contacts (<?php echo number_format($total_count); ?>)
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/lists">
-                <i class="fa-solid fa-layer-group me-1"></i>Contact Lists
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/segments">
-                <i class="fa-solid fa-filter me-1"></i>Segments
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium text-danger" href="index.php?route=email_campaigns/suppressions">
-                <i class="fa-solid fa-ban me-1"></i>Global Suppression List
-            </a>
-        </li>
-    </ul>
+    <?php require __DIR__ . '/../_nav.php'; ?>
 
     <!-- Flash Messages -->
     <?php if (!empty($_SESSION['flash_success'])): ?>

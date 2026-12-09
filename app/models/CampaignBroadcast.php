@@ -971,6 +971,11 @@ class CampaignBroadcast extends Model
                 $suppressedCount++;
                 continue;
             }
+            $vStatus = strtolower(trim((string)($c->verification_status ?? '')));
+            if (in_array($vStatus, ['disposable_rejected', 'invalid_syntax', 'mx_failed', 'noreply_blocked', 'bounced'], true)) {
+                $suppressedCount++;
+                continue;
+            }
             $reachable[] = $c;
         }
 

@@ -19,38 +19,7 @@
     </div>
 
     <!-- Sub-navigation Tabs -->
-    <ul class="nav nav-pills mb-4 gap-2 border-bottom pb-3">
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/campaigns">
-                <i class="fa-solid fa-paper-plane me-1"></i>Campaigns
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link active fw-medium" href="index.php?route=email_campaigns/analytics">
-                <i class="fa-solid fa-chart-pie me-1"></i>Analytics & Health
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/templates">
-                <i class="fa-solid fa-file-code me-1"></i>Templates
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/contacts">
-                <i class="fa-solid fa-users me-1"></i>Contacts
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium" href="index.php?route=email_campaigns/lists">
-                <i class="fa-solid fa-layer-group me-1"></i>Contact Lists
-            </a>
-        </li>
-        <li class="nav-item">
-            <a class="nav-link fw-medium text-danger" href="index.php?route=email_campaigns/suppressions">
-                <i class="fa-solid fa-ban me-1"></i>Global Suppression
-            </a>
-        </li>
-    </ul>
+    <?php require __DIR__ . '/../_nav.php'; ?>
 
     <!-- Flash Messages -->
     <?php if (!empty($_SESSION['flash_success'])): ?>

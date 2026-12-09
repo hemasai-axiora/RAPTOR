@@ -2593,6 +2593,222 @@ assertOpt(
 // Restore V3 flag OFF at end of tests (must remain default OFF)
 $db->exec("UPDATE settings SET setting_value = '0' WHERE setting_key = 'analytics_v3_actions_enabled'");
 
+echo "[32/32] Testing Multi-Domain & Multi-Mail Selector (Candidates, Grouping, Duplicate Guard, View Render)...\n";
+
+$parsedCandidates = CampaignDomain::parsePoolEmailCandidates(
+    "sales, growth\nGrowth, invalid@@bad, partner@multi-b.test",
+    "multi-a.test"
+);
+assertOpt(
+    $parsedCandidates === ['sales@multi-a.test', 'growth@multi-a.test', 'partner@multi-b.test'],
+    'parsePoolEmailCandidates normalizes comma/newline local-parts and full emails cleanly with deduplication'
+);
+
+$multiDomAId = $domModel->createDomain('multi-a.test', 'raptor', false);
+$multiDomBId = $domModel->createDomain('multi-b.test', 'raptor', false);
+$multiS1 = $domModel->addPoolSender('alpha@multi-a.test', 'Axiora Alpha', 'replies@multi-a.test', 500);
+$multiS2 = $domModel->addPoolSender('beta@multi-a.test', 'Axiora Beta', 'replies@multi-a.test', 500);
+$multiS3 = $domModel->addPoolSender('paused@multi-a.test', 'Axiora Paused', 'replies@multi-a.test', 500);
+$domModel->togglePoolSender($multiS3);
+$domModel->addPoolSender('gamma@multi-b.test', 'Axiora Gamma', 'replies@multi-b.test', 500);
+$domModel->addPoolSender('delta@multi-b.test', 'Axiora Delta', 'replies@multi-b.test', 500);
+
+$dupCaught = false;
+try {
+    $domModel->addPoolSender('alpha@multi-a.test', 'Duplicate');
+} catch (InvalidArgumentException $e) {
+    $dupCaught = (stripos($e->getMessage(), 'already exists') !== false);
+}
+
+$activeGrouped = $domModel->getDomainsWithSenders(true);
+$allGrouped = $domModel->getDomainsWithSenders(false);
+$findGroup = function(array $groups, string $dom) {
+    foreach ($groups as $g) {
+        if (($g['domain_name'] ?? '') === $dom) return $g;
+    }
+    return null;
+};
+$gAActive = $findGroup($activeGrouped, 'multi-a.test');
+$gBActive = $findGroup($activeGrouped, 'multi-b.test');
+$gAAll = $findGroup($allGrouped, 'multi-a.test');
+
+assertOpt(
+    $multiDomAId > 0 && $multiDomBId > 0 && $multiS1 > 0 && $multiS2 > 0
+    && $dupCaught === true
+    && $gAActive !== null && count($gAActive['senders']) === 2
+    && $gBActive !== null && count($gBActive['senders']) === 2
+    && $gAAll !== null && count($gAAll['senders']) === 3,
+    'Multi-domain pool groups multiple active emails per domain, includes paused only when activeOnly=false, and blocks duplicates cleanly'
+);
+
+// Smoke-render campaign create & domains views with domain_sender_map
+$_SESSION['csrf_token'] = 'test_csrf_tok';
+$viewCampaignData = [
+    'lists' => [],
+    'segments' => [],
+    'templates' => [],
+    'merge_tags' => [],
+    'campaign' => null,
+    'domains' => $domModel->getAllDomains(),
+    'sender_pool' => $domModel->getSenderPool(true),
+    'domain_sender_map' => $activeGrouped,
+    'default_from_email' => 'alpha@multi-a.test',
+    'default_from_name' => 'Axiora Alpha',
+    'default_reply_to' => 'replies@multi-a.test',
+];
+$renderView = function(string $viewFile, array $vars): string {
+    extract($vars);
+    ob_start();
+    require $viewFile;
+    return (string)ob_get_clean();
+};
+$campHtml = $renderView(__DIR__ . '/../app/views/email_campaigns/campaigns/create.php', $viewCampaignData);
+$domHtml = $renderView(__DIR__ . '/../app/views/email_campaigns/domains/index.php', [
+    'domains' => $domModel->getAllDomains(),
+    'sender_pool' => $domModel->getSenderPool(false),
+    'domain_sender_map' => $allGrouped,
+    'domain_telemetry' => [],
+    'sender_telemetry' => [],
+    'ses_quota' => null,
+]);
+
+assertOpt(
+    strpos($campHtml, 'id="sending_domain_select"') !== false
+    && strpos($campHtml, 'id="sender_email_select"') !== false
+    && strpos($campHtml, 'multi-a.test (2 mails)') !== false
+    && strpos($campHtml, 'multi-b.test (2 mails)') !== false
+    && strpos($campHtml, 'toggleDomainPoolGroup') !== false
+    && strpos($campHtml, 'id="campaign-flow-stepper"') !== false
+    && strpos($campHtml, 'id="step-card-1"') !== false
+    && strpos($campHtml, 'id="step-card-2"') !== false
+    && strpos($campHtml, 'id="step-card-3"') !== false
+    && strpos($campHtml, 'id="step-card-4"') !== false
+    && strpos($campHtml, 'id="step-card-5"') !== false
+    && strpos($campHtml, 'id="sidebar-flow-summary"') !== false
+    && strpos($campHtml, 'setCampaignFlowMode') !== false
+    && strpos($domHtml, 'id="poolDomainFilter"') !== false
+    && strpos($domHtml, 'id="pool_add_domain_select"') !== false
+    && strpos($domHtml, 'openAddPoolSenderForDomain(\'multi-a.test\')') !== false,
+    'Campaign builder and Domains views render 5-step flow, cascading Domain->Mail selectors, and multi-mail addition modal cleanly'
+);
+
+$mainNavHtml = file_get_contents(__DIR__ . '/../app/views/layouts/main.php');
+$navCheckContacts = $renderView(__DIR__ . '/../app/views/email_campaigns/_nav.php', [
+    'active_tab' => 'email_campaigns_contacts',
+    'total_count' => 42,
+]);
+$navCheckLists = $renderView(__DIR__ . '/../app/views/email_campaigns/_nav.php', [
+    'active_tab' => 'email_campaigns_lists',
+    'lists' => [1, 2],
+]);
+assertOpt(
+    strpos($mainNavHtml, '<span>Contacts</span>') !== false
+    && strpos($mainNavHtml, '<span>Contact Lists</span>') !== false
+    && strpos($mainNavHtml, '<span>Audiences & Lists</span>') === false
+    && strpos($mainNavHtml, "route=email_campaigns/lists") !== false
+    && preg_match('/class="nav-link[^"]*active[^"]*"[^>]*href="index\.php\?route=email_campaigns\/contacts"/', $navCheckContacts) === 1
+    && preg_match('/class="nav-link[^"]*active[^"]*"[^>]*href="index\.php\?route=email_campaigns\/lists"/', $navCheckContacts) === 0
+    && preg_match('/class="nav-link[^"]*active[^"]*"[^>]*href="index\.php\?route=email_campaigns\/lists"/', $navCheckLists) === 1
+    && strpos($navCheckContacts, 'Domains &amp; DNS') !== false
+    && strpos($navCheckContacts, 'Analytics &amp; Health') !== false,
+    'Marketing sidebar and unified sub-nav map Contacts, Contact Lists, Domains, Analytics, and Suppression 1-to-1 with zero false highlighting'
+);
+
+echo "[34/34] Testing Dedicated Bounced Emails View & Pre-Campaign Audience Verification...\n";
+require_once APPROOT . '/services/AudienceVerificationService.php';
+
+$supTestModel = new CampaignSuppression();
+$supTestModel->suppress('hard.bouncer@dead-inbox.test', 'hard_bounce', '550 5.1.1 User Unknown');
+$supTestModel->suppress('soft.bouncer@full-inbox.test', 'soft_bounce_repeat', '452 Mailbox Full 3x');
+$supTestModel->suppress('unsub.person@valid-optout.test', 'unsubscribe', 'Clicked unsubscribe');
+
+$bouncedRowsAll = $supTestModel->getBouncedEmails([], 50, 0);
+$bouncedCountHard = $supTestModel->countBouncedEmails(['bounce_type' => 'hard_bounce']);
+$bouncedSummary = $supTestModel->getBouncedSummary();
+$bouncedEmailsOnly = array_map(fn($r) => $r->email, $bouncedRowsAll);
+
+assertOpt(
+    in_array('hard.bouncer@dead-inbox.test', $bouncedEmailsOnly, true)
+    && in_array('soft.bouncer@full-inbox.test', $bouncedEmailsOnly, true)
+    && !in_array('unsub.person@valid-optout.test', $bouncedEmailsOnly, true)
+    && $bouncedCountHard >= 1
+    && $bouncedSummary['total_bounced'] === ($bouncedSummary['hard_bounce'] + $bouncedSummary['soft_bounce_repeat']),
+    'Bounced directory returns hard & repeated soft bounces separately while excluding unsubscribes/complaints'
+);
+
+// Create isolated verification list with mix of valid, typo, dead MX, disposable, noreply, and already-bounced
+$db->exec("INSERT INTO campaign_lists (name, list_category) VALUES ('Verify Test List', 'marketing_optin')");
+$vListId = (int)$db->lastInsertId();
+$seedContacts = [
+    ['good.user@good-domain.test', 'subscribed', 'unverified'],
+    ['bad-syntax-email', 'subscribed', 'unverified'],
+    ['typo@gamil.com', 'subscribed', 'unverified'],
+    ['no.server@dead-mx.test', 'subscribed', 'unverified'],
+    ['temp@mailinator.com', 'subscribed', 'unverified'],
+    ['noreply@good-domain.test', 'subscribed', 'unverified'],
+    ['hard.bouncer@dead-inbox.test', 'bounced', 'unverified'],
+];
+foreach ($seedContacts as [$cEmail, $cStatus, $cVerif]) {
+    $db->prepare('INSERT INTO campaign_contacts (email, status, verification_status) VALUES (:e, :s, :v)')
+       ->execute([':e' => $cEmail, ':s' => $cStatus, ':v' => $cVerif]);
+    $newCid = (int)$db->lastInsertId();
+    $db->prepare("INSERT INTO campaign_list_contacts (list_id, contact_id, status) VALUES (:lid, :cid, 'active')")
+       ->execute([':lid' => $vListId, ':cid' => $newCid]);
+}
+
+$verifyRes = AudienceVerificationService::verifyTargetAudience($db, $vListId, 0, [
+    'force_recheck' => true,
+    'persist_status' => true,
+    'mx_checker' => static fn(string $dom): bool => $dom !== 'dead-mx.test',
+]);
+
+// Confirm campaign recipient resolution skips newly flagged mx_failed / invalid / disposable / noreply contacts
+$verifyCampId = $bModel->saveCampaign([
+    'name' => 'Verified Clean Send',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'contacts@axioraglobalsolutions.in',
+    'list_id' => $vListId,
+    'subject_a' => 'Verified Broadcast Subject Line',
+    'html_content' => '<p>Hello <a href="{{unsubscribe_url}}">Unsub</a></p>',
+], 1);
+$eligVerify = $bModel->resolveEligibleRecipients($verifyCampId);
+$routerMxFailed = EmailRouterService::evaluateEligibility([
+    'email' => 'no.server@dead-mx.test',
+    'verification_status' => 'mx_failed',
+    'from_email' => 'contacts@axioraglobalsolutions.in',
+]);
+
+$bouncedHtml = $renderView(__DIR__ . '/../app/views/email_campaigns/bounced/index.php', [
+    'active_tab' => 'email_campaigns_bounced',
+    'bounced' => $bouncedRowsAll,
+    'summary' => $bouncedSummary,
+    'total_count' => count($bouncedRowsAll),
+    'current_page' => 1,
+    'total_pages' => 1,
+    'filters' => ['search' => '', 'bounce_type' => '', 'campaign_id' => 0],
+    'campaigns' => [],
+]);
+$campHtmlAfter = file_get_contents(__DIR__ . '/../app/views/email_campaigns/campaigns/create.php');
+
+assertOpt(
+    $verifyRes['success'] === true
+    && (int)$verifyRes['counts']['ready_to_send'] === 1
+    && (int)$verifyRes['counts']['already_bounced'] === 1
+    && (int)$verifyRes['counts']['invalid_syntax'] === 1
+    && (int)$verifyRes['counts']['domain_typo'] === 1
+    && (int)$verifyRes['counts']['mx_failed'] === 1
+    && (int)$verifyRes['counts']['disposable'] === 1
+    && (int)$verifyRes['counts']['noreply_risk'] === 1
+    && (int)$verifyRes['flagged_risky_total'] === 5
+    && (int)$eligVerify['reachable_count'] === 1
+    && $eligVerify['contacts'][0]->email === 'good.user@good-domain.test'
+    && $routerMxFailed['eligible'] === false
+    && strpos($bouncedHtml, 'hard.bouncer@dead-inbox.test') !== false
+    && strpos($mainNavHtml, '<span>Bounced Emails</span>') !== false
+    && strpos($campHtmlAfter, 'id="btn-verify-audience-emails"') !== false,
+    'Pre-campaign verification detects typos/dead MX/disposable/noreply, excludes risky emails before launch, and renders Bounced Emails directory cleanly'
+);
+
 echo "\n====================================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 echo "====================================================================\n";
