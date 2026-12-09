@@ -14,6 +14,8 @@ if ($navActiveTab === '' && $navRoute !== '') {
         $navActiveTab = 'email_campaigns_lists';
     } elseif (strpos($navRoute, 'email_campaigns/segment') === 0) {
         $navActiveTab = 'email_campaigns_segments';
+    } elseif (strpos($navRoute, 'email_campaigns/bounced') === 0) {
+        $navActiveTab = 'email_campaigns_bounced';
     } elseif (strpos($navRoute, 'email_campaigns/suppression') === 0) {
         $navActiveTab = 'email_campaigns_suppressions';
     } elseif (strpos($navRoute, 'email_campaigns/domain') === 0 || $navRoute === 'email_campaigns/deliverabilityGuidance' || $navRoute === 'email_campaigns/healthReport') {
@@ -62,6 +64,11 @@ $isAnalyticsTab = in_array($navActiveTab, ['email_campaigns_analytics', 'email_c
     <li class="nav-item">
         <a class="nav-link fw-medium rounded-pill px-3 py-2 <?php echo $isAnalyticsTab ? 'active' : 'text-secondary'; ?>" href="index.php?route=email_campaigns/analytics">
             <i class="fa-solid fa-chart-pie me-1"></i>Analytics &amp; Health
+        </a>
+    </li>
+    <li class="nav-item">
+        <a class="nav-link fw-medium rounded-pill px-3 py-2 <?php echo $navActiveTab === 'email_campaigns_bounced' ? 'active bg-danger text-white' : 'text-danger'; ?>" href="index.php?route=email_campaigns/bounced">
+            <i class="fa-solid fa-envelope-circle-xmark me-1"></i>Bounced Emails<?php echo ($navActiveTab === 'email_campaigns_bounced' && isset($total_count)) ? ' (' . number_format((int)$total_count) . ')' : ''; ?>
         </a>
     </li>
     <li class="nav-item">

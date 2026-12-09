@@ -3121,6 +3121,7 @@ PROMPT;
         }
 
         $email = strtolower(trim($_POST['email'] ?? ''));
+        $retRoute = (($_POST['return_to'] ?? '') === 'bounced') ? 'email_campaigns/bounced' : 'email_campaigns/suppressions';
         if (!empty($email)) {
             $this->suppressionModel->remove($email);
             CampaignAudit::log((int)($_SESSION['user_id'] ?? 0), 'suppression.removed', 'suppression', null, [
@@ -3129,6 +3130,160 @@ PROMPT;
             $_SESSION['flash_success'] = 'Address removed from suppression list.';
         }
 
-        $this->redirect('index.php?route=email_campaigns/suppressions');
+        $this->redirect('index.php?route=' . $retRoute);
+    }
+
+    /**
+     * Separate Bounced Emails directory view (Hard Bounces & Repeated Soft Bounces).
+     */
+    public function bounced() {
+        $filters = [
+            'search'      => trim($_GET['search'] ?? ''),
+            'bounce_type' => trim($_GET['bounce_type'] ?? ''),
+            'campaign_id' => !empty($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : 0,
+        ];
+
+        $page = max(1, (int)($_GET['page'] ?? 1));
+        $limit = 50;
+        $offset = ($page - 1) * $limit;
+
+        $totalCount = $this->suppressionModel->countBouncedEmails($filters);
+        $bounced = $this->suppressionModel->getBouncedEmails($filters, $limit, $offset);
+        $summary = $this->suppressionModel->getBouncedSummary();
+        $totalPages = max(1, (int)ceil($totalCount / $limit));
+
+        $campaigns = [];
+        try {
+            $db = Database::getInstance()->getConnection();
+            $campaigns = $db->query('SELECT campaign_id, name FROM campaigns_broadcast ORDER BY campaign_id DESC LIMIT 100')->fetchAll(PDO::FETCH_OBJ) ?: [];
+        } catch (Throwable $e) {
+        }
+
+        $this->viewWithLayout('email_campaigns/bounced/index', 'main', [
+            'title'         => 'Bounced Emails | Raptor CRM',
+            'active_tab'    => 'email_campaigns_bounced',
+            'bounced'       => $bounced,
+            'summary'       => $summary,
+            'total_count'   => $totalCount,
+            'current_page'  => $page,
+            'total_pages'   => $totalPages,
+            'filters'       => $filters,
+            'campaigns'     => $campaigns,
+        ]);
+    }
+
+    /**
+     * Export filtered bounced email list as RFC-safe CSV.
+     */
+    public function bouncedExport() {
+        $filters = [
+            'search'      => trim($_GET['search'] ?? ''),
+            'bounce_type' => trim($_GET['bounce_type'] ?? ''),
+            'campaign_id' => !empty($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : 0,
+        ];
+        $rows = $this->suppressionModel->getBouncedEmails($filters, 1000, 0);
+
+        $safeCsvCell = static function(string $val): string {
+            if ($val !== '' && preg_match('/^[=+\-@\t\r]/', $val)) {
+                return "'" . $val;
+            }
+            return $val;
+        };
+
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="raptor_bounced_emails_' . date('Ymd_His') . '.csv"');
+        $out = fopen('php://output', 'w');
+        fputcsv($out, ['Email', 'Contact Name', 'Company', 'Bounce Type', 'Source Campaign', 'Diagnostic / Notes', 'Bounced At']);
+        foreach ($rows as $r) {
+            $fullName = trim((string)($r->first_name ?? '') . ' ' . (string)($r->last_name ?? ''));
+            fputcsv($out, [
+                $safeCsvCell((string)($r->email ?? '')),
+                $safeCsvCell($fullName),
+                $safeCsvCell((string)($r->company_name ?? '')),
+                $safeCsvCell((string)($r->reason ?? 'hard_bounce')),
+                $safeCsvCell((string)($r->campaign_name ?? ($r->source_campaign_id ? ('Campaign #' . $r->source_campaign_id) : 'SES Sync / Import'))),
+                $safeCsvCell((string)($r->notes ?? '')),
+                $safeCsvCell((string)($r->created_at ?? '')),
+            ]);
+        }
+        fclose($out);
+        exit();
+    }
+
+    /**
+     * Pre-Campaign Email Verification Check (AJAX): checks syntax, disposable domains,
+     * domain typos, no-reply traps, suppression history, and live DNS MX before launch.
+     */
+    public function verifyAudienceAjax() {
+        $this->requirePermission('email_campaigns', 'view');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            header('Content-Type: application/json');
+            echo json_encode(['success' => false, 'error' => 'Method not allowed']);
+            exit();
+        }
+        $this->validateCsrf();
+        header('Content-Type: application/json');
+
+        $listId = (int)($_POST['list_id'] ?? 0);
+        $segmentId = (int)($_POST['segment_id'] ?? 0);
+        $forceRecheck = !empty($_POST['force_recheck']);
+
+        if ($listId === 0 && $segmentId <= 0) {
+            echo json_encode(['success' => false, 'error' => 'Please select a Subscriber List or Dynamic Segment first.']);
+            exit();
+        }
+
+        if (!class_exists('AudienceVerificationService') && file_exists(APPROOT . '/services/AudienceVerificationService.php')) {
+            require_once APPROOT . '/services/AudienceVerificationService.php';
+        }
+        if (!class_exists('ContactImportService') && file_exists(APPROOT . '/services/ContactImportService.php')) {
+            require_once APPROOT . '/services/ContactImportService.php';
+        }
+
+        try {
+            $db = Database::getInstance()->getConnection();
+            $res = AudienceVerificationService::verifyTargetAudience($db, $listId, $segmentId, [
+                'force_recheck' => $forceRecheck,
+                'persist_status' => true,
+            ]);
+            echo json_encode($res);
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+        }
+        exit();
+    }
+
+    /**
+     * Exclude risky/dead-domain contacts identified by pre-campaign verification.
+     */
+    public function suppressInvalidAudienceAjax() {
+        $this->requirePermission('email_campaigns', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            header('Content-Type: application/json');
+            echo json_encode(['success' => false, 'error' => 'Method not allowed']);
+            exit();
+        }
+        $this->validateCsrf();
+        header('Content-Type: application/json');
+
+        $rawIds = $_POST['contact_ids'] ?? '';
+        $ids = is_array($rawIds) ? $rawIds : explode(',', (string)$rawIds);
+
+        if (!class_exists('AudienceVerificationService') && file_exists(APPROOT . '/services/AudienceVerificationService.php')) {
+            require_once APPROOT . '/services/AudienceVerificationService.php';
+        }
+
+        try {
+            $db = Database::getInstance()->getConnection();
+            $updated = AudienceVerificationService::markContactsExcluded($db, $ids);
+            echo json_encode(['success' => true, 'excluded_count' => $updated]);
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+        }
+        exit();
     }
 }

@@ -8,7 +8,10 @@
             <h3 class="fw-bold mb-1 text-danger"><i class="fa-solid fa-ban me-2"></i>Global Suppression List</h3>
             <p class="text-secondary small mb-0">Critical deliverability firewall: Addresses on this list are permanently blocked from all campaign sends to safeguard sender domain reputation.</p>
         </div>
-        <div>
+        <div class="d-flex gap-2">
+            <a href="index.php?route=email_campaigns/bounced" class="btn btn-outline-danger btn-sm px-3">
+                <i class="fa-solid fa-envelope-circle-xmark me-1"></i>View Bounced Emails Only
+            </a>
             <button type="button" class="btn btn-danger btn-sm px-3" data-bs-toggle="modal" data-bs-target="#addSuppressionModal">
                 <i class="fa-solid fa-plus me-1"></i>Add Suppression
             </button>

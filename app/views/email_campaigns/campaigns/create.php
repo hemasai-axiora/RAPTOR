@@ -125,6 +125,27 @@
                                 </select>
                             </div>
                             <div class="col-12" id="audience-reach-hint"></div>
+                            <div class="col-12" id="audience-verification-bar">
+                                <div class="p-2 px-3 border rounded bg-light d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                    <div class="small">
+                                        <strong class="text-dark"><i class="fa-solid fa-shield-check text-primary me-1"></i>Pre-Send Email Check:</strong>
+                                        <span class="text-muted">Check domains, typos, dead servers &amp; past bounces before launch to reduce bounce rate.</span>
+                                    </div>
+                                    <div class="d-flex flex-wrap align-items-center gap-2">
+                                        <label class="form-check-label small text-muted mb-0 d-flex align-items-center gap-1" style="cursor:pointer;">
+                                            <input type="checkbox" id="verify-force-recheck" class="form-check-input mt-0">
+                                            <span>Re-check all MX</span>
+                                        </label>
+                                        <a href="index.php?route=email_campaigns/bounced" target="_blank" class="btn btn-outline-danger btn-sm">
+                                            <i class="fa-solid fa-envelope-circle-xmark me-1"></i>Bounced List
+                                        </a>
+                                        <button type="button" class="btn btn-outline-primary btn-sm" id="btn-verify-audience-emails">
+                                            <i class="fa-solid fa-magnifying-glass-chart me-1"></i>Verify Audience Emails
+                                        </button>
+                                    </div>
+                                </div>
+                                <div id="audience-verification-result" class="mt-2 d-none"></div>
+                            </div>
                         </div>
                         <div class="guided-step-nav d-none justify-content-end mt-3 pt-2 border-top">
                             <button type="button" class="btn btn-primary btn-sm px-3" onclick="jumpToCampaignStep(2);">Next: Domain &amp; Sender Mail <i class="fa-solid fa-arrow-right ms-1"></i></button>
@@ -2342,15 +2363,144 @@ ${bodyContent}
         audienceListEl.addEventListener('change', function() {
             if (this.value && audienceSegEl) audienceSegEl.value = '';
             updateAudienceHint();
+            resetAudienceVerificationBox();
         });
     }
     if (audienceSegEl) {
         audienceSegEl.addEventListener('change', function() {
             if (this.value && audienceListEl) audienceListEl.value = '';
             updateAudienceHint();
+            resetAudienceVerificationBox();
         });
     }
     updateAudienceHint();
+
+    const btnVerifyAudience = document.getElementById('btn-verify-audience-emails');
+    const verifyResultBox = document.getElementById('audience-verification-result');
+    let lastFlaggedContactIds = [];
+
+    function resetAudienceVerificationBox() {
+        lastFlaggedContactIds = [];
+        if (verifyResultBox) {
+            verifyResultBox.classList.add('d-none');
+            verifyResultBox.innerHTML = '';
+        }
+    }
+
+    if (btnVerifyAudience && verifyResultBox) {
+        btnVerifyAudience.addEventListener('click', function() {
+            const listVal = audienceListEl ? audienceListEl.value : '';
+            const segVal = audienceSegEl ? audienceSegEl.value : '';
+            if (!listVal && !segVal) {
+                verifyResultBox.classList.remove('d-none');
+                verifyResultBox.innerHTML = '<div class="alert alert-warning py-2 small mb-0"><i class="fa-solid fa-triangle-exclamation me-1"></i>Please select a Subscriber List or Dynamic Segment first.</div>';
+                return;
+            }
+
+            const csrfEl = document.querySelector('#campaign-form input[name="csrf_token"]');
+            const forceRecheckEl = document.getElementById('verify-force-recheck');
+            const fd = new FormData();
+            if (csrfEl) fd.append('csrf_token', csrfEl.value);
+            if (listVal) fd.append('list_id', listVal);
+            if (segVal) fd.append('segment_id', segVal);
+            if (forceRecheckEl && forceRecheckEl.checked) fd.append('force_recheck', '1');
+
+            btnVerifyAudience.disabled = true;
+            btnVerifyAudience.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i>Checking Emails...';
+            verifyResultBox.classList.remove('d-none');
+            verifyResultBox.innerHTML = '<div class="p-2 border rounded bg-white small text-muted"><i class="fa-solid fa-spinner fa-spin me-1"></i>Validating email syntax, past bounces/suppressions, domain typos, and DNS MX mail servers...</div>';
+
+            fetch('index.php?route=email_campaigns/verifyAudienceAjax', {
+                method: 'POST',
+                body: fd
+            })
+            .then(r => r.json())
+            .then(data => {
+                btnVerifyAudience.disabled = false;
+                btnVerifyAudience.innerHTML = '<i class="fa-solid fa-magnifying-glass-chart me-1"></i>Verify Audience Emails';
+                if (!data || !data.success) {
+                    verifyResultBox.innerHTML = '<div class="alert alert-danger py-2 small mb-0">' + escapeHtml((data && data.error) || 'Failed to verify audience.') + '</div>';
+                    return;
+                }
+
+                const c = data.counts || {};
+                lastFlaggedContactIds = Array.isArray(data.flagged_contact_ids) ? data.flagged_contact_ids : [];
+                const riskyCount = parseInt(data.flagged_risky_total || 0, 10);
+                const exclCount = parseInt(data.already_excluded_total || 0, 10);
+                const readyCount = parseInt(c.ready_to_send || 0, 10);
+                const totalCount = parseInt(c.total_audience || 0, 10);
+
+                let html = '<div class="p-3 border rounded bg-white shadow-sm small">';
+                html += '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">';
+                html += '<div class="fw-bold text-dark"><i class="fa-solid fa-clipboard-check text-primary me-1"></i>Pre-Campaign Verification Report (' + totalCount.toLocaleString() + ' checked)</div>';
+                if (lastFlaggedContactIds.length > 0) {
+                    html += '<button type="button" class="btn btn-danger btn-sm" id="btn-exclude-risky-audience"><i class="fa-solid fa-shield-halved me-1"></i>Exclude ' + lastFlaggedContactIds.length + ' Risky Email(s) Before Send</button>';
+                } else {
+                    html += '<span class="badge bg-success-subtle text-success border"><i class="fa-solid fa-circle-check me-1"></i>No New Risky Emails Detected</span>';
+                }
+                html += '</div>';
+
+                html += '<div class="row g-2 mb-2">';
+                html += '<div class="col-md-4"><div class="p-2 rounded bg-success-subtle border border-success-subtle"><div class="text-muted">Ready to Send</div><div class="fw-bold fs-6 text-success">' + readyCount.toLocaleString() + '</div></div></div>';
+                html += '<div class="col-md-4"><div class="p-2 rounded bg-secondary-subtle border"><div class="text-muted">Already Bounced / Blocked</div><div class="fw-bold fs-6 text-dark">' + exclCount.toLocaleString() + ' <span class="fw-normal small">(' + (c.already_bounced || 0) + ' bounced)</span></div></div></div>';
+                html += '<div class="col-md-4"><div class="p-2 rounded ' + (riskyCount > 0 ? 'bg-danger-subtle border border-danger-subtle' : 'bg-light border') + '"><div class="text-muted">Dead Domain / Typo / Bad</div><div class="fw-bold fs-6 ' + (riskyCount > 0 ? 'text-danger' : 'text-dark') + '">' + riskyCount.toLocaleString() + '</div></div></div>';
+                html += '</div>';
+
+                if (Array.isArray(data.sample_issues) && data.sample_issues.length > 0) {
+                    html += '<div class="table-responsive mb-2" style="max-height:180px;overflow-y:auto;"><table class="table table-sm table-bordered mb-0 align-middle">';
+                    html += '<thead class="table-light"><tr><th>Email</th><th>Issue</th><th>Details</th><th>Suggestion</th></tr></thead><tbody>';
+                    data.sample_issues.forEach(function(item) {
+                        html += '<tr>';
+                        html += '<td class="fw-semibold">' + escapeHtml(item.email || '') + '</td>';
+                        html += '<td><span class="badge bg-danger-subtle text-danger">' + escapeHtml(item.issue || '') + '</span></td>';
+                        html += '<td class="text-muted">' + escapeHtml(item.reason || '') + '</td>';
+                        html += '<td class="text-primary">' + escapeHtml(item.suggestion || '--') + '</td>';
+                        html += '</tr>';
+                    });
+                    html += '</tbody></table></div>';
+                }
+
+                if (data.smtp_mailbox_note) {
+                    html += '<div class="text-muted mt-1" style="font-size:0.75rem;"><i class="fa-solid fa-circle-info text-info me-1"></i>' + escapeHtml(data.smtp_mailbox_note) + '</div>';
+                }
+                html += '</div>';
+                verifyResultBox.innerHTML = html;
+
+                const btnExclude = document.getElementById('btn-exclude-risky-audience');
+                if (btnExclude) {
+                    btnExclude.addEventListener('click', function() {
+                        const exFd = new FormData();
+                        if (csrfEl) exFd.append('csrf_token', csrfEl.value);
+                        exFd.append('contact_ids', lastFlaggedContactIds.join(','));
+                        btnExclude.disabled = true;
+                        btnExclude.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1"></i>Excluding...';
+                        fetch('index.php?route=email_campaigns/suppressInvalidAudienceAjax', {
+                            method: 'POST',
+                            body: exFd
+                        })
+                        .then(r => r.json())
+                        .then(exRes => {
+                            if (exRes && exRes.success) {
+                                btnExclude.className = 'btn btn-success btn-sm';
+                                btnExclude.innerHTML = '<i class="fa-solid fa-check me-1"></i>Excluded ' + (exRes.excluded_count || 0) + ' Email(s)';
+                            } else {
+                                btnExclude.disabled = false;
+                                btnExclude.innerHTML = 'Exclude Risky Emails Before Send';
+                            }
+                        })
+                        .catch(() => {
+                            btnExclude.disabled = false;
+                        });
+                    });
+                }
+            })
+            .catch(() => {
+                btnVerifyAudience.disabled = false;
+                btnVerifyAudience.innerHTML = '<i class="fa-solid fa-magnifying-glass-chart me-1"></i>Verify Audience Emails';
+                verifyResultBox.innerHTML = '<div class="alert alert-danger py-2 small mb-0">Error running pre-campaign email verification.</div>';
+            });
+        });
+    }
 
     // Launch Campaign Trigger: always persist current form fields (audience, tracking, content) before launching
     const btnLaunch = document.getElementById('btn-launch-campaign');

@@ -9,6 +9,9 @@
             <p class="text-secondary small mb-0">Manage email subscribers, tags, consent metadata, and deliverability compliance.</p>
         </div>
         <div class="d-flex flex-wrap gap-2">
+            <a href="index.php?route=email_campaigns/bounced" class="btn btn-outline-danger btn-sm px-3">
+                <i class="fa-solid fa-envelope-circle-xmark me-1"></i>Bounced List
+            </a>
             <a href="index.php?route=email_campaigns/import" class="btn btn-outline-primary btn-sm px-3">
                 <i class="fa-solid fa-file-csv me-1"></i>Import CSV
             </a>

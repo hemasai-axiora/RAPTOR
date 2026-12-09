@@ -1517,6 +1517,11 @@
                                 <i class="fa-solid fa-filter"></i><span>Audience Segments</span>
                             </a>
                         </li>
+                        <li class="menu-item <?php echo ((isset($_GET['route']) && strpos($_GET['route'], 'email_campaigns/bounced') === 0) || (isset($active_tab) && $active_tab === 'email_campaigns_bounced')) ? 'active' : ''; ?>">
+                            <a href="index.php?route=email_campaigns/bounced">
+                                <i class="fa-solid fa-envelope-circle-xmark text-danger"></i><span>Bounced Emails</span>
+                            </a>
+                        </li>
                         <li class="menu-item <?php echo ((isset($_GET['route']) && strpos($_GET['route'], 'email_campaigns/suppression') === 0) || (isset($active_tab) && $active_tab === 'email_campaigns_suppressions')) ? 'active' : ''; ?>">
                             <a href="index.php?route=email_campaigns/suppressions">
                                 <i class="fa-solid fa-ban text-danger"></i><span>Global Suppression</span>

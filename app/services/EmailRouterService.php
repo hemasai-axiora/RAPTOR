@@ -63,7 +63,7 @@ class EmailRouterService {
             $reasons[] = 'Disposable/temporary domain addresses are blocked.';
         }
         $verifyStatus = strtolower(trim((string)($candidate['verification_status'] ?? '')));
-        if (in_array($verifyStatus, ['disposable_rejected', 'invalid_syntax', 'bounced'], true)) {
+        if (in_array($verifyStatus, ['disposable_rejected', 'invalid_syntax', 'mx_failed', 'noreply_blocked', 'bounced'], true)) {
             $reasons[] = "Recipient email failed verification ({$verifyStatus}).";
         }
 
