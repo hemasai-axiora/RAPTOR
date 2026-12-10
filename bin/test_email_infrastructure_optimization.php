@@ -1223,6 +1223,150 @@ if ($uploadedAbsPdf && file_exists($uploadedAbsPdf)) {
     @unlink($uploadedAbsPdf);
 }
 
+// 2b. Migration 0101: Up to 3 File Attachments + Up to 3 YouTube Video Links
+require __DIR__ . '/../migrations/0101_template_multi_attachments_and_videos.php';
+CampaignTemplate::resetSchemaCache();
+CampaignBroadcast::resetSchemaCache();
+EmailQueueService::resetSchemaCache();
+
+// Reject unsupported executable extension (.php)
+$tmpBadExt = tempnam(sys_get_temp_dir(), 'bad_ext_');
+file_put_contents($tmpBadExt, '<?php echo 1;');
+$badExtRejected = false;
+try {
+    CampaignTemplate::handleMediaUpload([
+        'attachment_files' => [
+            'name' => ['evil.php'],
+            'type' => ['text/x-php'],
+            'tmp_name' => [$tmpBadExt],
+            'error' => [UPLOAD_ERR_OK],
+            'size' => [12]
+        ]
+    ], ['existing_attachment_paths' => ['']]);
+} catch (InvalidArgumentException $e) {
+    $badExtRejected = true;
+}
+@unlink($tmpBadExt);
+assertOpt($badExtRejected, 'Multi-attachment uploader rejects dangerous non-document extensions (.php)');
+
+// Upload 3 valid attachments (PDF + DOCX/CSV + PNG) and 3 YouTube URLs
+$tmpMulti1 = tempnam(sys_get_temp_dir(), 'm_pdf_');
+$tmpMulti2 = tempnam(sys_get_temp_dir(), 'm_csv_');
+$tmpMulti3 = tempnam(sys_get_temp_dir(), 'm_png_');
+file_put_contents($tmpMulti1, "%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF\n");
+file_put_contents($tmpMulti2, "name,email\nAlex,alex@example.com\n");
+file_put_contents($tmpMulti3, "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR");
+
+$multiMedia = CampaignTemplate::handleMediaUpload([
+    'attachment_files' => [
+        'name' => ['Deck.pdf', 'Leads_Sample.csv', 'Agenda.png'],
+        'type' => ['application/pdf', 'text/csv', 'image/png'],
+        'tmp_name' => [$tmpMulti1, $tmpMulti2, $tmpMulti3],
+        'error' => [UPLOAD_ERR_OK, UPLOAD_ERR_OK, UPLOAD_ERR_OK],
+        'size' => [filesize($tmpMulti1), filesize($tmpMulti2), filesize($tmpMulti3)]
+    ]
+], [
+    'existing_attachment_paths' => ['', '', ''],
+    'video_urls' => [
+        'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        'https://youtu.be/9bZkp7q19f0',
+        'https://www.youtube.com/shorts/aqz-KE-bpKQ'
+    ],
+    'video_titles' => ['Keynote Walkthrough', 'Customer Case Study', '2-Min Quick Tour']
+]);
+@unlink($tmpMulti1);
+@unlink($tmpMulti2);
+@unlink($tmpMulti3);
+
+$savedMultiTplId = $tplModel->saveTemplate([
+    'name' => '3 Attachments & 3 YouTube Videos Pack',
+    'category' => 'promotional',
+    'subject_default' => 'Complete Resource Pack',
+    'html_content' => '<p>Find 3 resources and 3 YouTube sessions attached below.</p>'
+        . CampaignTemplate::renderVideoCardHtml('https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'Keynote Walkthrough')
+        . CampaignTemplate::renderVideoCardHtml('https://youtu.be/9bZkp7q19f0', 'Customer Case Study')
+        . CampaignTemplate::renderVideoCardHtml('https://www.youtube.com/shorts/aqz-KE-bpKQ', '2-Min Quick Tour'),
+    'pdf_attachment_path' => $multiMedia['pdf_attachment_path'],
+    'pdf_attachment_name' => $multiMedia['pdf_attachment_name'],
+    'video_url' => $multiMedia['video_url'],
+    'video_title' => $multiMedia['video_title'],
+    'attachments_json' => $multiMedia['attachments_json'],
+    'video_links_json' => $multiMedia['video_links_json'],
+], 1);
+$savedMultiTpl = $tplModel->getById($savedMultiTplId);
+$decodedTplAtts = CampaignTemplate::normalizeAttachmentsList($savedMultiTpl->attachments_json ?? null, $savedMultiTpl->pdf_attachment_path ?? null, $savedMultiTpl->pdf_attachment_name ?? null);
+$decodedTplVids = CampaignTemplate::normalizeVideoLinksList($savedMultiTpl->video_links_json ?? null, $savedMultiTpl->video_url ?? null, $savedMultiTpl->video_title ?? null);
+
+assertOpt(
+    count($multiMedia['attachments'] ?? []) === 3
+    && count($multiMedia['videos'] ?? []) === 3
+    && count($decodedTplAtts) === 3
+    && count($decodedTplVids) === 3
+    && ($decodedTplVids[0]['youtube_id'] ?? '') === 'dQw4w9WgXcQ'
+    && ($decodedTplVids[1]['youtube_id'] ?? '') === '9bZkp7q19f0'
+    && ($decodedTplVids[2]['youtube_id'] ?? '') === 'aqz-KE-bpKQ'
+    && ($savedMultiTpl->pdf_attachment_name ?? '') === 'Deck.pdf'
+    && str_contains(CampaignTemplate::renderVideoCardHtml('https://youtu.be/9bZkp7q19f0', 'Customer Case Study'), 'YOUTUBE VIDEO'),
+    'CampaignTemplate supports 3 attachments (PDF/CSV/PNG) + 3 YouTube video links and preserves slot-1 legacy sync'
+);
+
+// Launch a campaign inheriting 3 attachments from template and verify EmailQueueService + SmtpAdapter deliver all 3
+$multiCampId = $bModel->saveCampaign([
+    'name' => 'Multi-Media Dispatch Test',
+    'from_name' => 'Axiora Global',
+    'from_email' => 'news@optin.axiora.test',
+    'list_id' => $optinListId,
+    'template_id' => $savedMultiTplId,
+    'subject_a' => 'Your 3 Resources & 3 YouTube Sessions',
+    'html_content' => '<p>See 3 attached files cleanly dispatched.</p>',
+    'campaign_category' => EmailRouterService::CATEGORY_MARKETING_OPTIN,
+    'communication_intent' => 'personal_style',
+    'attachments_json' => $multiMedia['attachments_json'],
+    'video_links_json' => $multiMedia['video_links_json'],
+    'pdf_attachment_path' => $multiMedia['pdf_attachment_path'],
+    'pdf_attachment_name' => $multiMedia['pdf_attachment_name'],
+    'video_url' => $multiMedia['video_url'],
+    'video_title' => $multiMedia['video_title'],
+], 1);
+$bModel->launchCampaign($multiCampId, 1);
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '+1 hour') WHERE campaign_id = {$pdfCampId} AND status = 'pending'");
+$db->exec("UPDATE campaign_email_queue SET scheduled_at = datetime('now', '-30 seconds') WHERE campaign_id = {$multiCampId}");
+$db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-1 hour') WHERE sender_email = 'news@optin.axiora.test'");
+$db->exec("UPDATE campaign_domain_dispatch_state SET last_dispatched_at = datetime('now', '-1 hour') WHERE domain_name = 'optin.axiora.test'");
+TestInfraMockAdapter::reset();
+EmailQueueService::processBatch(1, 5, 'worker_multi_att_test');
+$multiMsgs = TestInfraMockAdapter::getDispatchedMessages();
+$resolvedMultiAtt = !empty($multiMsgs[0]) ? $resolveMethod->invoke($smtpDummy, $multiMsgs[0]) : [];
+
+assertOpt(
+    !empty($multiMsgs[0]['attachments'])
+    && count($multiMsgs[0]['attachments']) === 3
+    && count($resolvedMultiAtt) === 3
+    && ($multiMsgs[0]['attachments'][0]['type'] ?? '') === 'application/pdf'
+    && ($multiMsgs[0]['attachments'][1]['type'] ?? '') === 'text/csv'
+    && ($multiMsgs[0]['attachments'][2]['type'] ?? '') === 'image/png',
+    'EmailQueueService & SmtpAdapter attach and MIME-encode all 3 template attachments cleanly'
+);
+
+foreach ($decodedTplAtts as $attRow) {
+    $absCleanup = CampaignTemplate::resolveSafeAttachmentAbsPath($attRow['path'] ?? null);
+    if ($absCleanup && file_exists($absCleanup)) {
+        @unlink($absCleanup);
+    }
+}
+
+$tplCreateViewSrc = (string)file_get_contents(dirname(__DIR__) . '/app/views/email_campaigns/templates/create.php');
+$campCreateViewSrc = (string)file_get_contents(dirname(__DIR__) . '/app/views/email_campaigns/campaigns/create.php');
+assertOpt(
+    str_contains($tplCreateViewSrc, 'name="attachment_files[')
+    && str_contains($tplCreateViewSrc, 'name="video_urls[')
+    && str_contains($campCreateViewSrc, 'data-attachments-json')
+    && str_contains($campCreateViewSrc, 'data-video-links-json')
+    && str_contains($campCreateViewSrc, 'name="attachment_files[')
+    && str_contains($campCreateViewSrc, 'name="video_urls['),
+    'Template & Campaign views render 3 file attachment slots, 3 video link slots, and full Load Template JSON hydration'
+);
+
 // 3. Per-campaign live pacing metrics on CampaignBroadcast::getAllCampaigns() and Monitoring Data
 $db->exec("UPDATE campaign_sender_dispatch_state SET last_dispatched_at = datetime('now', '-10 seconds') WHERE sender_email = 'contacts@axioraglobalsolutions.in'");
 $allCamps = $bModel->getAllCampaigns([], 50, 0);

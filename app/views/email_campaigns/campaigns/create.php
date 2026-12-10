@@ -360,7 +360,20 @@
                                     <i class="fa-solid fa-file-import me-1"></i>Load Template
                                 </button>
                                 <ul class="dropdown-menu dropdown-menu-end" style="max-height: 360px; overflow-y: auto;">
-                                    <?php foreach ($templates as $t): ?>
+                                    <?php foreach ($templates as $t):
+                                        $tplAtts = CampaignTemplate::normalizeAttachmentsList(
+                                            $t->attachments_json ?? null,
+                                            $t->pdf_attachment_path ?? null,
+                                            $t->pdf_attachment_name ?? null
+                                        );
+                                        $tplVids = CampaignTemplate::normalizeVideoLinksList(
+                                            $t->video_links_json ?? null,
+                                            $t->video_url ?? null,
+                                            $t->video_title ?? null
+                                        );
+                                        $tplAttCount = count($tplAtts);
+                                        $tplVidCount = count($tplVids);
+                                    ?>
                                         <li>
                                             <a class="dropdown-item btn-load-tpl d-flex justify-content-between align-items-center gap-2" href="#"
                                                data-id="<?php echo $t->template_id; ?>"
@@ -370,15 +383,17 @@
                                                data-pdf-name="<?php echo htmlspecialchars($t->pdf_attachment_name ?? ''); ?>"
                                                data-video-url="<?php echo htmlspecialchars($t->video_url ?? ''); ?>"
                                                data-video-title="<?php echo htmlspecialchars($t->video_title ?? ''); ?>"
+                                               data-attachments-json="<?php echo htmlspecialchars(json_encode($tplAtts, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]'); ?>"
+                                               data-video-links-json="<?php echo htmlspecialchars(json_encode($tplVids, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]'); ?>"
                                                data-html="<?php echo htmlspecialchars($t->html_content); ?>"
                                                data-plain="<?php echo htmlspecialchars($t->plain_text_content); ?>">
                                                 <span><?php echo htmlspecialchars($t->name); ?></span>
                                                 <span class="d-flex align-items-center gap-1">
-                                                    <?php if (!empty($t->pdf_attachment_path)): ?>
-                                                        <span class="badge bg-danger-subtle text-danger" style="font-size:0.65rem;">PDF</span>
+                                                    <?php if ($tplAttCount > 0): ?>
+                                                        <span class="badge bg-danger-subtle text-danger" style="font-size:0.65rem;"><?php echo $tplAttCount > 1 ? ($tplAttCount . ' Files') : 'PDF/File'; ?></span>
                                                     <?php endif; ?>
-                                                    <?php if (!empty($t->video_url)): ?>
-                                                        <span class="badge bg-info-subtle text-info" style="font-size:0.65rem;">Video</span>
+                                                    <?php if ($tplVidCount > 0): ?>
+                                                        <span class="badge bg-info-subtle text-info" style="font-size:0.65rem;"><?php echo $tplVidCount > 1 ? ($tplVidCount . ' Videos') : 'Video'; ?></span>
                                                     <?php endif; ?>
                                                     <?php if (($t->communication_intent ?? '') === 'personal_style'): ?>
                                                         <span class="badge bg-success-subtle text-success" style="font-size:0.68rem;">Personal Inbox</span>
@@ -491,39 +506,93 @@
 
                         </div><!-- /.tab-content -->
 
-                        <!-- Media Attachments Bar (PDF & Video) -->
+                        <!-- Media Attachments Bar (Up to 3 Attachments & Up to 3 YouTube/Video Links) -->
+                        <?php
+                            $campExistingAtts = CampaignTemplate::normalizeAttachmentsList(
+                                $campaign->attachments_json ?? null,
+                                $campaign->pdf_attachment_path ?? null,
+                                $campaign->pdf_attachment_name ?? null
+                            );
+                            $campExistingVideos = CampaignTemplate::normalizeVideoLinksList(
+                                $campaign->video_links_json ?? null,
+                                $campaign->video_url ?? null,
+                                $campaign->video_title ?? null
+                            );
+                        ?>
                         <div class="p-3 border-top bg-light">
                             <div class="row g-3 align-items-start">
                                 <div class="col-md-6">
-                                    <label class="form-label small fw-semibold mb-1"><i class="fa-solid fa-file-pdf text-danger me-1"></i>PDF Attachment (Optional, max 5 MB)</label>
-                                    <input type="file" name="pdf_file" id="camp_pdf_file" class="form-control form-control-sm" accept=".pdf,application/pdf">
-                                    <div id="camp-pdf-current" class="mt-2 small <?php echo empty($campaign->pdf_attachment_path) ? 'd-none' : ''; ?>">
-                                        <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-2 py-1">
-                                            <i class="fa-solid fa-paperclip me-1"></i><span id="camp-pdf-label"><?php echo htmlspecialchars((string)($campaign->pdf_attachment_name ?? basename((string)($campaign->pdf_attachment_path ?? '')))); ?></span>
-                                        </span>
-                                        <label class="form-check-label text-danger ms-2 small">
-                                            <input type="checkbox" name="remove_pdf" id="camp_remove_pdf" value="1" class="form-check-input me-1">Remove PDF
-                                        </label>
+                                    <div class="d-flex justify-content-between align-items-center mb-2">
+                                        <label class="form-label small fw-semibold mb-0"><i class="fa-solid fa-file-circle-plus text-danger me-1"></i>File Attachments (Max 3, 5 MB each / 7 MB total)</label>
+                                    </div>
+                                    <div class="d-flex flex-column gap-2">
+                                        <?php for ($slot = 0; $slot < CampaignTemplate::MAX_ATTACHMENTS; $slot++):
+                                            $slotAtt = $campExistingAtts[$slot] ?? null;
+                                            $slotPath = $slotAtt['path'] ?? '';
+                                            $slotName = $slotAtt['name'] ?? '';
+                                        ?>
+                                            <div class="border rounded p-2 bg-white">
+                                                <input type="hidden" name="existing_attachment_paths[<?php echo $slot; ?>]" id="camp_existing_att_path_<?php echo $slot; ?>" value="<?php echo htmlspecialchars($slotPath); ?>">
+                                                <input type="hidden" name="existing_attachment_names[<?php echo $slot; ?>]" id="camp_existing_att_name_<?php echo $slot; ?>" value="<?php echo htmlspecialchars($slotName); ?>">
+                                                <div class="d-flex align-items-center gap-2">
+                                                    <span class="badge bg-secondary-subtle text-secondary text-nowrap">File <?php echo $slot + 1; ?></span>
+                                                    <input type="file" name="attachment_files[<?php echo $slot; ?>]" id="camp_att_file_<?php echo $slot; ?>" class="form-control form-control-sm camp-att-file-input" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.png,.jpg,.jpeg,.txt,.csv">
+                                                </div>
+                                                <div id="camp-att-current-<?php echo $slot; ?>" class="mt-1 small d-flex align-items-center justify-content-between <?php echo $slotPath === '' ? 'd-none' : ''; ?>">
+                                                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-2 py-1 text-truncate" style="max-width:75%;">
+                                                        <i class="fa-solid fa-paperclip me-1"></i><span id="camp-att-label-<?php echo $slot; ?>"><?php echo htmlspecialchars($slotName !== '' ? $slotName : basename($slotPath)); ?></span>
+                                                    </span>
+                                                    <label class="form-check-label text-danger ms-2 small text-nowrap">
+                                                        <input type="checkbox" name="remove_attachments[<?php echo $slot; ?>]" id="camp_remove_att_<?php echo $slot; ?>" value="1" class="form-check-input me-1">Remove
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        <?php endfor; ?>
                                     </div>
                                 </div>
                                 <div class="col-md-6">
-                                    <label class="form-label small fw-semibold mb-1"><i class="fa-solid fa-video text-primary me-1"></i>Video Option (Paste URL or Upload MP4, max 100 MB)</label>
-                                    <div class="row g-1 mb-1">
-                                        <div class="col-7">
-                                            <input type="url" name="video_url" id="camp_video_url" class="form-control form-control-sm" placeholder="Video URL (https://...)" value="<?php echo htmlspecialchars((string)($campaign->video_url ?? '')); ?>">
-                                        </div>
-                                        <div class="col-5">
-                                            <input type="text" name="video_title" id="camp_video_title" class="form-control form-control-sm" placeholder="Button Title (both URL & MP4)" value="<?php echo htmlspecialchars((string)($campaign->video_title ?? '')); ?>">
-                                        </div>
+                                    <div class="d-flex justify-content-between align-items-center mb-2">
+                                        <label class="form-label small fw-semibold mb-0"><i class="fa-brands fa-youtube text-danger me-1"></i>YouTube / Video Links (Max 3 Videos)</label>
+                                        <button type="button" class="btn btn-outline-primary btn-xs py-0 px-2" id="btn-camp-insert-all-videos" style="font-size:0.75rem;">
+                                            <i class="fa-solid fa-layer-group me-1"></i>Insert All Cards
+                                        </button>
                                     </div>
-                                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                                    <div class="d-flex flex-column gap-2">
+                                        <?php for ($slot = 0; $slot < CampaignTemplate::MAX_VIDEOS; $slot++):
+                                            $slotVid = $campExistingVideos[$slot] ?? null;
+                                            $slotUrl = $slotVid['url'] ?? '';
+                                            $slotTitle = $slotVid['title'] ?? '';
+                                        ?>
+                                            <div class="border rounded p-2 bg-white">
+                                                <div class="row g-1 align-items-center">
+                                                    <div class="col-6">
+                                                        <input type="url" name="video_urls[<?php echo $slot; ?>]" id="camp_video_url_<?php echo $slot; ?>" class="form-control form-control-sm camp-video-url-input" placeholder="YouTube URL #<?php echo $slot + 1; ?> (https://...)" value="<?php echo htmlspecialchars($slotUrl); ?>">
+                                                    </div>
+                                                    <div class="col-4">
+                                                        <input type="text" name="video_titles[<?php echo $slot; ?>]" id="camp_video_title_<?php echo $slot; ?>" class="form-control form-control-sm camp-video-title-input" placeholder="Button Title" value="<?php echo htmlspecialchars($slotTitle); ?>">
+                                                    </div>
+                                                    <div class="col-2 d-grid">
+                                                        <button type="button" class="btn btn-outline-primary btn-sm btn-camp-insert-video-slot" data-slot="<?php echo $slot; ?>" title="Insert Video <?php echo $slot + 1; ?> Card">
+                                                            <i class="fa-solid fa-circle-play"></i>
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                                <div id="camp-vid-remove-wrap-<?php echo $slot; ?>" class="mt-1 d-flex justify-content-end <?php echo $slotUrl === '' ? 'd-none' : ''; ?>">
+                                                    <label class="form-check-label text-danger small text-nowrap">
+                                                        <input type="checkbox" name="remove_videos[<?php echo $slot; ?>]" id="camp_remove_vid_<?php echo $slot; ?>" value="1" class="form-check-input me-1">Remove Video <?php echo $slot + 1; ?>
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        <?php endfor; ?>
+                                    </div>
+                                    <div class="d-flex align-items-center gap-2 flex-wrap mt-2">
                                         <input type="file" name="video_file" id="camp_video_file" class="form-control form-control-sm" style="max-width: 210px;" accept="video/mp4,video/webm,video/quicktime">
-                                        <button type="button" class="btn btn-outline-primary btn-xs py-1 px-2" id="btn-camp-insert-video-card">
-                                            <i class="fa-solid fa-circle-play me-1"></i>Insert Video Card
+                                        <button type="button" class="btn btn-outline-secondary btn-xs py-1 px-2" id="btn-camp-insert-video-card">
+                                            <i class="fa-solid fa-upload me-1"></i>Upload MP4 to Video 1
                                         </button>
                                         <span class="small text-muted d-none" id="camp-video-upload-status"></span>
                                     </div>
-                                    <div class="form-text small text-muted mt-1">Works with <strong>either</strong> a pasted URL (Zoho/YouTube/Vimeo) <strong>or</strong> an uploaded MP4 (max 100 MB). Button Title applies to both.</div>
+                                    <div class="form-text small text-muted mt-1">Loading a template automatically brings all 3 file attachments &amp; YouTube video links here.</div>
                                 </div>
                             </div>
                         </div>
@@ -1186,29 +1255,61 @@ ${bodyContent}
             const vidUrl  = this.getAttribute('data-video-url') || '';
             const vidTitle = this.getAttribute('data-video-title') || '';
 
+            let attList = [];
+            try { attList = JSON.parse(this.getAttribute('data-attachments-json') || '[]') || []; } catch (err) { attList = []; }
+            if ((!Array.isArray(attList) || attList.length === 0) && pdfPath) {
+                attList = [{ path: pdfPath, name: pdfName || pdfPath.split('/').pop() }];
+            }
+
+            let vidList = [];
+            try { vidList = JSON.parse(this.getAttribute('data-video-links-json') || '[]') || []; } catch (err) { vidList = []; }
+            if ((!Array.isArray(vidList) || vidList.length === 0) && vidUrl) {
+                vidList = [{ url: vidUrl, title: vidTitle || '' }];
+            }
+
             const tplIdInput = document.getElementById('camp_template_id');
             if (tplIdInput) tplIdInput.value = tplId;
 
             const pdfPathInput = document.getElementById('camp_pdf_path');
             const pdfNameInput = document.getElementById('camp_pdf_name');
-            const pdfWrap = document.getElementById('camp-pdf-current');
-            const pdfLabel = document.getElementById('camp-pdf-label');
-            const removePdfChk = document.getElementById('camp_remove_pdf');
-            if (pdfPathInput) pdfPathInput.value = pdfPath;
-            if (pdfNameInput) pdfNameInput.value = pdfName;
-            if (removePdfChk) removePdfChk.checked = false;
-            if (pdfWrap && pdfLabel) {
-                if (pdfPath) {
-                    pdfLabel.textContent = pdfName || pdfPath.split('/').pop();
-                    pdfWrap.classList.remove('d-none');
-                } else {
-                    pdfWrap.classList.add('d-none');
+            if (pdfPathInput) pdfPathInput.value = (attList[0] && attList[0].path) ? attList[0].path : pdfPath;
+            if (pdfNameInput) pdfNameInput.value = (attList[0] && attList[0].name) ? attList[0].name : pdfName;
+
+            for (let s = 0; s < 3; s++) {
+                const slotAtt = attList[s] || null;
+                const pInp = document.getElementById('camp_existing_att_path_' + s);
+                const nInp = document.getElementById('camp_existing_att_name_' + s);
+                const fInp = document.getElementById('camp_att_file_' + s);
+                const rmChk = document.getElementById('camp_remove_att_' + s);
+                const wrap = document.getElementById('camp-att-current-' + s);
+                const lbl = document.getElementById('camp-att-label-' + s);
+                if (pInp) pInp.value = slotAtt && slotAtt.path ? slotAtt.path : '';
+                if (nInp) nInp.value = slotAtt && slotAtt.name ? slotAtt.name : '';
+                if (fInp) fInp.value = '';
+                if (rmChk) rmChk.checked = false;
+                if (wrap && lbl) {
+                    if (slotAtt && slotAtt.path) {
+                        lbl.textContent = slotAtt.name || slotAtt.path.split('/').pop();
+                        wrap.classList.remove('d-none');
+                    } else {
+                        lbl.textContent = '';
+                        wrap.classList.add('d-none');
+                    }
+                }
+
+                const slotVid = vidList[s] || null;
+                const vUrlEl = document.getElementById('camp_video_url_' + s);
+                const vTitleEl = document.getElementById('camp_video_title_' + s);
+                const vRmChk = document.getElementById('camp_remove_vid_' + s);
+                const vRmWrap = document.getElementById('camp-vid-remove-wrap-' + s);
+                if (vUrlEl) vUrlEl.value = slotVid && slotVid.url ? slotVid.url : '';
+                if (vTitleEl) vTitleEl.value = slotVid && slotVid.title ? slotVid.title : '';
+                if (vRmChk) vRmChk.checked = false;
+                if (vRmWrap) {
+                    if (slotVid && slotVid.url) vRmWrap.classList.remove('d-none');
+                    else vRmWrap.classList.add('d-none');
                 }
             }
-            const vidUrlEl = document.getElementById('camp_video_url');
-            const vidTitleEl = document.getElementById('camp_video_title');
-            if (vidUrlEl && vidUrl) vidUrlEl.value = vidUrl;
-            if (vidTitleEl && vidTitle) vidTitleEl.value = vidTitle;
 
             htmlArea.value  = html;
             plainArea.value = plain;
@@ -1244,26 +1345,74 @@ ${bodyContent}
         });
     });
 
+    const insertCardHtmlIntoEditor = function(vidUrl, vidTitle) {
+        const cleanUrl = (vidUrl || '').trim();
+        if (!cleanUrl) return;
+        const safeTitle = (vidTitle || '').trim() || 'Watch Video Presentation';
+        const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const isYt = /(?:youtube\.com\/|youtu\.be\/)/i.test(cleanUrl);
+        const badgeText = isYt ? 'YOUTUBE VIDEO' : 'WATCH VIDEO';
+        const ctaText = isYt ? 'Watch on YouTube &rarr;' : 'Click here to watch the video';
+        const cardHtml = '\n<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0;background-color:#0f172a;border-radius:10px;overflow:hidden;">\n  <tr>\n    <td align="center" style="padding:28px 20px;">\n      <a href="' + esc(cleanUrl) + '" target="_blank" style="display:inline-block;text-decoration:none;color:#ffffff;">\n        <div style="display:inline-block;padding:3px 10px;border-radius:999px;background-color:#ef4444;color:#ffffff;font-size:10px;font-weight:700;letter-spacing:0.6px;margin-bottom:10px;">' + badgeText + '</div>\n        <div style="width:56px;height:56px;line-height:56px;border-radius:50%;background-color:#2563eb;color:#ffffff;font-size:22px;font-weight:bold;margin:0 auto 12px auto;">&#9658;</div>\n        <div style="font-size:17px;font-weight:700;color:#ffffff;margin-bottom:6px;">' + esc(safeTitle) + '</div>\n        <div style="font-size:13px;color:#cbd5e1;">' + ctaText + '</div>\n      </a>\n    </td>\n  </tr>\n</table>\n';
+
+        if (/<\/body>/i.test(htmlArea.value)) {
+            htmlArea.value = htmlArea.value.replace(/<\/body>/i, cardHtml + '</body>');
+        } else {
+            htmlArea.value += cardHtml;
+        }
+        updateCampPreview();
+    };
+
+    const campVidStatusEl = document.getElementById('camp-video-upload-status');
+    document.querySelectorAll('.btn-camp-insert-video-slot').forEach(btn => {
+        btn.addEventListener('click', function() {
+            const slot = this.getAttribute('data-slot');
+            const urlInput = document.getElementById('camp_video_url_' + slot);
+            const titleInput = document.getElementById('camp_video_title_' + slot);
+            const vidUrl = urlInput ? urlInput.value.trim() : '';
+            const vidTitle = (titleInput && titleInput.value.trim()) ? titleInput.value.trim() : ('Watch Video ' + (parseInt(slot, 10) + 1));
+            if (!vidUrl) {
+                alert('Paste a YouTube or video URL in Video ' + (parseInt(slot, 10) + 1) + ' first.');
+                return;
+            }
+            insertCardHtmlIntoEditor(vidUrl, vidTitle);
+            if (campVidStatusEl) {
+                campVidStatusEl.textContent = 'Inserted Video ' + (parseInt(slot, 10) + 1) + ': ' + vidTitle;
+                campVidStatusEl.className = 'small text-success';
+            }
+        });
+    });
+
+    const btnCampInsertAllVideos = document.getElementById('btn-camp-insert-all-videos');
+    if (btnCampInsertAllVideos) {
+        btnCampInsertAllVideos.addEventListener('click', function() {
+            let count = 0;
+            for (let s = 0; s < 3; s++) {
+                const urlInput = document.getElementById('camp_video_url_' + s);
+                const titleInput = document.getElementById('camp_video_title_' + s);
+                const vidUrl = urlInput ? urlInput.value.trim() : '';
+                if (!vidUrl) continue;
+                if (htmlArea.value.toLowerCase().indexOf(vidUrl.toLowerCase()) !== -1) continue;
+                const vidTitle = (titleInput && titleInput.value.trim()) ? titleInput.value.trim() : ('Watch Video ' + (s + 1));
+                insertCardHtmlIntoEditor(vidUrl, vidTitle);
+                count++;
+            }
+            if (count === 0) {
+                alert('All entered video URLs are either empty or already embedded in the email HTML.');
+            } else if (campVidStatusEl) {
+                campVidStatusEl.textContent = 'Inserted ' + count + ' video card(s) into email HTML.';
+                campVidStatusEl.className = 'small text-success';
+            }
+        });
+    }
+
     const btnCampInsertVideo = document.getElementById('btn-camp-insert-video-card');
     if (btnCampInsertVideo) {
-        const insertCardHtmlIntoEditor = function(vidUrl, vidTitle) {
-            const safeTitle = (vidTitle || '').trim() || 'Watch Video Presentation';
-            const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-            const cardHtml = '\n<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0;background-color:#0f172a;border-radius:10px;overflow:hidden;">\n  <tr>\n    <td align="center" style="padding:28px 20px;">\n      <a href="' + esc(vidUrl) + '" target="_blank" style="display:inline-block;text-decoration:none;color:#ffffff;">\n        <div style="width:56px;height:56px;line-height:56px;border-radius:50%;background-color:#2563eb;color:#ffffff;font-size:22px;font-weight:bold;margin:0 auto 12px auto;">&#9658;</div>\n        <div style="font-size:17px;font-weight:700;color:#ffffff;margin-bottom:6px;">' + esc(safeTitle) + '</div>\n        <div style="font-size:13px;color:#cbd5e1;">Click here to watch the video</div>\n      </a>\n    </td>\n  </tr>\n</table>\n';
-
-            if (/<\/body>/i.test(htmlArea.value)) {
-                htmlArea.value = htmlArea.value.replace(/<\/body>/i, cardHtml + '</body>');
-            } else {
-                htmlArea.value += cardHtml;
-            }
-            updateCampPreview();
-        };
-
         btnCampInsertVideo.addEventListener('click', function() {
-            const urlInput = document.getElementById('camp_video_url');
-            const titleInput = document.getElementById('camp_video_title');
+            const urlInput = document.getElementById('camp_video_url_0');
+            const titleInput = document.getElementById('camp_video_title_0');
             const fileInput = document.getElementById('camp_video_file');
-            const statusEl = document.getElementById('camp-video-upload-status');
+            const statusEl = campVidStatusEl;
 
             const vidUrl = (urlInput ? urlInput.value : '').trim();
             const vidTitle = (titleInput ? titleInput.value : '').trim() || 'Watch Video Presentation';
@@ -1299,7 +1448,7 @@ ${bodyContent}
                 }))
                 .then(r => {
                     btnCampInsertVideo.disabled = false;
-                    btnCampInsertVideo.innerHTML = '<i class="fa-solid fa-circle-play me-1"></i>Insert Video Card';
+                    btnCampInsertVideo.innerHTML = '<i class="fa-solid fa-upload me-1"></i>Upload MP4 to Video 1';
                     if (!r.ok || !r.data || !r.data.success || !r.data.video_url) {
                         const errTxt = (r.data && r.data.error) ? String(r.data.error).replace(/<[^>]*>/g, ' ').trim() : ('Upload failed (HTTP ' + r.status + ')');
                         if (statusEl) {
@@ -1319,7 +1468,7 @@ ${bodyContent}
                 })
                 .catch(() => {
                     btnCampInsertVideo.disabled = false;
-                    btnCampInsertVideo.innerHTML = '<i class="fa-solid fa-circle-play me-1"></i>Insert Video Card';
+                    btnCampInsertVideo.innerHTML = '<i class="fa-solid fa-upload me-1"></i>Upload MP4 to Video 1';
                     if (statusEl) {
                         statusEl.textContent = 'Network error uploading video.';
                         statusEl.className = 'small text-danger';
@@ -1330,7 +1479,7 @@ ${bodyContent}
             }
 
             if (!vidUrl) {
-                alert('Paste a Video URL or select an MP4 file first.');
+                alert('Select an MP4 file or paste a YouTube URL in Video 1 first.');
                 return;
             }
             if (statusEl) {
@@ -1539,16 +1688,29 @@ ${bodyContent}
 
     function buildAuditFormData(formEl) {
         const fd = new FormData(formEl);
-        // Binary attachments (PDF up to 5 MB, MP4 up to 100 MB) are only uploaded on Save/Launch, never during AJAX audits
+        // Binary attachments (up to 5 MB each, MP4 up to 100 MB) are only uploaded on Save/Launch, never during AJAX audits
         fd.delete('pdf_file');
         fd.delete('video_file');
+        for (let s = 0; s < 3; s++) {
+            fd.delete('attachment_files[' + s + ']');
+        }
         return fd;
     }
 
     function validateSelectedMediaFiles() {
-        const pdfInput = document.getElementById('camp_pdf_file');
-        if (pdfInput && pdfInput.files && pdfInput.files[0] && pdfInput.files[0].size > 5 * 1024 * 1024) {
-            alert('PDF attachment exceeds the 5 MB limit. Please compress or choose a smaller PDF.');
+        let totalBytes = 0;
+        const attInputs = document.querySelectorAll('.camp-att-file-input');
+        for (const inp of attInputs) {
+            if (inp.files && inp.files[0]) {
+                if (inp.files[0].size > 5 * 1024 * 1024) {
+                    alert('Attachment "' + inp.files[0].name + '" exceeds the 5 MB per-file limit.');
+                    return false;
+                }
+                totalBytes += inp.files[0].size;
+            }
+        }
+        if (totalBytes > 7 * 1024 * 1024) {
+            alert('Combined size of selected attachments exceeds 7 MB total limit.');
             return false;
         }
         const vidInput = document.getElementById('camp_video_file');
