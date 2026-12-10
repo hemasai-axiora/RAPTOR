@@ -1322,6 +1322,9 @@ ${bodyContent}
             const intentEl = document.getElementById('communication_intent');
             if (intent && intentEl) {
                 intentEl.value = intent;
+                if (typeof syncTrackingDefaultsForIntent === 'function') {
+                    syncTrackingDefaultsForIntent(intent);
+                }
             }
 
             updateCampPreview();
@@ -1684,6 +1687,24 @@ ${bodyContent}
                 plainArea.value = pVal + '\n\nAxiora Global Solutions, Cyber City, Hyderabad, India | Unsubscribe: {{unsubscribe_url}}';
             }
         }
+    }
+
+    function syncTrackingDefaultsForIntent(intentVal) {
+        const trackOpensEl = document.getElementById('track_opens');
+        const trackClicksEl = document.getElementById('track_clicks');
+        if (!trackOpensEl || !trackClicksEl) return;
+        const isPersonal = (intentVal === 'personal_style');
+        if (isPersonal) {
+            trackOpensEl.checked = false;
+            trackClicksEl.checked = false;
+        }
+    }
+
+    const intentSelectEl = document.getElementById('communication_intent');
+    if (intentSelectEl) {
+        intentSelectEl.addEventListener('change', function() {
+            syncTrackingDefaultsForIntent(this.value);
+        });
     }
 
     function buildAuditFormData(formEl) {

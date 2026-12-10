@@ -1416,8 +1416,21 @@ assertOpt(
     && str_contains($campCreateViewSrc, 'data-video-links-json')
     && str_contains($campCreateViewSrc, 'name="attachment_files[')
     && str_contains($campCreateViewSrc, 'name="video_urls[')
-    && str_contains($campCreateViewSrc, '30 * 1024 * 1024'),
-    'Template & Campaign views enforce 30 MB per-file limit across 3 attachment slots, 3 video slots, and Load Template hydration'
+    && str_contains($campCreateViewSrc, '30 * 1024 * 1024')
+    && str_contains($campCreateViewSrc, 'syncTrackingDefaultsForIntent'),
+    'Template & Campaign views enforce 30 MB per-file limit across 3 attachment slots, 3 video slots, Load Template hydration, and personal_style tracking guard'
+);
+
+$driveSkipHtml = TrackingService::injectTracking(
+    '<p><a href="https://drive.google.com/file/d/1ydhrgUZ3ymq5dVsQ1qmeKBoiXUgTfikk/view">Open Brochure</a> and <a href="https://example.org/info">More Info</a></p>',
+    'tok-drive-1',
+    false,
+    true
+);
+assertOpt(
+    str_contains($driveSkipHtml, 'href="https://drive.google.com/file/d/1ydhrgUZ3ymq5dVsQ1qmeKBoiXUgTfikk/view"')
+    && str_contains($driveSkipHtml, 'campaign_tracking/click'),
+    'TrackingService leaves drive.google.com links unwrapped to avoid Gmail phishing redirect flags while tracking regular links'
 );
 
 // 3. Per-campaign live pacing metrics on CampaignBroadcast::getAllCampaigns() and Monitoring Data
