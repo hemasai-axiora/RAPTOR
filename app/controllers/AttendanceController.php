@@ -10,7 +10,15 @@ class AttendanceController extends Controller {
     private $att;
 
     public function __construct() {
-        $this->requireAuth();
+        $route = $_GET['route'] ?? '';
+        $action = explode('/', trim((string) $route, '/'))[1] ?? 'index';
+        $actionNormalized = strtolower(str_replace(['_', '-'], '', $action));
+        $apiActions = ['breakstart', 'breakend', 'consent', 'checkin', 'checkout', 'autocheckout', 'status', 'autoapprove'];
+        if (in_array($actionNormalized, $apiActions, true)) {
+            $this->requireAuthApi();
+        } else {
+            $this->requireAuth();
+        }
         $this->att = $this->model('Attendance');
     }
 

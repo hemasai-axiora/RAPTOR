@@ -2389,49 +2389,60 @@
         if (typeof jQuery === 'undefined') return;
 
         let mainTimer = null;
+        let keepaliveTimer = null;
         let countdownInterval = null;
         let graceSecondsRemaining = 300;
         let modalShown = false;
         const csrfToken = <?php echo json_encode($_SESSION['csrf_token'] ?? ''); ?>;
 
-        function getApiUrl(endpoint) {
-            return 'index.php?route=api/' + endpoint;
+        function getApiUrl(endpoint, query) {
+            return 'index.php?route=api/' + endpoint + (query ? ('&' + query) : '');
         }
 
-        function checkSessionStatus() {
-            fetch(getApiUrl('session_status'))
-                .then(r => r.json())
-                .then(d => {
-                    if (!d || !d.success) return;
-                    if (d.is_expired) {
-                        handleLogout('session_timeout');
-                        return;
-                    }
+        function handleSessionPayload(d) {
+            if (!d || !d.success) {
+                if (d && d.is_expired) {
+                    handleLogout('session_timeout');
+                }
+                return;
+            }
+            if (d.is_expired) {
+                handleLogout('session_timeout');
+                return;
+            }
 
-                    if (d.show_popup || d.remaining_seconds <= 0) {
-                        triggerPopup(d.remaining_seconds);
-                    } else {
-                        scheduleMainTimer(d.remaining_seconds);
-                    }
+            if (d.show_popup || d.remaining_seconds <= 0) {
+                triggerPopup(d.remaining_seconds);
+            } else {
+                scheduleMainTimer(d.remaining_seconds);
+            }
+        }
+
+        function checkSessionStatus(isKeepalive) {
+            const q = isKeepalive ? 'keepalive=1' : '';
+            const directQ = isKeepalive ? '?keepalive=1' : '';
+            fetch(getApiUrl('session_status', q))
+                .then(r => {
+                    if (!r.ok) throw new Error('HTTP ' + r.status);
+                    return r.json();
                 })
-                .catch(err => {
-                    // Fallback using direct file if route alias fails
-                    fetch('api/session-status.php')
+                .then(handleSessionPayload)
+                .catch(() => {
+                    fetch('api/session-status.php' + directQ)
                         .then(r => r.json())
-                        .then(d => {
-                            if (!d || !d.success) return;
-                            if (d.is_expired) {
-                                handleLogout('session_timeout');
-                                return;
-                            }
-                            if (d.show_popup || d.remaining_seconds <= 0) {
-                                triggerPopup(d.remaining_seconds);
-                            } else {
-                                scheduleMainTimer(d.remaining_seconds);
-                            }
-                        })
+                        .then(handleSessionPayload)
                         .catch(() => {});
                 });
+        }
+
+        function startKeepaliveHeartbeat() {
+            if (keepaliveTimer) clearInterval(keepaliveTimer);
+            // Refresh PHP session & last_activity every 4 minutes while open inside 10h shift
+            keepaliveTimer = setInterval(function () {
+                if (!modalShown) {
+                    checkSessionStatus(true);
+                }
+            }, 240000);
         }
 
         function scheduleMainTimer(seconds) {
@@ -2526,8 +2537,10 @@
 
         function handleLogout(trigger) {
             if (countdownInterval) clearInterval(countdownInterval);
-            const bodyData = 'trigger=' + encodeURIComponent(trigger || 'user_logout') + '&csrf_token=' + encodeURIComponent(csrfToken);
-            
+            if (keepaliveTimer) clearInterval(keepaliveTimer);
+            const reason = trigger || 'user_logout';
+            const bodyData = 'trigger=' + encodeURIComponent(reason) + '&csrf_token=' + encodeURIComponent(csrfToken);
+
             fetch(getApiUrl('session_logout'), {
                 method: 'POST',
                 headers: {
@@ -2536,12 +2549,16 @@
                 },
                 body: bodyData
             })
-            .then(r => r.json())
+            .then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
             .then(d => {
-                window.location.href = d.redirect || ('index.php?route=auth/login&reason=' + (trigger || 'user_logout'));
+                if (d && d.success && d.redirect) {
+                    window.location.href = d.redirect;
+                } else {
+                    window.location.href = 'index.php?route=auth/logout&reason=' + encodeURIComponent(reason);
+                }
             })
             .catch(() => {
-                window.location.href = 'index.php?route=auth/login&reason=' + (trigger || 'user_logout');
+                window.location.href = 'index.php?route=auth/logout&reason=' + encodeURIComponent(reason);
             });
         }
 
@@ -2551,15 +2568,16 @@
                 handleLogout('user_logout');
             });
 
-            // Reschedule/trigger on tab focus (visibilitychange)
+            // Reschedule/trigger and refresh keepalive on tab focus (visibilitychange)
             document.addEventListener('visibilitychange', function () {
                 if (!document.hidden) {
-                    checkSessionStatus();
+                    checkSessionStatus(true);
                 }
             });
 
-            // Initial check
-            checkSessionStatus();
+            // Initial check & periodic keepalive while open
+            checkSessionStatus(true);
+            startKeepaliveHeartbeat();
         });
     })();
     </script>

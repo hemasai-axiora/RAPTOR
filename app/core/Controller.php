@@ -5,6 +5,8 @@ if (defined('APPROOT') && file_exists(APPROOT . '/core/Policy.php')) {
 }
 
 class Controller {
+    private bool $apiAuthVerified = false;
+
     // Load model
     public function model($model) {
         if (!class_exists('Model') && file_exists(APPROOT . '/core/Model.php')) {
@@ -366,12 +368,22 @@ class Controller {
      * writes, accepting the token via header (X-CSRF-Token) or body.
      */
     protected function requireAuthApi() {
+        if ($this->apiAuthVerified) {
+            return;
+        }
+
         if (!$this->isLoggedIn()) {
             $this->jsonError('Authentication required.', 401);
         }
 
         $limit = (int) Security::setting('rate.api_limit', 120);
         $window = (int) Security::setting('rate.api_window_seconds', 60);
+        if ($limit <= 0) {
+            $limit = 120;
+        }
+        if ($window <= 0) {
+            $window = 60;
+        }
         $bucket = 'api:' . Security::clientIp() . ':' . ($_SESSION['user_id'] ?? 'guest') . ':' . ($_GET['route'] ?? '');
         if (!Security::rateLimit($bucket, $limit, $window)) {
             $this->jsonError('Too many requests. Please retry shortly.', 429);
@@ -389,6 +401,8 @@ class Controller {
                 $this->jsonError('CSRF token validation failed.', 403);
             }
         }
+
+        $this->apiAuthVerified = true;
     }
 
     /** Read a JSON request body into an associative array (AJAX POSTs). */

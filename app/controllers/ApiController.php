@@ -5,9 +5,35 @@ class ApiController extends Controller {
     private $db;
 
     public function __construct() {
-        $this->requireAuth();
+        $route = $_GET['route'] ?? '';
+        $action = strtolower(str_replace(['_', '-'], '', explode('/', trim((string) $route, '/'))[1] ?? 'index'));
+        $sessionEndpoints = ['sessionstatus', 'sessionextend', 'sessionlogout'];
+        if (!in_array($action, $sessionEndpoints, true)) {
+            $this->requireAuth();
+        }
         $this->db = Database::getInstance()->getConnection();
         header('Content-Type: application/json');
+    }
+
+    public function session_status() {
+        if (!class_exists('AuthController')) {
+            require_once APPROOT . '/controllers/AuthController.php';
+        }
+        (new AuthController())->sessionStatus();
+    }
+
+    public function session_extend() {
+        if (!class_exists('AuthController')) {
+            require_once APPROOT . '/controllers/AuthController.php';
+        }
+        (new AuthController())->sessionExtend();
+    }
+
+    public function session_logout() {
+        if (!class_exists('AuthController')) {
+            require_once APPROOT . '/controllers/AuthController.php';
+        }
+        (new AuthController())->sessionLogout();
     }
 
     // Helper to extract client and date filters from request
