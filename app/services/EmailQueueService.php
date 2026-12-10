@@ -834,16 +834,16 @@ class EmailQueueService {
                     $item->pdf_attachment_path ?? null,
                     $item->pdf_attachment_name ?? null
                 );
-                foreach ($attEntries as $att) {
-                    $absPath = CampaignTemplate::resolveSafeAttachmentAbsPath((string)$att['path']);
-                    if ($absPath !== null) {
-                        $attName = !empty($att['name']) ? (string)$att['name'] : basename($absPath);
-                        $attachments[] = [
-                            'path' => $absPath,
-                            'name' => $attName,
-                            'type' => !empty($att['type']) ? (string)$att['type'] : CampaignTemplate::getSafeMimeTypeForFilename($attName)
-                        ];
-                    }
+                $dispatchPlan = CampaignTemplate::prepareAttachmentsForDispatch($attEntries);
+                $attachments = $dispatchPlan['mime_attachments'];
+                if (!empty($dispatchPlan['hosted_links'])) {
+                    $injected = CampaignTemplate::injectLargeAttachmentCardsIntoEmail(
+                        $renderedHtml,
+                        $renderedPlain,
+                        $dispatchPlan['hosted_links']
+                    );
+                    $renderedHtml = $injected['html'];
+                    $renderedPlain = $injected['text'];
                 }
             }
 

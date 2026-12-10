@@ -1355,16 +1355,69 @@ foreach ($decodedTplAtts as $attRow) {
     }
 }
 
+// 2c. 30 MB per-file upload limit & SES-safe hosted download card (> 7 MB MIME threshold)
+$tmp20MbPdf = tempnam(sys_get_temp_dir(), 'big_20mb_');
+file_put_contents($tmp20MbPdf, "%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF\n");
+$bigUpload = CampaignTemplate::handleMediaUpload([
+    'attachment_files' => [
+        'name' => ['Corporate_Brochure_20MB.pdf'],
+        'type' => ['application/pdf'],
+        'tmp_name' => [$tmp20MbPdf],
+        'error' => [UPLOAD_ERR_OK],
+        'size' => [20 * 1024 * 1024]
+    ]
+], ['existing_attachment_paths' => ['']], null, 'https://www.agsraptor.com/public');
+
+$over30Rejected = false;
+try {
+    CampaignTemplate::handleMediaUpload([
+        'attachment_files' => [
+            'name' => ['Too_Large_31MB.pdf'],
+            'type' => ['application/pdf'],
+            'tmp_name' => [$tmp20MbPdf],
+            'error' => [UPLOAD_ERR_OK],
+            'size' => [31 * 1024 * 1024]
+        ]
+    ], ['existing_attachment_paths' => ['']]);
+} catch (InvalidArgumentException $e) {
+    $over30Rejected = str_contains($e->getMessage(), '30 MB');
+}
+@unlink($tmp20MbPdf);
+
+$bigAbsPath = CampaignTemplate::resolveSafeAttachmentAbsPath($bigUpload['pdf_attachment_path'] ?? null);
+// Expand stored test file briefly to >7 MB to verify prepareAttachmentsForDispatch routes to hosted download card
+if ($bigAbsPath && is_file($bigAbsPath)) {
+    file_put_contents($bigAbsPath, "%PDF-1.4\n" . str_repeat('0', 8 * 1024 * 1024));
+}
+$bigDispatchPlan = CampaignTemplate::prepareAttachmentsForDispatch($bigUpload['attachments'] ?? [], 'https://www.agsraptor.com/public');
+$bigInjected = CampaignTemplate::injectLargeAttachmentCardsIntoEmail('<html><body><p>Brochure:</p></body></html>', 'Brochure:', $bigDispatchPlan['hosted_links'] ?? []);
+if ($bigAbsPath && file_exists($bigAbsPath)) {
+    @unlink($bigAbsPath);
+}
+
+assertOpt(
+    !empty($bigUpload['pdf_attachment_path'])
+    && $over30Rejected
+    && empty($bigDispatchPlan['mime_attachments'])
+    && count($bigDispatchPlan['hosted_links'] ?? []) === 1
+    && str_contains((string)$bigInjected['html'], 'Download File')
+    && !str_contains((string)$bigInjected['html'], '/public/public/')
+    && str_contains((string)$bigInjected['text'], 'Corporate_Brochure_20MB.pdf'),
+    'Attachments up to 30 MB succeed, >30 MB rejected cleanly, and >7 MB files auto-route to hosted download cards without breaching AWS SES MIME limits'
+);
+
 $tplCreateViewSrc = (string)file_get_contents(dirname(__DIR__) . '/app/views/email_campaigns/templates/create.php');
 $campCreateViewSrc = (string)file_get_contents(dirname(__DIR__) . '/app/views/email_campaigns/campaigns/create.php');
 assertOpt(
     str_contains($tplCreateViewSrc, 'name="attachment_files[')
     && str_contains($tplCreateViewSrc, 'name="video_urls[')
+    && str_contains($tplCreateViewSrc, '30 * 1024 * 1024')
     && str_contains($campCreateViewSrc, 'data-attachments-json')
     && str_contains($campCreateViewSrc, 'data-video-links-json')
     && str_contains($campCreateViewSrc, 'name="attachment_files[')
-    && str_contains($campCreateViewSrc, 'name="video_urls['),
-    'Template & Campaign views render 3 file attachment slots, 3 video link slots, and full Load Template JSON hydration'
+    && str_contains($campCreateViewSrc, 'name="video_urls[')
+    && str_contains($campCreateViewSrc, '30 * 1024 * 1024'),
+    'Template & Campaign views enforce 30 MB per-file limit across 3 attachment slots, 3 video slots, and Load Template hydration'
 );
 
 // 3. Per-campaign live pacing metrics on CampaignBroadcast::getAllCampaigns() and Monitoring Data

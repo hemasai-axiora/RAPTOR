@@ -148,7 +148,7 @@
         <div class="card border-0 shadow-sm mb-4">
             <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
                 <span class="small fw-bold text-dark"><i class="fa-solid fa-paperclip text-primary me-1"></i>Attachments (Up to 3 Files) &amp; YouTube / Video Links (Up to 3)</span>
-                <span class="small text-muted">Attachments are sent as real email files (max 5 MB each, 7 MB total). Videos render as inbox-safe YouTube cards.</span>
+                <span class="small text-muted">Max 30 MB per file (90 MB total). Files &le; 7 MB attach directly; 7&ndash;30 MB files send as a secure download link. Videos render as inbox-safe YouTube cards.</span>
             </div>
             <div class="card-body p-3">
                 <div class="row g-3">
@@ -537,17 +537,17 @@ ${htmlLines.join('\n')}
             const attInputs = tplForm.querySelectorAll('.tpl-att-file-input');
             for (const inp of attInputs) {
                 if (inp.files && inp.files[0]) {
-                    if (inp.files[0].size > 5 * 1024 * 1024) {
+                    if (inp.files[0].size > 30 * 1024 * 1024) {
                         e.preventDefault();
-                        alert('Attachment "' + inp.files[0].name + '" exceeds the 5 MB per-file limit.');
+                        alert('Attachment "' + inp.files[0].name + '" exceeds the 30 MB per-file limit.');
                         return;
                     }
                     totalAttBytes += inp.files[0].size;
                 }
             }
-            if (totalAttBytes > 7 * 1024 * 1024) {
+            if (totalAttBytes > 90 * 1024 * 1024) {
                 e.preventDefault();
-                alert('Combined attachment size exceeds the 7 MB total email limit.');
+                alert('Combined attachment size exceeds the 90 MB total limit.');
                 return;
             }
             const vidInput = tplForm.querySelector('input[name="video_file"]');

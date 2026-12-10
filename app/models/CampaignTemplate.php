@@ -26,8 +26,9 @@ class CampaignTemplate extends Model {
 
     public const MAX_ATTACHMENTS = 3;
     public const MAX_VIDEOS = 3;
-    public const MAX_ATTACHMENT_BYTES = 5242880; // 5 MB per attachment
-    public const MAX_TOTAL_ATTACHMENTS_BYTES = 7340032; // 7 MB combined raw (<10 MB AWS SES MIME limit after base64)
+    public const MAX_ATTACHMENT_BYTES = 31457280; // 30 MB per attachment
+    public const MAX_TOTAL_ATTACHMENTS_BYTES = 94371840; // 90 MB combined across up to 3 files
+    public const MAX_EMAIL_MIME_ATTACHMENTS_BYTES = 7340032; // 7 MB combined raw MIME threshold (<10 MB AWS SES MIME limit after base64)
 
     public const ALLOWED_ATTACHMENT_MIMES = [
         'pdf'  => 'application/pdf',
@@ -303,7 +304,7 @@ class CampaignTemplate extends Model {
         $validateAndStoreAttachment = static function (array $fileEntry, bool $strictPdfOnly = false) use ($uploadDir, $ensureUploadDir): array {
             $err = (int)($fileEntry['error'] ?? UPLOAD_ERR_NO_FILE);
             if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) {
-                throw new InvalidArgumentException('Attachment exceeds server upload size limit (max 5 MB per file).');
+                throw new InvalidArgumentException('Attachment exceeds server upload size limit (max 30 MB per file).');
             }
             if ($err !== UPLOAD_ERR_OK) {
                 throw new InvalidArgumentException('Attachment upload failed (error code ' . $err . ').');
@@ -312,7 +313,7 @@ class CampaignTemplate extends Model {
             $origName = basename((string)($fileEntry['name'] ?? ($strictPdfOnly ? 'document.pdf' : 'attachment')));
             $size = (int)($fileEntry['size'] ?? 0);
             if ($size <= 0 || $size > self::MAX_ATTACHMENT_BYTES) {
-                throw new InvalidArgumentException(($strictPdfOnly ? 'PDF attachment' : 'Attachment "' . $origName . '"') . ' must be between 1 byte and 5 MB.');
+                throw new InvalidArgumentException(($strictPdfOnly ? 'PDF attachment' : 'Attachment "' . $origName . '"') . ' must be between 1 byte and 30 MB.');
             }
 
             $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
@@ -489,7 +490,7 @@ class CampaignTemplate extends Model {
             }
             $totalBytes += $fileBytes;
             if ($totalBytes > self::MAX_TOTAL_ATTACHMENTS_BYTES) {
-                throw new InvalidArgumentException('Combined size of all attachments exceeds 7 MB total limit (required for email deliverability).');
+                throw new InvalidArgumentException('Combined size of all attachments exceeds 90 MB total limit.');
             }
             $name = substr(trim((string)($att['name'] ?? basename($cleanPath))), 0, 255);
             $finalAttachments[] = [
@@ -654,6 +655,135 @@ class CampaignTemplate extends Model {
   </tr>
 </table>
 HTML;
+    }
+
+    /**
+     * Resolve an absolute public URL for a relative attachment path (strips duplicate /public segment).
+     */
+    public static function buildPublicAssetUrl(string $relPath, ?string $baseUrl = null): string {
+        $cleanRel = self::sanitizeAttachmentRelPath($relPath);
+        if ($cleanRel === null) {
+            return '';
+        }
+        $rawRoot = $baseUrl ?: (defined('URLROOT') ? (string)URLROOT : (defined('BASE_URL') ? (string)BASE_URL : ''));
+        $rootUrl = rtrim((string)preg_replace('#/public/?$#i', '', rtrim($rawRoot, '/')), '/');
+        if ($rootUrl === '') {
+            $rootUrl = 'https://www.agsraptor.com';
+        }
+        return $rootUrl . '/' . ltrim($cleanRel, '/');
+    }
+
+    /**
+     * Render an inbox-safe downloadable document card for attachments exceeding AWS SES's MIME size cap (> 7 MB up to 30 MB).
+     */
+    public static function renderAttachmentDownloadCardHtml(string $downloadUrl, string $fileName, int $sizeBytes = 0): string {
+        $url = trim($downloadUrl);
+        if ($url === '') {
+            return '';
+        }
+        $safeUrl = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+        $safeName = htmlspecialchars($fileName !== '' ? $fileName : 'Document', ENT_QUOTES, 'UTF-8');
+        $sizeLabel = $sizeBytes > 0 ? number_format($sizeBytes / (1024 * 1024), 1) . ' MB' : 'Download';
+
+        return <<<HTML
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:16px 0;background-color:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;">
+  <tr>
+    <td style="padding:16px 20px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+        <tr>
+          <td style="font-family:Arial,Helvetica,sans-serif;color:#0f172a;font-size:14px;line-height:1.4;">
+            <div style="font-weight:700;color:#0f172a;">&#128206; {$safeName}</div>
+            <div style="font-size:12px;color:#475569;margin-top:2px;">Large File ({$sizeLabel}) &mdash; Hosted for reliable inbox delivery</div>
+          </td>
+          <td align="right" style="white-space:nowrap;">
+            <a href="{$safeUrl}" target="_blank" style="display:inline-block;padding:10px 18px;background-color:#2563eb;color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:13px;font-weight:700;text-decoration:none;border-radius:6px;">Download File</a>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+HTML;
+    }
+
+    /**
+     * Split normalized attachments into direct MIME attachments (<= 7 MB raw combined) and hosted download cards (> 7 MB up to 30 MB).
+     */
+    public static function prepareAttachmentsForDispatch(array $attEntries, ?string $baseUrl = null): array {
+        $mimeAttachments = [];
+        $hostedLinks = [];
+        $mimeBytes = 0;
+
+        foreach ($attEntries as $att) {
+            if (!is_array($att) || empty($att['path'])) {
+                continue;
+            }
+            $relPath = (string)$att['path'];
+            $absPath = self::resolveSafeAttachmentAbsPath($relPath);
+            if ($absPath === null) {
+                continue;
+            }
+            clearstatcache(true, $absPath);
+            $fileSize = (int)@filesize($absPath);
+            if ($fileSize <= 0 && !empty($att['size'])) {
+                $fileSize = (int)$att['size'];
+            }
+            $attName = !empty($att['name']) ? (string)$att['name'] : basename($absPath);
+            $attType = !empty($att['type']) ? (string)$att['type'] : self::getSafeMimeTypeForFilename($attName);
+
+            if (($mimeBytes + $fileSize) <= self::MAX_EMAIL_MIME_ATTACHMENTS_BYTES) {
+                $mimeAttachments[] = [
+                    'path' => $absPath,
+                    'name' => $attName,
+                    'type' => $attType,
+                    'size' => $fileSize
+                ];
+                $mimeBytes += $fileSize;
+            } else {
+                $downloadUrl = self::buildPublicAssetUrl($relPath, $baseUrl);
+                if ($downloadUrl !== '') {
+                    $hostedLinks[] = [
+                        'url'  => $downloadUrl,
+                        'name' => $attName,
+                        'size' => $fileSize,
+                        'html' => self::renderAttachmentDownloadCardHtml($downloadUrl, $attName, $fileSize)
+                    ];
+                }
+            }
+        }
+
+        return [
+            'mime_attachments' => $mimeAttachments,
+            'hosted_links'     => $hostedLinks
+        ];
+    }
+
+    /**
+     * Inject hosted large-attachment download cards cleanly into outgoing HTML and plain text bodies.
+     */
+    public static function injectLargeAttachmentCardsIntoEmail(string $html, string $plainText, array $hostedLinks): array {
+        if (empty($hostedLinks)) {
+            return ['html' => $html, 'text' => $plainText];
+        }
+        $cardsHtml = '';
+        $plainLines = [];
+        foreach ($hostedLinks as $link) {
+            if (!empty($link['url']) && stripos($html, (string)$link['url']) === false) {
+                $cardsHtml .= "\n" . (string)($link['html'] ?? '');
+            }
+            if (!empty($link['url']) && stripos($plainText, (string)$link['url']) === false) {
+                $plainLines[] = ($link['name'] ?? 'Download Attachment') . ': ' . $link['url'];
+            }
+        }
+        if ($cardsHtml !== '') {
+            $html = (stripos($html, '</body>') !== false)
+                ? str_ireplace('</body>', $cardsHtml . "\n</body>", $html)
+                : ($html . $cardsHtml);
+        }
+        if (!empty($plainLines)) {
+            $plainText = rtrim($plainText) . "\n\nAttachments:\n" . implode("\n", $plainLines);
+        }
+        return ['html' => $html, 'text' => $plainText];
     }
 
     public function getAllTemplates(): array {

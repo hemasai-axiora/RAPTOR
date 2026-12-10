@@ -523,7 +523,7 @@
                             <div class="row g-3 align-items-start">
                                 <div class="col-md-6">
                                     <div class="d-flex justify-content-between align-items-center mb-2">
-                                        <label class="form-label small fw-semibold mb-0"><i class="fa-solid fa-file-circle-plus text-danger me-1"></i>File Attachments (Max 3, 5 MB each / 7 MB total)</label>
+                                        <label class="form-label small fw-semibold mb-0"><i class="fa-solid fa-file-circle-plus text-danger me-1"></i>File Attachments (Max 3, 30 MB each &mdash; &gt;7 MB auto-link)</label>
                                     </div>
                                     <div class="d-flex flex-column gap-2">
                                         <?php for ($slot = 0; $slot < CampaignTemplate::MAX_ATTACHMENTS; $slot++):
@@ -1702,15 +1702,15 @@ ${bodyContent}
         const attInputs = document.querySelectorAll('.camp-att-file-input');
         for (const inp of attInputs) {
             if (inp.files && inp.files[0]) {
-                if (inp.files[0].size > 5 * 1024 * 1024) {
-                    alert('Attachment "' + inp.files[0].name + '" exceeds the 5 MB per-file limit.');
+                if (inp.files[0].size > 30 * 1024 * 1024) {
+                    alert('Attachment "' + inp.files[0].name + '" exceeds the 30 MB per-file limit.');
                     return false;
                 }
                 totalBytes += inp.files[0].size;
             }
         }
-        if (totalBytes > 7 * 1024 * 1024) {
-            alert('Combined size of selected attachments exceeds 7 MB total limit.');
+        if (totalBytes > 90 * 1024 * 1024) {
+            alert('Combined size of selected attachments exceeds 90 MB total limit.');
             return false;
         }
         const vidInput = document.getElementById('camp_video_file');

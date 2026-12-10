@@ -1716,16 +1716,16 @@ class EmailCampaignsController extends Controller {
                         );
                     }
                 }
-                foreach ($attEntries as $att) {
-                    $absPath = CampaignTemplate::resolveSafeAttachmentAbsPath((string)$att['path']);
-                    if ($absPath !== null) {
-                        $attName = !empty($att['name']) ? (string)$att['name'] : basename($absPath);
-                        $testAttachments[] = [
-                            'path' => $absPath,
-                            'name' => $attName,
-                            'type' => !empty($att['type']) ? (string)$att['type'] : CampaignTemplate::getSafeMimeTypeForFilename($attName)
-                        ];
-                    }
+                $dispatchPlan = CampaignTemplate::prepareAttachmentsForDispatch($attEntries);
+                $testAttachments = $dispatchPlan['mime_attachments'];
+                if (!empty($dispatchPlan['hosted_links'])) {
+                    $injected = CampaignTemplate::injectLargeAttachmentCardsIntoEmail(
+                        $renderedHtml,
+                        $renderedPlain,
+                        $dispatchPlan['hosted_links']
+                    );
+                    $renderedHtml = $injected['html'];
+                    $renderedPlain = $injected['text'];
                 }
             }
 
