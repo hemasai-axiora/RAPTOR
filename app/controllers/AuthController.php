@@ -32,6 +32,12 @@ class AuthController extends Controller {
             $csrf = (string)($_POST['csrf_token'] ?? '');
             $loginLimit = (int) Security::setting('rate.login_limit', 20);
             $loginWindow = (int) Security::setting('rate.login_window_seconds', 300);
+            if ($loginLimit <= 0) {
+                $loginLimit = 20;
+            }
+            if ($loginWindow <= 0) {
+                $loginWindow = 300;
+            }
 
             // Validate CSRF
             if (!$this->validateCsrfToken($csrf)) {

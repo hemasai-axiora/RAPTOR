@@ -1961,9 +1961,21 @@ assertCustom(strpos($e2eMarkup, 'Journey 6: Offer Management') !== false, "E2E s
 assertCustom(strpos($e2eMarkup, 'Journey 7: Background Verification') !== false, "E2E spec defines BGV & Employee Conversion journey");
 assertCustom(strpos($e2eMarkup, 'Journey 8: Executive Recruitment Analytics') !== false, "E2E spec defines Analytics journey");
 
+// ── 24. Rate Limit Setting Fallback & Idempotent API Auth Guard ──
+echo "\n24. Testing Security::setting() Empty-String Fallback & Idempotent requireAuthApi()...\n";
+$secTestPdo = new PDO('sqlite::memory:');
+$secTestPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$secTestPdo->exec("CREATE TABLE settings (setting_key TEXT PRIMARY KEY, setting_value TEXT)");
+$secTestPdo->exec("INSERT INTO settings (setting_key, setting_value) VALUES ('rate.api_limit', ''), ('rate.api_window_seconds', '   '), ('rate.custom_limit', '45')");
+Database::setMockConnection($secTestPdo);
+require_once __DIR__ . '/../app/core/Security.php';
+assertCustom((int) Security::setting('rate.api_limit', 120) === 120, "Security::setting() returns default 120 when stored value is empty string");
+assertCustom((int) Security::setting('rate.api_window_seconds', 60) === 60, "Security::setting() returns default 60 when stored value is whitespace");
+assertCustom((int) Security::setting('rate.custom_limit', 120) === 45, "Security::setting() honors explicit positive numeric setting");
+Database::setMockConnection($mockDb);
 
-
-
+$ctrlSrc = file_get_contents(__DIR__ . '/../app/core/Controller.php');
+assertCustom(strpos($ctrlSrc, 'private bool $apiAuthVerified = false;') !== false && strpos($ctrlSrc, '$this->apiAuthVerified = true;') !== false, "Controller::requireAuthApi() is idempotent per HTTP request to prevent double rate-limit hits");
 
 echo "\n=======================================================\n";
 echo "SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
