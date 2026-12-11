@@ -1522,6 +1522,10 @@ class EmailCampaignsController extends Controller {
                 'card_html'           => $cardHtml,
                 'pdf_attachment_path' => (string)($media['pdf_attachment_path'] ?? ''),
                 'pdf_attachment_name' => (string)($media['pdf_attachment_name'] ?? ''),
+                'attachments_json'    => (string)($media['attachments_json'] ?? ''),
+                'video_links_json'    => (string)($media['video_links_json'] ?? ''),
+                'attachments'         => $media['attachments'] ?? [],
+                'videos'              => $media['videos'] ?? [],
             ]);
         } catch (Throwable $e) {
             http_response_code(400);
@@ -1543,20 +1547,12 @@ class EmailCampaignsController extends Controller {
             $media = class_exists('CampaignTemplate')
                 ? CampaignTemplate::handleMediaUpload($_FILES ?? [], $_POST, $existingCamp ?: null)
                 : [];
-            $payload = array_merge($_POST, $media);
-            $prevVideoUrl = $existingCamp ? trim((string)($existingCamp->video_url ?? '')) : '';
-            $isNewVideoLink = !empty($media['video_url']) && (
+            $payload = $this->appendNewVideoCardsToPayload(
+                array_merge($_POST, $media),
+                $media,
+                $existingCamp ?: null,
                 !empty($_FILES['video_file']['tmp_name'])
-                || $prevVideoUrl !== (string)$media['video_url']
             );
-            if ($isNewVideoLink && empty($_POST['remove_video'])
-                && stripos((string)($payload['html_content'] ?? ''), (string)$media['video_url']) === false) {
-                $cardHtml = CampaignTemplate::renderVideoCardHtml((string)$media['video_url'], (string)($media['video_title'] ?? ''));
-                $html = (string)($payload['html_content'] ?? '');
-                $payload['html_content'] = (stripos($html, '</body>') !== false)
-                    ? str_ireplace('</body>', $cardHtml . '</body>', $html)
-                    : ($html . "\n" . $cardHtml);
-            }
 
             $campaignId = $this->campaignModel->saveCampaign($payload, $userId);
             if (!empty($_POST['launch_after_save'])) {
@@ -1691,6 +1687,48 @@ class EmailCampaignsController extends Controller {
                     'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click'
                 ];
 
+            $testAttachments = [];
+            if (class_exists('CampaignTemplate')) {
+                $postAttList = [];
+                if (isset($_POST['existing_attachment_paths']) && is_array($_POST['existing_attachment_paths'])) {
+                    foreach ($_POST['existing_attachment_paths'] as $idx => $p) {
+                        $clean = CampaignTemplate::sanitizeAttachmentRelPath((string)$p);
+                        if ($clean !== null && empty($_POST['remove_attachments'][$idx])) {
+                            $n = trim((string)($_POST['existing_attachment_names'][$idx] ?? ''));
+                            $postAttList[] = ['path' => $clean, 'name' => $n !== '' ? $n : basename($clean)];
+                        }
+                    }
+                }
+                $attEntries = !empty($postAttList)
+                    ? CampaignTemplate::normalizeAttachmentsList($postAttList)
+                    : CampaignTemplate::normalizeAttachmentsList(
+                        $_POST['attachments_json'] ?? ($campaign->attachments_json ?? null),
+                        $_POST['pdf_attachment_path'] ?? ($campaign->pdf_attachment_path ?? null),
+                        $_POST['pdf_attachment_name'] ?? ($campaign->pdf_attachment_name ?? null)
+                    );
+                if (empty($attEntries) && !empty($campaign->template_id)) {
+                    $tplObj = $this->templateModel->getById((int)$campaign->template_id);
+                    if ($tplObj) {
+                        $attEntries = CampaignTemplate::normalizeAttachmentsList(
+                            $tplObj->attachments_json ?? null,
+                            $tplObj->pdf_attachment_path ?? null,
+                            $tplObj->pdf_attachment_name ?? null
+                        );
+                    }
+                }
+                $dispatchPlan = CampaignTemplate::prepareAttachmentsForDispatch($attEntries);
+                $testAttachments = $dispatchPlan['mime_attachments'];
+                if (!empty($dispatchPlan['hosted_links'])) {
+                    $injected = CampaignTemplate::injectLargeAttachmentCardsIntoEmail(
+                        $renderedHtml,
+                        $renderedPlain,
+                        $dispatchPlan['hosted_links']
+                    );
+                    $renderedHtml = $injected['html'];
+                    $renderedPlain = $injected['text'];
+                }
+            }
+
             $messagePayload = [
                 'to' => $testEmail,
                 'to_name' => 'Test Recipient',
@@ -1700,7 +1738,8 @@ class EmailCampaignsController extends Controller {
                 'subject' => ($isPersonalStyle ? $effectiveSubject : ('[TEST] ' . $effectiveSubject)),
                 'html' => $renderedHtml,
                 'text' => $renderedPlain,
-                'headers' => $headers
+                'headers' => $headers,
+                'attachments' => $testAttachments
             ];
 
             $result = $mailer->send($messagePayload);
@@ -2466,6 +2505,45 @@ PROMPT;
         $this->viewWithLayout('email_campaigns/templates/create', 'main', $data);
     }
 
+    /**
+     * Append clickable video cards for any newly added YouTube/video links (up to 3) if not already in HTML.
+     */
+    private function appendNewVideoCardsToPayload(array $payload, array $media, ?object $existing = null, bool $uploadedVideoFile = false): array {
+        if (!class_exists('CampaignTemplate')) {
+            return $payload;
+        }
+        $prevVideos = $existing
+            ? CampaignTemplate::normalizeVideoLinksList($existing->video_links_json ?? null, $existing->video_url ?? null, $existing->video_title ?? null)
+            : [];
+        $prevMap = [];
+        foreach ($prevVideos as $pv) {
+            $prevMap[strtolower((string)($pv['url'] ?? ''))] = true;
+        }
+
+        $videos = !empty($media['videos']) && is_array($media['videos'])
+            ? $media['videos']
+            : CampaignTemplate::normalizeVideoLinksList($media['video_links_json'] ?? null, $media['video_url'] ?? null, $media['video_title'] ?? null);
+
+        $html = (string)($payload['html_content'] ?? '');
+        $cardsToAppend = '';
+        foreach ($videos as $idx => $vid) {
+            $vidUrl = trim((string)($vid['url'] ?? ''));
+            if ($vidUrl === '') {
+                continue;
+            }
+            $isNew = ($idx === 0 && $uploadedVideoFile) || !isset($prevMap[strtolower($vidUrl)]);
+            if ($isNew && stripos($html, $vidUrl) === false) {
+                $cardsToAppend .= "\n" . CampaignTemplate::renderVideoCardHtml($vidUrl, (string)($vid['title'] ?? ''));
+            }
+        }
+        if ($cardsToAppend !== '') {
+            $payload['html_content'] = (stripos($html, '</body>') !== false)
+                ? str_ireplace('</body>', $cardsToAppend . "\n</body>", $html)
+                : ($html . $cardsToAppend);
+        }
+        return $payload;
+    }
+
     public function templateSave() {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             $this->redirect('index.php?route=email_campaigns/templates');
@@ -2476,20 +2554,12 @@ PROMPT;
         try {
             $existing = $editId > 0 ? $this->templateModel->getById($editId) : null;
             $media = CampaignTemplate::handleMediaUpload($_FILES ?? [], $_POST, $existing ?: null);
-            $payload = array_merge($_POST, $media);
-            $prevVideoUrl = $existing ? trim((string)($existing->video_url ?? '')) : '';
-            $isNewVideoLink = !empty($media['video_url']) && (
+            $payload = $this->appendNewVideoCardsToPayload(
+                array_merge($_POST, $media),
+                $media,
+                $existing ?: null,
                 !empty($_FILES['video_file']['tmp_name'])
-                || $prevVideoUrl !== (string)$media['video_url']
             );
-            if ($isNewVideoLink && empty($_POST['remove_video'])
-                && stripos((string)($payload['html_content'] ?? ''), (string)$media['video_url']) === false) {
-                $cardHtml = CampaignTemplate::renderVideoCardHtml((string)$media['video_url'], (string)($media['video_title'] ?? ''));
-                $html = (string)($payload['html_content'] ?? '');
-                $payload['html_content'] = (stripos($html, '</body>') !== false)
-                    ? str_ireplace('</body>', $cardHtml . '</body>', $html)
-                    : ($html . "\n" . $cardHtml);
-            }
 
             $this->templateModel->saveTemplate($payload, (int)($_SESSION['user_id'] ?? 0));
             $_SESSION['flash_success'] = 'Email template saved successfully.';
@@ -2544,7 +2614,9 @@ PROMPT;
                 'pdf_attachment_path' => $template->pdf_attachment_path ?? null,
                 'pdf_attachment_name' => $template->pdf_attachment_name ?? null,
                 'video_url' => $template->video_url ?? null,
-                'video_title' => $template->video_title ?? null
+                'video_title' => $template->video_title ?? null,
+                'attachments_json' => $template->attachments_json ?? null,
+                'video_links_json' => $template->video_links_json ?? null
             ], (int)($_SESSION['user_id'] ?? 0));
 
             $_SESSION['flash_success'] = 'Template duplicated successfully.';

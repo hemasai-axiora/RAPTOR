@@ -495,18 +495,42 @@ class CampaignBroadcast extends Model
         $hasPdfName = $this->hasCampaignColumn('pdf_attachment_name');
         $hasVideoUrl = $this->hasCampaignColumn('video_url');
         $hasVideoTitle = $this->hasCampaignColumn('video_title');
+        $hasAttJson = $this->hasCampaignColumn('attachments_json');
+        $hasVidJson = $this->hasCampaignColumn('video_links_json');
 
-        $pdfPath = class_exists('CampaignTemplate')
-            ? CampaignTemplate::sanitizeAttachmentRelPath($data['pdf_attachment_path'] ?? null)
-            : null;
-        $pdfName = ($pdfPath !== null)
-            ? (trim((string)($data['pdf_attachment_name'] ?? '')) ?: basename($pdfPath))
-            : null;
-        $videoUrl = trim((string)($data['video_url'] ?? '')) ?: null;
-        if ($videoUrl !== null && !preg_match('/^(https?:\/\/|public\/uploads\/campaign_attachments\/)/i', $videoUrl)) {
-            $videoUrl = null;
+        if (class_exists('CampaignTemplate')) {
+            $normAtt = CampaignTemplate::normalizeAttachmentsList(
+                $data['attachments_json'] ?? null,
+                $data['pdf_attachment_path'] ?? null,
+                $data['pdf_attachment_name'] ?? null
+            );
+            $pdfPath = $normAtt[0]['path'] ?? null;
+            $pdfName = $normAtt[0]['name'] ?? null;
+            $attachmentsJson = !empty($normAtt)
+                ? json_encode($normAtt, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+                : null;
+
+            $normVid = CampaignTemplate::normalizeVideoLinksList(
+                $data['video_links_json'] ?? null,
+                $data['video_url'] ?? null,
+                $data['video_title'] ?? null
+            );
+            $videoUrl = $normVid[0]['url'] ?? null;
+            $videoTitle = $normVid[0]['title'] ?? null;
+            $videoLinksJson = !empty($normVid)
+                ? json_encode($normVid, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+                : null;
+        } else {
+            $pdfPath = null;
+            $pdfName = null;
+            $attachmentsJson = null;
+            $videoUrl = trim((string)($data['video_url'] ?? '')) ?: null;
+            if ($videoUrl !== null && !preg_match('/^(https?:\/\/|public\/uploads\/campaign_attachments\/)/i', $videoUrl)) {
+                $videoUrl = null;
+            }
+            $videoTitle = trim((string)($data['video_title'] ?? '')) ?: null;
+            $videoLinksJson = null;
         }
-        $videoTitle = trim((string)($data['video_title'] ?? '')) ?: null;
 
         $trackOpensVal = array_key_exists('track_opens', $data)
             ? (!empty($data['track_opens']) ? 1 : 0)
@@ -599,6 +623,12 @@ class CampaignBroadcast extends Model
             if ($hasVideoTitle) {
                 $sql .= ', video_title = :vid_title';
             }
+            if ($hasAttJson) {
+                $sql .= ', attachments_json = :att_json';
+            }
+            if ($hasVidJson) {
+                $sql .= ', video_links_json = :vid_json';
+            }
             $sql .= ', updated_at = CURRENT_TIMESTAMP WHERE campaign_id = :id';
 
             $this->query($sql);
@@ -663,6 +693,12 @@ class CampaignBroadcast extends Model
             }
             if ($hasVideoTitle) {
                 $this->bind(':vid_title', $videoTitle);
+            }
+            if ($hasAttJson) {
+                $this->bind(':att_json', $attachmentsJson);
+            }
+            if ($hasVidJson) {
+                $this->bind(':vid_json', $videoLinksJson);
             }
             $this->bind(':id', $campaignId);
             $this->execute();
@@ -745,6 +781,14 @@ class CampaignBroadcast extends Model
             $insCols .= ', video_title';
             $insVals .= ', :vid_title';
         }
+        if ($hasAttJson) {
+            $insCols .= ', attachments_json';
+            $insVals .= ', :att_json';
+        }
+        if ($hasVidJson) {
+            $insCols .= ', video_links_json';
+            $insVals .= ', :vid_json';
+        }
 
         $insCols .= ', status, created_by';
         $insVals .= ', "draft", :uid';
@@ -812,6 +856,12 @@ class CampaignBroadcast extends Model
         }
         if ($hasVideoTitle) {
             $this->bind(':vid_title', $videoTitle);
+        }
+        if ($hasAttJson) {
+            $this->bind(':att_json', $attachmentsJson);
+        }
+        if ($hasVidJson) {
+            $this->bind(':vid_json', $videoLinksJson);
         }
         $this->bind(':uid', $userId);
         $this->execute();

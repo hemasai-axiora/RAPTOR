@@ -588,13 +588,18 @@ class EmailQueueService {
         $cThreshSelect = $hasCThreshCol ? 'c.complaint_pause_threshold,' : '0.1 as complaint_pause_threshold,';
         $hasCampPdfCol = self::hasCampaignColumn('pdf_attachment_path');
         $hasTplPdfCol = self::hasTableColumn('campaign_templates', 'pdf_attachment_path');
+        $hasCampAttJsonCol = self::hasCampaignColumn('attachments_json');
+        $hasTplAttJsonCol = self::hasTableColumn('campaign_templates', 'attachments_json');
         $pdfPathSelect = ($hasCampPdfCol && $hasTplPdfCol)
             ? "COALESCE(NULLIF(c.pdf_attachment_path, ''), tpl.pdf_attachment_path) as pdf_attachment_path,"
             : ($hasCampPdfCol ? 'c.pdf_attachment_path,' : 'NULL as pdf_attachment_path,');
         $pdfNameSelect = ($hasCampPdfCol && $hasTplPdfCol)
             ? "COALESCE(NULLIF(c.pdf_attachment_name, ''), tpl.pdf_attachment_name) as pdf_attachment_name,"
             : ($hasCampPdfCol ? 'c.pdf_attachment_name,' : 'NULL as pdf_attachment_name,');
-        $tplJoin = $hasTplPdfCol ? 'LEFT JOIN campaign_templates tpl ON c.template_id = tpl.template_id' : '';
+        $attJsonSelect = ($hasCampAttJsonCol && $hasTplAttJsonCol)
+            ? "COALESCE(NULLIF(c.attachments_json, ''), tpl.attachments_json) as attachments_json,"
+            : ($hasCampAttJsonCol ? 'c.attachments_json,' : ($hasTplAttJsonCol ? 'tpl.attachments_json,' : 'NULL as attachments_json,'));
+        $tplJoin = ($hasTplPdfCol || $hasTplAttJsonCol) ? 'LEFT JOIN campaign_templates tpl ON c.template_id = tpl.template_id' : '';
 
         $sql = "SELECT q.*, 
                        r.email as recipient_email, 
@@ -622,6 +627,7 @@ class EmailQueueService {
                        {$cThreshSelect}
                        {$pdfPathSelect}
                        {$pdfNameSelect}
+                       {$attJsonSelect}
                        c.status as campaign_status,
                        c.bounced_count,
                        c.complained_count,
@@ -822,14 +828,22 @@ class EmailQueueService {
             }
 
             $attachments = [];
-            if (!empty($item->pdf_attachment_path) && class_exists('CampaignTemplate')) {
-                $absPdf = CampaignTemplate::resolveSafeAttachmentAbsPath((string)$item->pdf_attachment_path);
-                if ($absPdf !== null) {
-                    $attachments[] = [
-                        'path' => $absPdf,
-                        'name' => !empty($item->pdf_attachment_name) ? (string)$item->pdf_attachment_name : basename($absPdf),
-                        'type' => 'application/pdf'
-                    ];
+            if (class_exists('CampaignTemplate')) {
+                $attEntries = CampaignTemplate::normalizeAttachmentsList(
+                    $item->attachments_json ?? null,
+                    $item->pdf_attachment_path ?? null,
+                    $item->pdf_attachment_name ?? null
+                );
+                $dispatchPlan = CampaignTemplate::prepareAttachmentsForDispatch($attEntries);
+                $attachments = $dispatchPlan['mime_attachments'];
+                if (!empty($dispatchPlan['hosted_links'])) {
+                    $injected = CampaignTemplate::injectLargeAttachmentCardsIntoEmail(
+                        $renderedHtml,
+                        $renderedPlain,
+                        $dispatchPlan['hosted_links']
+                    );
+                    $renderedHtml = $injected['html'];
+                    $renderedPlain = $injected['text'];
                 }
             }
 

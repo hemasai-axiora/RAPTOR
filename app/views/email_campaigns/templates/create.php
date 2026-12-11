@@ -132,59 +132,105 @@
             </div>
         </div>
 
-        <!-- PDF & Video Attachments Card -->
+        <!-- Multi-Attachments (up to 3) & YouTube/Video Links (up to 3) Card -->
         <?php
-            $existingPdfPath = $template->pdf_attachment_path ?? '';
-            $existingPdfName = $template->pdf_attachment_name ?? '';
-            $existingVideoUrl = $template->video_url ?? '';
-            $existingVideoTitle = $template->video_title ?? '';
+            $existingAtts = CampaignTemplate::normalizeAttachmentsList(
+                $template->attachments_json ?? null,
+                $template->pdf_attachment_path ?? null,
+                $template->pdf_attachment_name ?? null
+            );
+            $existingVideos = CampaignTemplate::normalizeVideoLinksList(
+                $template->video_links_json ?? null,
+                $template->video_url ?? null,
+                $template->video_title ?? null
+            );
         ?>
         <div class="card border-0 shadow-sm mb-4">
-            <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center">
-                <span class="small fw-bold text-dark"><i class="fa-solid fa-paperclip text-primary me-1"></i>PDF Attachment &amp; Video Option</span>
-                <span class="small text-muted">PDFs are sent as real email attachments (max 5 MB). Videos use an inbox-safe playable link/card.</span>
+            <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <span class="small fw-bold text-dark"><i class="fa-solid fa-paperclip text-primary me-1"></i>Attachments (Up to 3 Files) &amp; YouTube / Video Links (Up to 3)</span>
+                <span class="small text-muted">Max 30 MB per file (90 MB total). Files &le; 7 MB attach directly; 7&ndash;30 MB files send as a secure download link. Videos render as inbox-safe YouTube cards.</span>
             </div>
             <div class="card-body p-3">
                 <div class="row g-3">
-                    <!-- PDF Upload -->
+                    <!-- Up to 3 File Attachments -->
                     <div class="col-md-6">
-                        <label class="form-label small fw-semibold"><i class="fa-solid fa-file-pdf text-danger me-1"></i>Attach PDF Document (Optional)</label>
-                        <input type="file" name="pdf_file" id="tpl_pdf_file" class="form-control form-control-sm" accept=".pdf,application/pdf">
-                        <?php if (!empty($existingPdfPath)): ?>
-                            <div class="mt-2 d-flex align-items-center justify-content-between bg-light border rounded px-2 py-1 small">
-                                <span class="text-truncate">
-                                    <i class="fa-solid fa-file-pdf text-danger me-1"></i>
-                                    <a href="<?php echo htmlspecialchars($existingPdfPath); ?>" target="_blank" class="text-decoration-none fw-semibold"><?php echo htmlspecialchars($existingPdfName ?: basename($existingPdfPath)); ?></a>
-                                </span>
-                                <label class="form-check-label text-danger ms-2 small text-nowrap">
-                                    <input type="checkbox" name="remove_pdf" value="1" class="form-check-input me-1">Remove
-                                </label>
-                            </div>
-                        <?php endif; ?>
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <label class="form-label small fw-semibold mb-0"><i class="fa-solid fa-file-circle-plus text-danger me-1"></i>File Attachments (Max 3 Files)</label>
+                            <span class="badge bg-light text-secondary border" style="font-size:0.7rem;">PDF, Office, PNG/JPG, CSV/TXT</span>
+                        </div>
+                        <div class="d-flex flex-column gap-2">
+                            <?php for ($slot = 0; $slot < CampaignTemplate::MAX_ATTACHMENTS; $slot++):
+                                $slotAtt = $existingAtts[$slot] ?? null;
+                                $slotPath = $slotAtt['path'] ?? '';
+                                $slotName = $slotAtt['name'] ?? '';
+                            ?>
+                                <div class="border rounded p-2 bg-light-subtle">
+                                    <input type="hidden" name="existing_attachment_paths[<?php echo $slot; ?>]" value="<?php echo htmlspecialchars($slotPath); ?>">
+                                    <input type="hidden" name="existing_attachment_names[<?php echo $slot; ?>]" value="<?php echo htmlspecialchars($slotName); ?>">
+                                    <div class="d-flex align-items-center gap-2">
+                                        <span class="badge bg-secondary-subtle text-secondary text-nowrap">File <?php echo $slot + 1; ?></span>
+                                        <input type="file" name="attachment_files[<?php echo $slot; ?>]" id="tpl_att_file_<?php echo $slot; ?>" class="form-control form-control-sm tpl-att-file-input" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.png,.jpg,.jpeg,.txt,.csv">
+                                    </div>
+                                    <?php if ($slotPath !== ''): ?>
+                                        <div class="mt-1 d-flex align-items-center justify-content-between bg-white border rounded px-2 py-1 small">
+                                            <span class="text-truncate">
+                                                <i class="fa-solid fa-paperclip text-danger me-1"></i>
+                                                <a href="<?php echo htmlspecialchars($slotPath); ?>" target="_blank" class="text-decoration-none fw-semibold"><?php echo htmlspecialchars($slotName !== '' ? $slotName : basename($slotPath)); ?></a>
+                                            </span>
+                                            <label class="form-check-label text-danger ms-2 small text-nowrap">
+                                                <input type="checkbox" name="remove_attachments[<?php echo $slot; ?>]" value="1" class="form-check-input me-1">Remove
+                                            </label>
+                                        </div>
+                                    <?php endif; ?>
+                                </div>
+                            <?php endfor; ?>
+                        </div>
                     </div>
 
-                    <!-- Video Link / Upload -->
+                    <!-- Up to 3 YouTube / Video Links -->
                     <div class="col-md-6">
-                        <label class="form-label small fw-semibold"><i class="fa-solid fa-video text-primary me-1"></i>Attach / Link Video (URL or MP4, max 100 MB)</label>
-                        <div class="row g-2">
-                            <div class="col-sm-7">
-                                <input type="url" name="video_url" id="tpl_video_url" class="form-control form-control-sm" placeholder="Paste YouTube / Vimeo / MP4 URL..." value="<?php echo htmlspecialchars($existingVideoUrl); ?>">
-                            </div>
-                            <div class="col-sm-5">
-                                <input type="text" name="video_title" id="tpl_video_title" class="form-control form-control-sm" placeholder="Button Title (both URL & MP4)" value="<?php echo htmlspecialchars($existingVideoTitle); ?>">
-                            </div>
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <label class="form-label small fw-semibold mb-0"><i class="fa-brands fa-youtube text-danger me-1"></i>YouTube / Video Links (Max 3 Videos)</label>
+                            <button type="button" class="btn btn-outline-primary btn-xs py-0 px-2" id="btn-insert-all-videos" style="font-size:0.75rem;">
+                                <i class="fa-solid fa-layer-group me-1"></i>Insert All into Email
+                            </button>
+                        </div>
+                        <div class="d-flex flex-column gap-2">
+                            <?php for ($slot = 0; $slot < CampaignTemplate::MAX_VIDEOS; $slot++):
+                                $slotVid = $existingVideos[$slot] ?? null;
+                                $slotUrl = $slotVid['url'] ?? '';
+                                $slotTitle = $slotVid['title'] ?? '';
+                            ?>
+                                <div class="border rounded p-2 bg-light-subtle">
+                                    <div class="row g-1 align-items-center">
+                                        <div class="col-sm-6">
+                                            <input type="url" name="video_urls[<?php echo $slot; ?>]" id="tpl_video_url_<?php echo $slot; ?>" class="form-control form-control-sm tpl-video-url-input" placeholder="YouTube URL #<?php echo $slot + 1; ?> (https://youtu.be/...)" value="<?php echo htmlspecialchars($slotUrl); ?>">
+                                        </div>
+                                        <div class="col-sm-4">
+                                            <input type="text" name="video_titles[<?php echo $slot; ?>]" id="tpl_video_title_<?php echo $slot; ?>" class="form-control form-control-sm tpl-video-title-input" placeholder="Button Title" value="<?php echo htmlspecialchars($slotTitle); ?>">
+                                        </div>
+                                        <div class="col-sm-2 d-grid">
+                                            <button type="button" class="btn btn-outline-primary btn-sm btn-insert-video-slot" data-slot="<?php echo $slot; ?>" title="Insert Video <?php echo $slot + 1; ?> Card into HTML">
+                                                <i class="fa-solid fa-circle-play"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <?php if ($slotUrl !== ''): ?>
+                                        <div class="mt-1 d-flex justify-content-end">
+                                            <label class="form-check-label text-danger small text-nowrap">
+                                                <input type="checkbox" name="remove_videos[<?php echo $slot; ?>]" value="1" class="form-check-input me-1">Remove Video <?php echo $slot + 1; ?>
+                                            </label>
+                                        </div>
+                                    <?php endif; ?>
+                                </div>
+                            <?php endfor; ?>
                         </div>
                         <div class="d-flex align-items-center gap-2 mt-2 flex-wrap">
                             <input type="file" name="video_file" id="tpl_video_file" class="form-control form-control-sm" style="max-width: 240px;" accept="video/mp4,video/webm,video/quicktime">
-                            <button type="button" class="btn btn-outline-primary btn-xs py-1 px-2" id="btn-insert-video-card">
-                                <i class="fa-solid fa-circle-play me-1"></i>Insert Video Card into Email
+                            <button type="button" class="btn btn-outline-secondary btn-xs py-1 px-2" id="btn-insert-video-card">
+                                <i class="fa-solid fa-upload me-1"></i>Upload MP4 to Video 1
                             </button>
                             <span class="small text-muted d-none" id="tpl-video-upload-status"></span>
-                            <?php if (!empty($existingVideoUrl)): ?>
-                                <label class="form-check-label text-danger small text-nowrap ms-auto">
-                                    <input type="checkbox" name="remove_video" value="1" class="form-check-input me-1">Remove
-                                </label>
-                            <?php endif; ?>
                         </div>
                     </div>
                 </div>
@@ -340,26 +386,73 @@ ${htmlLines.join('\n')}
         });
     }
 
+    const insertTplVideoCard = function(vidUrl, vidTitle) {
+        const cleanUrl = (vidUrl || '').trim();
+        if (!cleanUrl) return;
+        const safeTitle = (vidTitle || '').trim() || 'Watch Video Presentation';
+        const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const isYt = /(?:youtube\.com\/|youtu\.be\/)/i.test(cleanUrl);
+        const badgeText = isYt ? 'YOUTUBE VIDEO' : 'WATCH VIDEO';
+        const ctaText = isYt ? 'Watch on YouTube &rarr;' : 'Click here to watch the video';
+        const cardHtml = '\n<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0;background-color:#0f172a;border-radius:10px;overflow:hidden;">\n  <tr>\n    <td align="center" style="padding:28px 20px;">\n      <a href="' + esc(cleanUrl) + '" target="_blank" style="display:inline-block;text-decoration:none;color:#ffffff;">\n        <div style="display:inline-block;padding:3px 10px;border-radius:999px;background-color:#ef4444;color:#ffffff;font-size:10px;font-weight:700;letter-spacing:0.6px;margin-bottom:10px;">' + badgeText + '</div>\n        <div style="width:56px;height:56px;line-height:56px;border-radius:50%;background-color:#2563eb;color:#ffffff;font-size:22px;font-weight:bold;margin:0 auto 12px auto;">&#9658;</div>\n        <div style="font-size:17px;font-weight:700;color:#ffffff;margin-bottom:6px;">' + esc(safeTitle) + '</div>\n        <div style="font-size:13px;color:#cbd5e1;">' + ctaText + '</div>\n      </a>\n    </td>\n  </tr>\n</table>\n';
+
+        if (/<\/body>/i.test(htmlArea.value)) {
+            htmlArea.value = htmlArea.value.replace(/<\/body>/i, cardHtml + '</body>');
+        } else {
+            htmlArea.value += cardHtml;
+        }
+        updatePreview();
+    };
+
+    const statusEl = document.getElementById('tpl-video-upload-status');
+    document.querySelectorAll('.btn-insert-video-slot').forEach(btn => {
+        btn.addEventListener('click', function() {
+            const slot = this.getAttribute('data-slot');
+            const urlInput = document.getElementById('tpl_video_url_' + slot);
+            const titleInput = document.getElementById('tpl_video_title_' + slot);
+            const vidUrl = urlInput ? urlInput.value.trim() : '';
+            const vidTitle = (titleInput && titleInput.value.trim()) ? titleInput.value.trim() : ('Watch Video ' + (parseInt(slot, 10) + 1));
+            if (!vidUrl) {
+                alert('Paste a YouTube or video URL in Video ' + (parseInt(slot, 10) + 1) + ' first.');
+                return;
+            }
+            insertTplVideoCard(vidUrl, vidTitle);
+            if (statusEl) {
+                statusEl.textContent = 'Inserted Video ' + (parseInt(slot, 10) + 1) + ': ' + vidTitle;
+                statusEl.className = 'small text-success';
+            }
+        });
+    });
+
+    const btnInsertAllVideos = document.getElementById('btn-insert-all-videos');
+    if (btnInsertAllVideos) {
+        btnInsertAllVideos.addEventListener('click', function() {
+            let count = 0;
+            for (let s = 0; s < 3; s++) {
+                const urlInput = document.getElementById('tpl_video_url_' + s);
+                const titleInput = document.getElementById('tpl_video_title_' + s);
+                const vidUrl = urlInput ? urlInput.value.trim() : '';
+                if (!vidUrl) continue;
+                if (htmlArea.value.toLowerCase().indexOf(vidUrl.toLowerCase()) !== -1) continue;
+                const vidTitle = (titleInput && titleInput.value.trim()) ? titleInput.value.trim() : ('Watch Video ' + (s + 1));
+                insertTplVideoCard(vidUrl, vidTitle);
+                count++;
+            }
+            if (count === 0) {
+                alert('All entered video URLs are either empty or already embedded in the template HTML.');
+            } else if (statusEl) {
+                statusEl.textContent = 'Inserted ' + count + ' video card(s) into template HTML.';
+                statusEl.className = 'small text-success';
+            }
+        });
+    }
+
     const btnInsertVideoCard = document.getElementById('btn-insert-video-card');
     if (btnInsertVideoCard) {
-        const insertTplVideoCard = function(vidUrl, vidTitle) {
-            const safeTitle = (vidTitle || '').trim() || 'Watch Video Presentation';
-            const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-            const cardHtml = '\n<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0;background-color:#0f172a;border-radius:10px;overflow:hidden;">\n  <tr>\n    <td align="center" style="padding:28px 20px;">\n      <a href="' + esc(vidUrl) + '" target="_blank" style="display:inline-block;text-decoration:none;color:#ffffff;">\n        <div style="width:56px;height:56px;line-height:56px;border-radius:50%;background-color:#2563eb;color:#ffffff;font-size:22px;font-weight:bold;margin:0 auto 12px auto;">&#9658;</div>\n        <div style="font-size:17px;font-weight:700;color:#ffffff;margin-bottom:6px;">' + esc(safeTitle) + '</div>\n        <div style="font-size:13px;color:#cbd5e1;">Click here to watch the video</div>\n      </a>\n    </td>\n  </tr>\n</table>\n';
-
-            if (/<\/body>/i.test(htmlArea.value)) {
-                htmlArea.value = htmlArea.value.replace(/<\/body>/i, cardHtml + '</body>');
-            } else {
-                htmlArea.value += cardHtml;
-            }
-            updatePreview();
-        };
-
         btnInsertVideoCard.addEventListener('click', function() {
-            const vidUrlInput = document.getElementById('tpl_video_url');
-            const vidTitleInput = document.getElementById('tpl_video_title');
+            const vidUrlInput = document.getElementById('tpl_video_url_0');
+            const vidTitleInput = document.getElementById('tpl_video_title_0');
             const vidFileInput = document.getElementById('tpl_video_file');
-            const statusEl = document.getElementById('tpl-video-upload-status');
 
             const vidUrl = vidUrlInput ? vidUrlInput.value.trim() : '';
             const vidTitle = (vidTitleInput && vidTitleInput.value.trim()) ? vidTitleInput.value.trim() : 'Watch Video Presentation';
@@ -395,7 +488,7 @@ ${htmlLines.join('\n')}
                 }))
                 .then(r => {
                     btnInsertVideoCard.disabled = false;
-                    btnInsertVideoCard.innerHTML = '<i class="fa-solid fa-circle-play me-1"></i>Insert Video Card into Email';
+                    btnInsertVideoCard.innerHTML = '<i class="fa-solid fa-upload me-1"></i>Upload MP4 to Video 1';
                     if (!r.ok || !r.data || !r.data.success || !r.data.video_url) {
                         const errTxt = (r.data && r.data.error) ? String(r.data.error).replace(/<[^>]*>/g, ' ').trim() : ('Upload failed (HTTP ' + r.status + ')');
                         if (statusEl) {
@@ -415,7 +508,7 @@ ${htmlLines.join('\n')}
                 })
                 .catch(() => {
                     btnInsertVideoCard.disabled = false;
-                    btnInsertVideoCard.innerHTML = '<i class="fa-solid fa-circle-play me-1"></i>Insert Video Card into Email';
+                    btnInsertVideoCard.innerHTML = '<i class="fa-solid fa-upload me-1"></i>Upload MP4 to Video 1';
                     if (statusEl) {
                         statusEl.textContent = 'Network error uploading video.';
                         statusEl.className = 'small text-danger';
@@ -426,7 +519,7 @@ ${htmlLines.join('\n')}
             }
 
             if (!vidUrl) {
-                alert('Paste a Video URL or select an MP4 file first.');
+                alert('Select an MP4 file or paste a YouTube URL in Video 1 first.');
                 return;
             }
             if (statusEl) {
@@ -440,10 +533,21 @@ ${htmlLines.join('\n')}
     const tplForm = htmlArea.closest('form');
     if (tplForm) {
         tplForm.addEventListener('submit', function(e) {
-            const pdfInput = tplForm.querySelector('input[name="pdf_file"]');
-            if (pdfInput && pdfInput.files && pdfInput.files[0] && pdfInput.files[0].size > 5 * 1024 * 1024) {
+            let totalAttBytes = 0;
+            const attInputs = tplForm.querySelectorAll('.tpl-att-file-input');
+            for (const inp of attInputs) {
+                if (inp.files && inp.files[0]) {
+                    if (inp.files[0].size > 30 * 1024 * 1024) {
+                        e.preventDefault();
+                        alert('Attachment "' + inp.files[0].name + '" exceeds the 30 MB per-file limit.');
+                        return;
+                    }
+                    totalAttBytes += inp.files[0].size;
+                }
+            }
+            if (totalAttBytes > 90 * 1024 * 1024) {
                 e.preventDefault();
-                alert('PDF attachment exceeds the 5 MB limit.');
+                alert('Combined attachment size exceeds the 90 MB total limit.');
                 return;
             }
             const vidInput = tplForm.querySelector('input[name="video_file"]');

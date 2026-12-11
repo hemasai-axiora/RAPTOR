@@ -24,6 +24,27 @@ class CampaignTemplate extends Model {
         '{{current_date}}' => 'Current Formatted Date'
     ];
 
+    public const MAX_ATTACHMENTS = 3;
+    public const MAX_VIDEOS = 3;
+    public const MAX_ATTACHMENT_BYTES = 31457280; // 30 MB per attachment
+    public const MAX_TOTAL_ATTACHMENTS_BYTES = 94371840; // 90 MB combined across up to 3 files
+    public const MAX_EMAIL_MIME_ATTACHMENTS_BYTES = 7340032; // 7 MB combined raw MIME threshold (<10 MB AWS SES MIME limit after base64)
+
+    public const ALLOWED_ATTACHMENT_MIMES = [
+        'pdf'  => 'application/pdf',
+        'doc'  => 'application/msword',
+        'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'ppt'  => 'application/vnd.ms-powerpoint',
+        'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'xls'  => 'application/vnd.ms-excel',
+        'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'png'  => 'image/png',
+        'jpg'  => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'txt'  => 'text/plain',
+        'csv'  => 'text/csv'
+    ];
+
     private static array $templateColsCache = [];
 
     public static function resetSchemaCache(): void {
@@ -110,32 +131,163 @@ class CampaignTemplate extends Model {
      *
      * @throws InvalidArgumentException on invalid MIME/extension/oversize file
      */
+    /**
+     * Resolve a safe Content-Type MIME string from an attachment filename extension.
+     */
+    public static function getSafeMimeTypeForFilename(string $filename): string {
+        $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+        return self::ALLOWED_ATTACHMENT_MIMES[$ext] ?? 'application/octet-stream';
+    }
+
+    /**
+     * Extract a normalized 11-character YouTube video ID from common YouTube URL formats.
+     */
+    public static function extractYouTubeVideoId(string $url): ?string {
+        $url = trim($url);
+        if ($url === '') {
+            return null;
+        }
+        if (preg_match('/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})(?:[?&#\/]|$)/i', $url, $m)) {
+            return $m[1];
+        }
+        return null;
+    }
+
+    /**
+     * Decode and normalize up to MAX_ATTACHMENTS attachment entries from JSON/array + legacy columns.
+     *
+     * @param mixed $rawJson JSON string or array of attachment items
+     * @param string|null $legacyPath Legacy single pdf_attachment_path value
+     * @param string|null $legacyName Legacy single pdf_attachment_name value
+     * @return array<int, array{path:string,name:string,type:string,size:int}>
+     */
+    public static function normalizeAttachmentsList($rawJson = null, ?string $legacyPath = null, ?string $legacyName = null): array {
+        $decoded = [];
+        if (is_string($rawJson) && trim($rawJson) !== '') {
+            $parsed = json_decode($rawJson, true);
+            if (is_array($parsed)) {
+                $decoded = $parsed;
+            }
+        } elseif (is_array($rawJson)) {
+            $decoded = $rawJson;
+        }
+
+        $items = [];
+        $seen = [];
+        foreach ($decoded as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            $cleanPath = self::sanitizeAttachmentRelPath($entry['path'] ?? null);
+            if ($cleanPath === null || isset($seen[$cleanPath])) {
+                continue;
+            }
+            $name = trim((string)($entry['name'] ?? ''));
+            if ($name === '') {
+                $name = basename($cleanPath);
+            }
+            $name = substr($name, 0, 255);
+            $size = isset($entry['size']) ? max(0, (int)$entry['size']) : 0;
+            $mime = self::getSafeMimeTypeForFilename($name);
+            $items[] = [
+                'path' => $cleanPath,
+                'name' => $name,
+                'type' => $mime,
+                'size' => $size
+            ];
+            $seen[$cleanPath] = true;
+            if (count($items) >= self::MAX_ATTACHMENTS) {
+                break;
+            }
+        }
+
+        if (empty($items)) {
+            $cleanLegacy = self::sanitizeAttachmentRelPath($legacyPath);
+            if ($cleanLegacy !== null) {
+                $legName = trim((string)$legacyName);
+                if ($legName === '') {
+                    $legName = basename($cleanLegacy);
+                }
+                $legName = substr($legName, 0, 255);
+                $items[] = [
+                    'path' => $cleanLegacy,
+                    'name' => $legName,
+                    'type' => self::getSafeMimeTypeForFilename($legName),
+                    'size' => 0
+                ];
+            }
+        }
+
+        return $items;
+    }
+
+    /**
+     * Decode and normalize up to MAX_VIDEOS video/YouTube link entries from JSON/array + legacy columns.
+     *
+     * @param mixed $rawJson JSON string or array of video link items
+     * @param string|null $legacyUrl Legacy single video_url value
+     * @param string|null $legacyTitle Legacy single video_title value
+     * @return array<int, array{url:string,title:string,youtube_id:?string}>
+     */
+    public static function normalizeVideoLinksList($rawJson = null, ?string $legacyUrl = null, ?string $legacyTitle = null): array {
+        $decoded = [];
+        if (is_string($rawJson) && trim($rawJson) !== '') {
+            $parsed = json_decode($rawJson, true);
+            if (is_array($parsed)) {
+                $decoded = $parsed;
+            }
+        } elseif (is_array($rawJson)) {
+            $decoded = $rawJson;
+        }
+
+        $items = [];
+        $seen = [];
+        foreach ($decoded as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            $url = trim((string)($entry['url'] ?? ''));
+            if ($url === '' || !preg_match('/^(https?:\/\/|public\/uploads\/campaign_attachments\/)/i', $url)) {
+                continue;
+            }
+            $urlKey = strtolower($url);
+            if (isset($seen[$urlKey])) {
+                continue;
+            }
+            $title = trim((string)($entry['title'] ?? ''));
+            $title = ($title !== '') ? substr($title, 0, 255) : 'Watch Video';
+            $items[] = [
+                'url' => $url,
+                'title' => $title,
+                'youtube_id' => self::extractYouTubeVideoId($url)
+            ];
+            $seen[$urlKey] = true;
+            if (count($items) >= self::MAX_VIDEOS) {
+                break;
+            }
+        }
+
+        if (empty($items)) {
+            $cleanUrl = trim((string)$legacyUrl);
+            if ($cleanUrl !== '' && preg_match('/^(https?:\/\/|public\/uploads\/campaign_attachments\/)/i', $cleanUrl)) {
+                $cleanTitle = trim((string)$legacyTitle);
+                $items[] = [
+                    'url' => $cleanUrl,
+                    'title' => ($cleanTitle !== '') ? substr($cleanTitle, 0, 255) : 'Watch Video',
+                    'youtube_id' => self::extractYouTubeVideoId($cleanUrl)
+                ];
+            }
+        }
+
+        return $items;
+    }
+
+    /**
+     * Handle up to 3 file attachments and up to 3 YouTube/video links (plus legacy single fields) for Templates & Campaigns.
+     *
+     * @throws InvalidArgumentException on invalid MIME/extension/oversize file
+     */
     public static function handleMediaUpload(array $files, array $post, ?object $existing = null, ?string $baseUrl = null): array {
-        $pdfPath = !empty($post['remove_pdf'])
-            ? null
-            : (self::sanitizeAttachmentRelPath($post['pdf_attachment_path'] ?? ($existing->pdf_attachment_path ?? null)));
-        $pdfName = !empty($post['remove_pdf'])
-            ? null
-            : trim((string)($post['pdf_attachment_name'] ?? ($existing->pdf_attachment_name ?? '')));
-        if ($pdfPath === null) {
-            $pdfName = null;
-        } elseif ($pdfName === '') {
-            $pdfName = basename($pdfPath);
-        }
-
-        $videoUrl = !empty($post['remove_video'])
-            ? null
-            : trim((string)($post['video_url'] ?? ($existing->video_url ?? '')));
-        if ($videoUrl !== '' && !preg_match('/^(https?:\/\/|public\/uploads\/campaign_attachments\/)/i', $videoUrl)) {
-            $videoUrl = '';
-        }
-        $videoUrl = ($videoUrl !== '') ? $videoUrl : null;
-
-        $videoTitle = !empty($post['remove_video'])
-            ? null
-            : trim((string)($post['video_title'] ?? ($existing->video_title ?? '')));
-        $videoTitle = ($videoTitle !== '') ? substr($videoTitle, 0, 255) : null;
-
         $projectRoot = dirname(__DIR__, 2);
         $uploadDir = $projectRoot . '/public/uploads/campaign_attachments';
 
@@ -149,54 +301,267 @@ class CampaignTemplate extends Model {
             }
         };
 
-        // 1. Process PDF upload (max 5 MB so base64 stays safely under SES 10 MB MIME limit)
-        if (!empty($files['pdf_file']) && is_array($files['pdf_file']) && (int)($files['pdf_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
-            $err = (int)$files['pdf_file']['error'];
+        $validateAndStoreAttachment = static function (array $fileEntry, bool $strictPdfOnly = false) use ($uploadDir, $ensureUploadDir): array {
+            $err = (int)($fileEntry['error'] ?? UPLOAD_ERR_NO_FILE);
             if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) {
-                throw new InvalidArgumentException('PDF attachment exceeds server upload size limit (max 5 MB).');
+                throw new InvalidArgumentException('Attachment exceeds server upload size limit (max 30 MB per file).');
             }
             if ($err !== UPLOAD_ERR_OK) {
-                throw new InvalidArgumentException('PDF upload failed (error code ' . $err . ').');
+                throw new InvalidArgumentException('Attachment upload failed (error code ' . $err . ').');
             }
-            $tmpName = (string)($files['pdf_file']['tmp_name'] ?? '');
-            $origName = basename((string)($files['pdf_file']['name'] ?? 'document.pdf'));
-            $size = (int)($files['pdf_file']['size'] ?? 0);
-            if ($size <= 0 || $size > 5 * 1024 * 1024) {
-                throw new InvalidArgumentException('PDF attachment must be between 1 byte and 5 MB.');
+            $tmpName = (string)($fileEntry['tmp_name'] ?? '');
+            $origName = basename((string)($fileEntry['name'] ?? ($strictPdfOnly ? 'document.pdf' : 'attachment')));
+            $size = (int)($fileEntry['size'] ?? 0);
+            if ($size <= 0 || $size > self::MAX_ATTACHMENT_BYTES) {
+                throw new InvalidArgumentException(($strictPdfOnly ? 'PDF attachment' : 'Attachment "' . $origName . '"') . ' must be between 1 byte and 30 MB.');
             }
+
             $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
-            if ($ext !== 'pdf') {
+            if ($strictPdfOnly && $ext !== 'pdf') {
                 throw new InvalidArgumentException('Only .pdf files are allowed for PDF attachments.');
             }
+            if (!isset(self::ALLOWED_ATTACHMENT_MIMES[$ext])) {
+                throw new InvalidArgumentException('Unsupported file type ".' . $ext . '". Allowed: PDF, Word, PowerPoint, Excel, PNG/JPG, TXT, CSV.');
+            }
+
             if (function_exists('finfo_open')) {
                 $finfo = @finfo_open(FILEINFO_MIME_TYPE);
-                $mime = $finfo ? @finfo_file($finfo, $tmpName) : '';
+                $mime = $finfo ? (string)@finfo_file($finfo, $tmpName) : '';
                 if ($finfo) {
                     @finfo_close($finfo);
                 }
-                if ($mime && !in_array($mime, ['application/pdf', 'application/x-pdf', 'application/octet-stream'], true)) {
-                    throw new InvalidArgumentException('Uploaded PDF file MIME type is invalid (' . $mime . ').');
+                if ($mime !== '') {
+                    $forbiddenMimes = [
+                        'text/x-php', 'application/x-php', 'application/x-httpd-php',
+                        'text/html', 'application/javascript', 'image/svg+xml', 'application/x-executable'
+                    ];
+                    if (in_array($mime, $forbiddenMimes, true)) {
+                        throw new InvalidArgumentException('Security block: executable/script MIME type (' . $mime . ') is not allowed.');
+                    }
+                    if ($ext === 'pdf' && !in_array($mime, ['application/pdf', 'application/x-pdf', 'application/octet-stream'], true)) {
+                        throw new InvalidArgumentException('Uploaded PDF file MIME type is invalid (' . $mime . ').');
+                    }
                 }
             }
-            $headerBytes = @file_get_contents($tmpName, false, null, 0, 5);
-            if (!is_string($headerBytes) || strpos($headerBytes, '%PDF-') !== 0) {
-                throw new InvalidArgumentException('Uploaded file is not a valid PDF document.');
+
+            if ($ext === 'pdf') {
+                $headerBytes = @file_get_contents($tmpName, false, null, 0, 5);
+                if (!is_string($headerBytes) || strpos($headerBytes, '%PDF-') !== 0) {
+                    throw new InvalidArgumentException('Uploaded file is not a valid PDF document.');
+                }
             }
 
             $ensureUploadDir();
             $safeOrig = preg_replace('/[^A-Za-z0-9._-]/', '_', $origName);
-            $destName = 'tpl_pdf_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '_' . $safeOrig;
+            $prefix = ($ext === 'pdf') ? 'tpl_pdf_' : 'tpl_att_';
+            $destName = $prefix . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '_' . $safeOrig;
             $destPath = $uploadDir . '/' . $destName;
             $moved = is_uploaded_file($tmpName) ? @move_uploaded_file($tmpName, $destPath) : @copy($tmpName, $destPath);
             if (!$moved || !is_file($destPath)) {
-                throw new InvalidArgumentException('Unable to save uploaded PDF attachment on server.');
+                throw new InvalidArgumentException('Unable to save uploaded attachment on server.');
             }
 
-            $pdfPath = 'public/uploads/campaign_attachments/' . $destName;
-            $pdfName = substr($safeOrig, 0, 255);
+            return [
+                'path' => 'public/uploads/campaign_attachments/' . $destName,
+                'name' => substr($safeOrig, 0, 255),
+                'type' => self::getSafeMimeTypeForFilename($safeOrig),
+                'size' => $size
+            ];
+        };
+
+        $extractIndexedUpload = static function (array $filesArr, string $field, int $idx): ?array {
+            if (empty($filesArr[$field]) || !is_array($filesArr[$field])) {
+                return null;
+            }
+            $bucket = $filesArr[$field];
+            if (!isset($bucket['error']) || !is_array($bucket['error']) || !array_key_exists($idx, $bucket['error'])) {
+                return null;
+            }
+            if ((int)$bucket['error'][$idx] === UPLOAD_ERR_NO_FILE) {
+                return null;
+            }
+            return [
+                'name' => $bucket['name'][$idx] ?? '',
+                'type' => $bucket['type'][$idx] ?? '',
+                'tmp_name' => $bucket['tmp_name'][$idx] ?? '',
+                'error' => $bucket['error'][$idx] ?? UPLOAD_ERR_NO_FILE,
+                'size' => $bucket['size'][$idx] ?? 0
+            ];
+        };
+
+        // 1. Process up to MAX_ATTACHMENTS (3) file slots + legacy pdf_file
+        $existingAttachments = self::normalizeAttachmentsList(
+            $existing->attachments_json ?? null,
+            $existing->pdf_attachment_path ?? null,
+            $existing->pdf_attachment_name ?? null
+        );
+        $hasSlotPost = isset($post['existing_attachment_paths']) || isset($post['remove_attachments']) || isset($files['attachment_files']) || isset($files['attachment_file_1']) || isset($files['attachment_file_2']) || isset($files['attachment_file_3']);
+
+        $resolvedSlots = [];
+        if ($hasSlotPost) {
+            for ($i = 0; $i < self::MAX_ATTACHMENTS; $i++) {
+                $slotKey = 'attachment_file_' . ($i + 1);
+                $uploaded = $extractIndexedUpload($files, 'attachment_files', $i);
+                if ($uploaded === null && !empty($files[$slotKey]) && is_array($files[$slotKey]) && (int)($files[$slotKey]['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+                    $uploaded = $files[$slotKey];
+                }
+                if ($i === 0 && $uploaded === null && !empty($files['pdf_file']) && is_array($files['pdf_file']) && (int)($files['pdf_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+                    $uploaded = $files['pdf_file'];
+                }
+
+                if ($uploaded !== null) {
+                    $resolvedSlots[] = $validateAndStoreAttachment($uploaded, false);
+                    continue;
+                }
+
+                $isRemoved = !empty($post['remove_attachments'][$i]) || ($i === 0 && !empty($post['remove_pdf']));
+                if ($isRemoved) {
+                    continue;
+                }
+
+                $candidatePath = isset($post['existing_attachment_paths'][$i])
+                    ? self::sanitizeAttachmentRelPath((string)$post['existing_attachment_paths'][$i])
+                    : ($existingAttachments[$i]['path'] ?? null);
+
+                if ($candidatePath !== null) {
+                    $candidateName = trim((string)($post['existing_attachment_names'][$i] ?? ($existingAttachments[$i]['name'] ?? '')));
+                    if ($candidateName === '') {
+                        $candidateName = basename($candidatePath);
+                    }
+                    $resolvedSlots[] = [
+                        'path' => $candidatePath,
+                        'name' => substr($candidateName, 0, 255),
+                        'type' => self::getSafeMimeTypeForFilename($candidateName),
+                        'size' => (int)($existingAttachments[$i]['size'] ?? 0)
+                    ];
+                }
+            }
+        } else {
+            // Legacy single-upload path or loaded attachments_json fallback
+            $resolvedSlots = isset($post['attachments_json'])
+                ? self::normalizeAttachmentsList($post['attachments_json'])
+                : $existingAttachments;
+
+            if (!empty($post['remove_pdf'])) {
+                array_shift($resolvedSlots);
+            } elseif (isset($post['pdf_attachment_path'])) {
+                $legPath = self::sanitizeAttachmentRelPath((string)$post['pdf_attachment_path']);
+                $legName = trim((string)($post['pdf_attachment_name'] ?? ''));
+                if ($legPath !== null) {
+                    $slot0 = [
+                        'path' => $legPath,
+                        'name' => substr($legName !== '' ? $legName : basename($legPath), 0, 255),
+                        'type' => self::getSafeMimeTypeForFilename($legName !== '' ? $legName : $legPath),
+                        'size' => 0
+                    ];
+                    if (empty($resolvedSlots)) {
+                        $resolvedSlots[] = $slot0;
+                    } else {
+                        $resolvedSlots[0] = $slot0;
+                    }
+                }
+            }
+
+            if (!empty($files['pdf_file']) && is_array($files['pdf_file']) && (int)($files['pdf_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+                $uploadedPdf = $validateAndStoreAttachment($files['pdf_file'], true);
+                if (empty($resolvedSlots)) {
+                    $resolvedSlots[] = $uploadedPdf;
+                } else {
+                    $resolvedSlots[0] = $uploadedPdf;
+                }
+            }
         }
 
-        // 2. Process optional Video upload (max 100 MB, stored publicly & linked safely inside email body)
+        // Deduplicate & cap at MAX_ATTACHMENTS (3), enforcing combined 7 MB SES safety budget
+        $finalAttachments = [];
+        $seenAttPaths = [];
+        $totalBytes = 0;
+        foreach ($resolvedSlots as $att) {
+            $cleanPath = self::sanitizeAttachmentRelPath($att['path'] ?? null);
+            if ($cleanPath === null || isset($seenAttPaths[$cleanPath])) {
+                continue;
+            }
+            $fileBytes = (int)($att['size'] ?? 0);
+            if ($fileBytes <= 0) {
+                $abs = self::resolveSafeAttachmentAbsPath($cleanPath);
+                if ($abs !== null) {
+                    $fileBytes = (int)@filesize($abs);
+                }
+            }
+            $totalBytes += $fileBytes;
+            if ($totalBytes > self::MAX_TOTAL_ATTACHMENTS_BYTES) {
+                throw new InvalidArgumentException('Combined size of all attachments exceeds 90 MB total limit.');
+            }
+            $name = substr(trim((string)($att['name'] ?? basename($cleanPath))), 0, 255);
+            $finalAttachments[] = [
+                'path' => $cleanPath,
+                'name' => $name,
+                'type' => self::getSafeMimeTypeForFilename($name),
+                'size' => $fileBytes
+            ];
+            $seenAttPaths[$cleanPath] = true;
+            if (count($finalAttachments) >= self::MAX_ATTACHMENTS) {
+                break;
+            }
+        }
+
+        $pdfPath = $finalAttachments[0]['path'] ?? null;
+        $pdfName = $finalAttachments[0]['name'] ?? null;
+        $attachmentsJson = !empty($finalAttachments)
+            ? json_encode($finalAttachments, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+            : null;
+
+        // 2. Process up to MAX_VIDEOS (3) YouTube / video links + optional legacy video_file
+        $existingVideos = self::normalizeVideoLinksList(
+            $existing->video_links_json ?? null,
+            $existing->video_url ?? null,
+            $existing->video_title ?? null
+        );
+        $hasVideoSlotsPost = isset($post['video_urls']) && is_array($post['video_urls']);
+        $rawVideoList = [];
+
+        if ($hasVideoSlotsPost) {
+            for ($i = 0; $i < self::MAX_VIDEOS; $i++) {
+                if (!empty($post['remove_videos'][$i])) {
+                    continue;
+                }
+                $u = trim((string)($post['video_urls'][$i] ?? ''));
+                $t = trim((string)($post['video_titles'][$i] ?? ''));
+                if ($u !== '' && preg_match('/^(https?:\/\/|public\/uploads\/campaign_attachments\/)/i', $u)) {
+                    $rawVideoList[] = ['url' => $u, 'title' => $t];
+                }
+            }
+        } else {
+            $rawVideoList = isset($post['video_links_json'])
+                ? self::normalizeVideoLinksList($post['video_links_json'])
+                : $existingVideos;
+
+            $legUrl = !empty($post['remove_video'])
+                ? ''
+                : trim((string)($post['video_url'] ?? ($rawVideoList[0]['url'] ?? '')));
+            $legTitle = !empty($post['remove_video'])
+                ? ''
+                : trim((string)($post['video_title'] ?? ($rawVideoList[0]['title'] ?? '')));
+
+            if (!empty($post['remove_video'])) {
+                if (!empty($rawVideoList)) {
+                    array_shift($rawVideoList);
+                }
+            } elseif ($legUrl !== '' && preg_match('/^(https?:\/\/|public\/uploads\/campaign_attachments\/)/i', $legUrl)) {
+                $slot0 = ['url' => $legUrl, 'title' => $legTitle];
+                if (empty($rawVideoList)) {
+                    $rawVideoList[] = $slot0;
+                } else {
+                    $rawVideoList[0] = $slot0;
+                }
+            } elseif (array_key_exists('video_url', $post) && trim((string)$post['video_url']) === '') {
+                if (!empty($rawVideoList)) {
+                    array_shift($rawVideoList);
+                }
+            }
+        }
+
+        // Optional Video file upload (max 100 MB, stored publicly & linked safely inside slot 0)
         if (!empty($files['video_file']) && is_array($files['video_file']) && (int)($files['video_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
             $err = (int)$files['video_file']['error'];
             if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) {
@@ -237,17 +602,27 @@ class CampaignTemplate extends Model {
 
             $rawRoot = $baseUrl ?: (defined('URLROOT') ? (string)URLROOT : (defined('BASE_URL') ? (string)BASE_URL : ''));
             $rootUrl = rtrim((string)preg_replace('#/public/?$#i', '', rtrim($rawRoot, '/')), '/');
-            $videoUrl = ($rootUrl !== '' ? ($rootUrl . '/') : '') . 'public/uploads/campaign_attachments/' . $destName;
-            if ($videoTitle === null) {
-                $videoTitle = pathinfo($safeOrig, PATHINFO_FILENAME);
-            }
+            $uploadedVidUrl = ($rootUrl !== '' ? ($rootUrl . '/') : '') . 'public/uploads/campaign_attachments/' . $destName;
+            $uploadedVidTitle = pathinfo($safeOrig, PATHINFO_FILENAME);
+            array_unshift($rawVideoList, ['url' => $uploadedVidUrl, 'title' => $uploadedVidTitle]);
         }
+
+        $finalVideos = self::normalizeVideoLinksList($rawVideoList);
+        $videoUrl = $finalVideos[0]['url'] ?? null;
+        $videoTitle = $finalVideos[0]['title'] ?? null;
+        $videoLinksJson = !empty($finalVideos)
+            ? json_encode($finalVideos, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+            : null;
 
         return [
             'pdf_attachment_path' => $pdfPath,
             'pdf_attachment_name' => $pdfName,
             'video_url'           => $videoUrl,
             'video_title'         => $videoTitle,
+            'attachments_json'    => $attachmentsJson,
+            'video_links_json'    => $videoLinksJson,
+            'attachments'         => $finalAttachments,
+            'videos'              => $finalVideos
         ];
     }
 
@@ -262,20 +637,153 @@ class CampaignTemplate extends Model {
         $title = trim($videoTitle) !== '' ? trim($videoTitle) : 'Watch Video Presentation';
         $safeUrl = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
         $safeTitle = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
+        $isYouTube = self::extractYouTubeVideoId($url) !== null;
+        $badgeText = $isYouTube ? 'YOUTUBE VIDEO' : 'WATCH VIDEO';
+        $ctaText = $isYouTube ? 'Watch on YouTube &rarr;' : 'Click here to watch the video';
 
         return <<<HTML
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0;background-color:#0f172a;border-radius:10px;overflow:hidden;">
   <tr>
     <td align="center" style="padding:28px 20px;">
       <a href="{$safeUrl}" target="_blank" style="display:inline-block;text-decoration:none;color:#ffffff;">
+        <div style="display:inline-block;padding:3px 10px;border-radius:999px;background-color:#ef4444;color:#ffffff;font-size:10px;font-weight:700;letter-spacing:0.6px;margin-bottom:10px;">{$badgeText}</div>
         <div style="width:56px;height:56px;line-height:56px;border-radius:50%;background-color:#2563eb;color:#ffffff;font-size:22px;font-weight:bold;margin:0 auto 12px auto;">&#9658;</div>
         <div style="font-size:17px;font-weight:700;color:#ffffff;margin-bottom:6px;">{$safeTitle}</div>
-        <div style="font-size:13px;color:#cbd5e1;">Click here to watch the video</div>
+        <div style="font-size:13px;color:#cbd5e1;">{$ctaText}</div>
       </a>
     </td>
   </tr>
 </table>
 HTML;
+    }
+
+    /**
+     * Resolve an absolute public URL for a relative attachment path (strips duplicate /public segment).
+     */
+    public static function buildPublicAssetUrl(string $relPath, ?string $baseUrl = null): string {
+        $cleanRel = self::sanitizeAttachmentRelPath($relPath);
+        if ($cleanRel === null) {
+            return '';
+        }
+        $rawRoot = $baseUrl ?: (defined('URLROOT') ? (string)URLROOT : (defined('BASE_URL') ? (string)BASE_URL : ''));
+        $rootUrl = rtrim((string)preg_replace('#/public/?$#i', '', rtrim($rawRoot, '/')), '/');
+        if ($rootUrl === '') {
+            $rootUrl = 'https://www.agsraptor.com';
+        }
+        return $rootUrl . '/' . ltrim($cleanRel, '/');
+    }
+
+    /**
+     * Render an inbox-safe downloadable document card for attachments exceeding AWS SES's MIME size cap (> 7 MB up to 30 MB).
+     */
+    public static function renderAttachmentDownloadCardHtml(string $downloadUrl, string $fileName, int $sizeBytes = 0): string {
+        $url = trim($downloadUrl);
+        if ($url === '') {
+            return '';
+        }
+        $safeUrl = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+        $safeName = htmlspecialchars($fileName !== '' ? $fileName : 'Document', ENT_QUOTES, 'UTF-8');
+        $sizeLabel = $sizeBytes > 0 ? number_format($sizeBytes / (1024 * 1024), 1) . ' MB' : 'Download';
+
+        return <<<HTML
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:16px 0;background-color:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;">
+  <tr>
+    <td style="padding:16px 20px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+        <tr>
+          <td style="font-family:Arial,Helvetica,sans-serif;color:#0f172a;font-size:14px;line-height:1.4;">
+            <div style="font-weight:700;color:#0f172a;">&#128206; {$safeName}</div>
+            <div style="font-size:12px;color:#475569;margin-top:2px;">Large File ({$sizeLabel}) &mdash; Hosted for reliable inbox delivery</div>
+          </td>
+          <td align="right" style="white-space:nowrap;">
+            <a href="{$safeUrl}" target="_blank" style="display:inline-block;padding:10px 18px;background-color:#2563eb;color:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:13px;font-weight:700;text-decoration:none;border-radius:6px;">Download File</a>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+HTML;
+    }
+
+    /**
+     * Split normalized attachments into direct MIME attachments (<= 7 MB raw combined) and hosted download cards (> 7 MB up to 30 MB).
+     */
+    public static function prepareAttachmentsForDispatch(array $attEntries, ?string $baseUrl = null): array {
+        $mimeAttachments = [];
+        $hostedLinks = [];
+        $mimeBytes = 0;
+
+        foreach ($attEntries as $att) {
+            if (!is_array($att) || empty($att['path'])) {
+                continue;
+            }
+            $relPath = (string)$att['path'];
+            $absPath = self::resolveSafeAttachmentAbsPath($relPath);
+            if ($absPath === null) {
+                continue;
+            }
+            clearstatcache(true, $absPath);
+            $fileSize = (int)@filesize($absPath);
+            if ($fileSize <= 0 && !empty($att['size'])) {
+                $fileSize = (int)$att['size'];
+            }
+            $attName = !empty($att['name']) ? (string)$att['name'] : basename($absPath);
+            $attType = !empty($att['type']) ? (string)$att['type'] : self::getSafeMimeTypeForFilename($attName);
+
+            if (($mimeBytes + $fileSize) <= self::MAX_EMAIL_MIME_ATTACHMENTS_BYTES) {
+                $mimeAttachments[] = [
+                    'path' => $absPath,
+                    'name' => $attName,
+                    'type' => $attType,
+                    'size' => $fileSize
+                ];
+                $mimeBytes += $fileSize;
+            } else {
+                $downloadUrl = self::buildPublicAssetUrl($relPath, $baseUrl);
+                if ($downloadUrl !== '') {
+                    $hostedLinks[] = [
+                        'url'  => $downloadUrl,
+                        'name' => $attName,
+                        'size' => $fileSize,
+                        'html' => self::renderAttachmentDownloadCardHtml($downloadUrl, $attName, $fileSize)
+                    ];
+                }
+            }
+        }
+
+        return [
+            'mime_attachments' => $mimeAttachments,
+            'hosted_links'     => $hostedLinks
+        ];
+    }
+
+    /**
+     * Inject hosted large-attachment download cards cleanly into outgoing HTML and plain text bodies.
+     */
+    public static function injectLargeAttachmentCardsIntoEmail(string $html, string $plainText, array $hostedLinks): array {
+        if (empty($hostedLinks)) {
+            return ['html' => $html, 'text' => $plainText];
+        }
+        $cardsHtml = '';
+        $plainLines = [];
+        foreach ($hostedLinks as $link) {
+            if (!empty($link['url']) && stripos($html, (string)$link['url']) === false) {
+                $cardsHtml .= "\n" . (string)($link['html'] ?? '');
+            }
+            if (!empty($link['url']) && stripos($plainText, (string)$link['url']) === false) {
+                $plainLines[] = ($link['name'] ?? 'Download Attachment') . ': ' . $link['url'];
+            }
+        }
+        if ($cardsHtml !== '') {
+            $html = (stripos($html, '</body>') !== false)
+                ? str_ireplace('</body>', $cardsHtml . "\n</body>", $html)
+                : ($html . $cardsHtml);
+        }
+        if (!empty($plainLines)) {
+            $plainText = rtrim($plainText) . "\n\nAttachments:\n" . implode("\n", $plainLines);
+        }
+        return ['html' => $html, 'text' => $plainText];
     }
 
     public function getAllTemplates(): array {
@@ -327,16 +835,30 @@ HTML;
         $hasPdfName = $this->hasTemplateColumn('pdf_attachment_name');
         $hasVideoUrl = $this->hasTemplateColumn('video_url');
         $hasVideoTitle = $this->hasTemplateColumn('video_title');
+        $hasAttJson = $this->hasTemplateColumn('attachments_json');
+        $hasVidJson = $this->hasTemplateColumn('video_links_json');
 
-        $pdfPath = self::sanitizeAttachmentRelPath($data['pdf_attachment_path'] ?? null);
-        $pdfName = ($pdfPath !== null)
-            ? (trim((string)($data['pdf_attachment_name'] ?? '')) ?: basename($pdfPath))
+        $normAtt = self::normalizeAttachmentsList(
+            $data['attachments_json'] ?? null,
+            $data['pdf_attachment_path'] ?? null,
+            $data['pdf_attachment_name'] ?? null
+        );
+        $pdfPath = $normAtt[0]['path'] ?? null;
+        $pdfName = $normAtt[0]['name'] ?? null;
+        $attachmentsJson = !empty($normAtt)
+            ? json_encode($normAtt, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
             : null;
-        $videoUrl = trim((string)($data['video_url'] ?? '')) ?: null;
-        if ($videoUrl !== null && !preg_match('/^(https?:\/\/|public\/uploads\/campaign_attachments\/)/i', $videoUrl)) {
-            $videoUrl = null;
-        }
-        $videoTitle = trim((string)($data['video_title'] ?? '')) ?: null;
+
+        $normVid = self::normalizeVideoLinksList(
+            $data['video_links_json'] ?? null,
+            $data['video_url'] ?? null,
+            $data['video_title'] ?? null
+        );
+        $videoUrl = $normVid[0]['url'] ?? null;
+        $videoTitle = $normVid[0]['title'] ?? null;
+        $videoLinksJson = !empty($normVid)
+            ? json_encode($normVid, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+            : null;
 
         $templateId = (int)($data['template_id'] ?? 0);
         if ($templateId > 0) {
@@ -360,6 +882,12 @@ HTML;
             }
             if ($hasVideoTitle) {
                 $sql .= ', video_title = :vid_title';
+            }
+            if ($hasAttJson) {
+                $sql .= ', attachments_json = :att_json';
+            }
+            if ($hasVidJson) {
+                $sql .= ', video_links_json = :vid_json';
             }
             $sql .= ', updated_at = CURRENT_TIMESTAMP WHERE template_id = :id';
 
@@ -386,6 +914,12 @@ HTML;
             }
             if ($hasVideoTitle) {
                 $this->bind(':vid_title', $videoTitle);
+            }
+            if ($hasAttJson) {
+                $this->bind(':att_json', $attachmentsJson);
+            }
+            if ($hasVidJson) {
+                $this->bind(':vid_json', $videoLinksJson);
             }
             $this->bind(':id', $templateId);
             $this->execute();
@@ -418,6 +952,14 @@ HTML;
             $insCols .= ', video_title';
             $insVals .= ', :vid_title';
         }
+        if ($hasAttJson) {
+            $insCols .= ', attachments_json';
+            $insVals .= ', :att_json';
+        }
+        if ($hasVidJson) {
+            $insCols .= ', video_links_json';
+            $insVals .= ', :vid_json';
+        }
         $insCols .= ', is_prebuilt, created_by';
         $insVals .= ', 0, :uid';
 
@@ -444,6 +986,12 @@ HTML;
         }
         if ($hasVideoTitle) {
             $this->bind(':vid_title', $videoTitle);
+        }
+        if ($hasAttJson) {
+            $this->bind(':att_json', $attachmentsJson);
+        }
+        if ($hasVidJson) {
+            $this->bind(':vid_json', $videoLinksJson);
         }
         $this->bind(':uid', $userId);
         $this->execute();

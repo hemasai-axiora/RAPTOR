@@ -114,6 +114,12 @@ class TrackingService {
                     return $matches[0];
                 }
 
+                // Skip cloud document/file-share URLs to avoid Gmail/Outlook phishing redirect flags
+                $parsedHost = strtolower((string)(parse_url($url, PHP_URL_HOST) ?? ''));
+                if ($parsedHost !== '' && preg_match('/(?:^|\.)(?:drive\.google\.com|docs\.google\.com|onedrive\.live\.com|sharepoint\.com)$/i', $parsedHost)) {
+                    return $matches[0];
+                }
+
                 $clickUrl = self::buildClickUrl($token, $url);
                 return '<a ' . $beforeHref . 'href="' . htmlspecialchars($clickUrl) . '"' . $afterHref . '>' . $innerText . '</a>';
             }, $trackedHtml);
