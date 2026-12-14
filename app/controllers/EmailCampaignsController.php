@@ -1252,7 +1252,8 @@ class EmailCampaignsController extends Controller {
             'current_page' => $page,
             'total_pages' => $totalPages,
             'filters' => $filters,
-            'analytics_v3_enabled' => $v3Enabled
+            'analytics_v3_enabled' => $v3Enabled,
+            'is_admin' => (strtolower(trim((string)($_SESSION['user_role'] ?? ''))) === 'admin')
         ];
 
         $this->viewWithLayout('email_campaigns/campaigns/index', 'main', $data);
@@ -1573,10 +1574,40 @@ class EmailCampaignsController extends Controller {
             return;
         }
 
+        $this->validateCsrf();
+
+        $role = strtolower(trim((string)($_SESSION['user_role'] ?? '')));
+        if ($role !== 'admin') {
+            http_response_code(403);
+            $_SESSION['flash_error'] = 'Access denied: Only administrators can delete campaigns.';
+            $this->redirect('index.php?route=email_campaigns/campaigns');
+            return;
+        }
+
         $campaignId = (int)($_POST['campaign_id'] ?? 0);
-        if ($campaignId > 0) {
-            $this->campaignModel->deleteCampaign($campaignId);
+        if ($campaignId <= 0) {
+            $_SESSION['flash_error'] = 'Invalid campaign ID.';
+            $this->redirect('index.php?route=email_campaigns/campaigns');
+            return;
+        }
+
+        $campaign = $this->campaignModel->getById($campaignId);
+        if (!$campaign) {
+            $_SESSION['flash_error'] = 'Campaign not found.';
+            $this->redirect('index.php?route=email_campaigns/campaigns');
+            return;
+        }
+
+        if (!in_array((string)($campaign->status ?? ''), ['draft', 'cancelled', 'completed', 'failed'], true)) {
+            $_SESSION['flash_error'] = 'Cannot delete an active or paused campaign. Stop it first.';
+            $this->redirect('index.php?route=email_campaigns/campaigns');
+            return;
+        }
+
+        if ($this->campaignModel->deleteCampaign($campaignId)) {
             $_SESSION['flash_success'] = 'Campaign deleted successfully.';
+        } else {
+            $_SESSION['flash_error'] = 'Unable to delete campaign (check if it still has active queued emails).';
         }
 
         $this->redirect('index.php?route=email_campaigns/campaigns');

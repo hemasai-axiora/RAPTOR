@@ -869,11 +869,102 @@ class CampaignBroadcast extends Model
         return (int)$this->lastInsertId();
     }
 
+    private function campaignTableExists(PDO $db, string $table): bool
+    {
+        try {
+            $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+            if ($driver === 'sqlite') {
+                $st = $db->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = :tbl");
+                $st->execute([':tbl' => $table]);
+                return (bool)$st->fetchColumn();
+            }
+            $st = $db->prepare('SHOW TABLES LIKE :tbl');
+            $st->execute([':tbl' => $table]);
+            return (bool)$st->fetchColumn();
+        } catch (Throwable $e) {
+            return false;
+        }
+    }
+
     public function deleteCampaign(int $campaignId): bool
     {
-        $this->query('DELETE FROM campaigns_broadcast WHERE campaign_id = :id AND status IN ("draft", "cancelled")');
-        $this->bind(':id', $campaignId);
-        return $this->execute();
+        if ($campaignId <= 0) {
+            return false;
+        }
+
+        $db = Database::getInstance()->getConnection();
+        $st = $db->prepare('SELECT campaign_id, status FROM campaigns_broadcast WHERE campaign_id = :id LIMIT 1');
+        $st->execute([':id' => $campaignId]);
+        $row = $st->fetch(PDO::FETCH_OBJ);
+        if (!$row) {
+            return false;
+        }
+
+        $deletableStatuses = ['draft', 'cancelled', 'completed', 'failed'];
+        if (!in_array((string)$row->status, $deletableStatuses, true)) {
+            return false;
+        }
+
+        // Extra safeguard: never delete a campaign that still has active queue items
+        if ($this->campaignTableExists($db, 'campaign_email_queue')) {
+            $qSt = $db->prepare('SELECT COUNT(*) FROM campaign_email_queue WHERE campaign_id = :id AND status IN ("pending", "processing")');
+            $qSt->execute([':id' => $campaignId]);
+            if ((int)$qSt->fetchColumn() > 0) {
+                return false;
+            }
+        }
+
+        $startedTx = !$db->inTransaction();
+        if ($startedTx) {
+            $db->beginTransaction();
+        }
+
+        try {
+            // Preserve suppression history while detaching deleted source campaign FK
+            if ($this->campaignTableExists($db, 'campaign_suppressions')) {
+                $db->prepare('UPDATE campaign_suppressions SET source_campaign_id = NULL WHERE source_campaign_id = :id')
+                    ->execute([':id' => $campaignId]);
+            }
+
+            // Preserve webhook/audit logs while detaching campaign reference if present
+            foreach (['ses_event_logs', 'ses_webhook_events', 'campaign_audit_log'] as $logTable) {
+                if ($this->campaignTableExists($db, $logTable)) {
+                    $db->prepare("UPDATE {$logTable} SET campaign_id = NULL WHERE campaign_id = :id")
+                        ->execute([':id' => $campaignId]);
+                }
+            }
+
+            $childTables = [
+                'campaign_email_events',
+                'campaign_email_queue',
+                'campaign_recipients',
+                'campaign_alerts',
+                'campaign_recipient_cancellations',
+                'campaign_recipient_retries',
+                'marketing_campaign_snapshots',
+                'marketing_preflight_runs',
+            ];
+            foreach ($childTables as $childTable) {
+                if ($this->campaignTableExists($db, $childTable)) {
+                    $db->prepare("DELETE FROM {$childTable} WHERE campaign_id = :id")
+                        ->execute([':id' => $campaignId]);
+                }
+            }
+
+            $del = $db->prepare('DELETE FROM campaigns_broadcast WHERE campaign_id = :id AND status IN ("draft", "cancelled", "completed", "failed")');
+            $del->execute([':id' => $campaignId]);
+            $deleted = $del->rowCount() > 0;
+
+            if ($startedTx && $db->inTransaction()) {
+                $db->commit();
+            }
+            return $deleted;
+        } catch (Throwable $e) {
+            if ($startedTx && $db->inTransaction()) {
+                $db->rollBack();
+            }
+            return false;
+        }
     }
 
     /**

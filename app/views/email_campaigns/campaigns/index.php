@@ -605,16 +605,19 @@ $stats = $stats ?? [
                                             </form>
                                         </li>
                                     <?php endif; ?>
-                                    <?php if ($c->status === 'draft'): ?>
+                                    <?php
+                                    $isAdminUser = isset($is_admin) ? (bool)$is_admin : (strtolower(trim((string)($_SESSION['user_role'] ?? ''))) === 'admin');
+                                    if ($isAdminUser && in_array($c->status, ['draft', 'cancelled', 'completed', 'failed'], true)):
+                                    ?>
                                         <li>
                                             <hr class="dropdown-divider">
                                         </li>
                                         <li>
-                                            <form method="POST" action="index.php?route=email_campaigns/campaignDelete" onsubmit="return confirm('Delete this draft campaign permanently?');">
+                                            <form method="POST" action="index.php?route=email_campaigns/campaignDelete" onsubmit="return confirm('Delete campaign &quot;<?php echo htmlspecialchars(addslashes($c->name)); ?>&quot; permanently?');">
                                                 <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ($csrf_token ?? ''); ?>">
                                                 <input type="hidden" name="campaign_id" value="<?php echo $c->campaign_id; ?>">
                                                 <button type="submit" class="dropdown-item small text-danger">
-                                                    <i class="fa-solid fa-trash me-2"></i>Delete Draft
+                                                    <i class="fa-solid fa-trash me-2"></i>Delete Campaign
                                                 </button>
                                             </form>
                                         </li>
