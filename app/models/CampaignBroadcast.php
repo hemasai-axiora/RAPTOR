@@ -222,12 +222,12 @@ class CampaignBroadcast extends Model
             $clicked = $rawClicked;
         }
 
-        if ($explicitDeliv > 0) {
+        if ($explicitDeliv > 0 && $opened <= $explicitDeliv) {
             $delivered = ($sent > 0) ? min($sent, $explicitDeliv) : $explicitDeliv;
             $row->delivery_source = 'webhook_confirmed';
         } elseif ($sent > 0) {
-            $delivered = max(0, $sent - $bounced);
-            $row->delivery_source = 'smtp_accepted';
+            $delivered = max($explicitDeliv, max(0, $sent - $bounced));
+            $row->delivery_source = ($explicitDeliv > 0) ? 'mixed_confirmed_and_smtp' : 'smtp_accepted';
         } else {
             $delivered = 0;
             $row->delivery_source = 'none';
@@ -238,7 +238,7 @@ class CampaignBroadcast extends Model
             $clicked = min($sent, $clicked);
         }
 
-        $rateBase = ($delivered > 0) ? $delivered : $sent;
+        $rateBase = ($delivered > 0 && $opened <= $delivered) ? $delivered : (($sent > 0) ? max(0, $sent - $bounced) : $delivered);
         $openRate = ($rateBase > 0) ? min(100.0, round(($opened / $rateBase) * 100, 1)) : 0.0;
         $clickRate = ($rateBase > 0) ? min(100.0, round(($clicked / $rateBase) * 100, 1)) : 0.0;
         $ctorRate = ($opened > 0) ? min(100.0, round(($clicked / $opened) * 100, 1)) : 0.0;
