@@ -85,72 +85,6 @@ class SesEventService {
         return openssl_verify($canonical, $sigRaw, $pubKey, $algo) === 1;
     }
 
-    private static function getAllowedTopicArn(?PDO $db = null): string {
-        try {
-            $db = $db ?: (class_exists('Database') ? Database::getInstance()->getConnection() : null);
-            if ($db) {
-                $val = $db->query("SELECT setting_value FROM settings WHERE setting_key = 'mail.ses.allowed_topic_arn' LIMIT 1")->fetchColumn();
-                if ($val !== false && trim((string)$val) !== '') {
-                    return trim((string)$val);
-                }
-            }
-        } catch (Throwable $e) {}
-        return trim((string)(getenv('SES_ALLOWED_TOPIC_ARN') ?: ''));
-    }
-
-    private static function hasWebhookEventsTable(PDO $db): bool {
-        try {
-            $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
-            if ($driver === 'sqlite') {
-                return (bool)$db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ses_webhook_events'")->fetchColumn();
-            }
-            return (bool)$db->query("SHOW TABLES LIKE 'ses_webhook_events'")->fetchColumn();
-        } catch (Throwable $e) {
-            return false;
-        }
-    }
-
-    private static function isDuplicateSnsNotification(PDO $db, string $snsMessageId): bool {
-        if ($snsMessageId === '' || !self::hasWebhookEventsTable($db)) {
-            return false;
-        }
-        try {
-            $stmt = $db->prepare("SELECT 1 FROM ses_webhook_events WHERE dedup_key = :dk OR sns_message_id = :mid LIMIT 1");
-            $stmt->execute([':dk' => 'sns:' . $snsMessageId, ':mid' => $snsMessageId]);
-            return (bool)$stmt->fetchColumn();
-        } catch (Throwable $e) {
-            return false;
-        }
-    }
-
-    private static function recordSnsWebhookEvent(PDO $db, array $data, array $inner, array $res): void {
-        $snsMessageId = trim((string)($data['MessageId'] ?? ''));
-        if ($snsMessageId === '' || !self::hasWebhookEventsTable($db)) {
-            return;
-        }
-        try {
-            $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
-            $sesMsgId = trim((string)($inner['mail']['messageId'] ?? ''));
-            $eventType = trim((string)($res['event_type'] ?? ($inner['eventType'] ?? ($inner['notificationType'] ?? 'Notification'))));
-            $topicArn = trim((string)($data['TopicArn'] ?? ''));
-            $campaignId = !empty($res['campaign_id']) ? (int)$res['campaign_id'] : null;
-            $firstRec = !empty($res['recipients'][0]) ? (string)$res['recipients'][0] : null;
-            $sqlPrefix = ($driver === 'sqlite') ? 'INSERT OR IGNORE INTO' : 'INSERT IGNORE INTO';
-            $stmt = $db->prepare("{$sqlPrefix} ses_webhook_events (dedup_key, sns_message_id, ses_message_id, topic_arn, event_type, recipient_email, campaign_id, processing_status, payload_json) VALUES (:dk, :mid, :smid, :tarn, :et, :rem, :cid, :pst, :pj)");
-            $stmt->execute([
-                ':dk'   => 'sns:' . substr($snsMessageId, 0, 180),
-                ':mid'  => substr($snsMessageId, 0, 128),
-                ':smid' => $sesMsgId !== '' ? substr($sesMsgId, 0, 255) : null,
-                ':tarn' => $topicArn !== '' ? substr($topicArn, 0, 255) : null,
-                ':et'   => substr($eventType !== '' ? $eventType : 'Notification', 0, 50),
-                ':rem'  => $firstRec ? substr($firstRec, 0, 255) : null,
-                ':cid'  => $campaignId,
-                ':pst'  => !empty($res['skipped_duplicates']) && empty($res['processed_count']) ? 'duplicate_skipped' : 'processed',
-                ':pj'   => json_encode($data, JSON_UNESCAPED_UNICODE)
-            ]);
-        } catch (Throwable $e) {}
-    }
-
     /**
      * Handle an inbound Amazon SNS HTTP payload (SubscriptionConfirmation or SES Event Notification).
      */
@@ -164,19 +98,6 @@ class SesEventService {
             return ['success' => false, 'http_code' => 403, 'error' => 'Invalid or forged AWS SNS cryptographic signature'];
         }
 
-        $db = null;
-        try {
-            $db = class_exists('Database') ? Database::getInstance()->getConnection() : null;
-        } catch (Throwable $e) {}
-
-        $allowedTopicArn = self::getAllowedTopicArn($db);
-        if ($allowedTopicArn !== '') {
-            $incomingTopicArn = trim((string)($data['TopicArn'] ?? ''));
-            if ($incomingTopicArn === '' || !hash_equals($allowedTopicArn, $incomingTopicArn)) {
-                return ['success' => false, 'http_code' => 403, 'error' => 'Rejected SNS notification from unauthorized TopicArn'];
-            }
-        }
-
         if ($type === 'SubscriptionConfirmation') {
             $subUrl = trim((string)($data['SubscribeURL'] ?? ''));
             if ($subUrl === '' || !self::isOfficialAwsSnsUrl($subUrl)) {
@@ -187,17 +108,10 @@ class SesEventService {
         }
 
         if ($type === 'Notification') {
-            $snsMessageId = trim((string)($data['MessageId'] ?? ''));
-            if ($db && $snsMessageId !== '' && self::isDuplicateSnsNotification($db, $snsMessageId)) {
-                return ['success' => true, 'http_code' => 200, 'action' => 'duplicate_sns_notification_ignored', 'skipped_duplicates' => 1, 'processed_count' => 0];
-            }
             $inner = is_string($data['Message'] ?? null)
                 ? (json_decode($data['Message'], true) ?: [])
                 : (is_array($data['Message'] ?? null) ? $data['Message'] : []);
             $res = self::processSesEvent($inner);
-            if ($db && $snsMessageId !== '') {
-                self::recordSnsWebhookEvent($db, $data, $inner, $res);
-            }
             $res['http_code'] = 200;
             return $res;
         }
@@ -246,29 +160,20 @@ class SesEventService {
 
         $db = Database::getInstance()->getConnection();
         $processed = [];
-        $skippedDuplicates = 0;
         $typeLower = strtolower($eventType);
 
         if ($typeLower === 'bounce') {
             $bounce = is_array($event['bounce'] ?? null) ? $event['bounce'] : [];
             $bounceType = (string)($bounce['bounceType'] ?? 'Permanent');
             $isHard = (strtolower($bounceType) === 'permanent' || strtolower($bounceType) === 'hard');
-            $logType = $isHard ? 'HardBounce' : 'SoftBounce';
             foreach (($bounce['bouncedRecipients'] ?? []) as $rec) {
                 $email = strtolower(trim((string)($rec['emailAddress'] ?? '')));
-                if ($email === '') {
-                    continue;
-                }
-                if (self::hasExistingSesEventLog($db, $logType, $providerMsgId, $email)) {
-                    $skippedDuplicates++;
-                    continue;
-                }
                 $diag = (string)($rec['diagnosticCode'] ?? ($bounce['bounceSubType'] ?? 'SES Bounce'));
                 WebhookProcessorService::processBounce($email, $isHard ? 'hard' : 'soft', $diag, $campaignId, $event);
-                self::recordSesLog($db, $logType, $campaignId, $category, $sendingDomain, $email, $providerMsgId, $configSet, $bounceType, $diag, $event);
+                self::recordSesLog($db, $isHard ? 'HardBounce' : 'SoftBounce', $campaignId, $category, $sendingDomain, $email, $providerMsgId, $configSet, $bounceType, $diag, $event);
                 $processed[] = $email;
             }
-            if ($sendingDomain && !empty($processed)) {
+            if ($sendingDomain) {
                 self::evaluateDomainReputationThresholds($db, $sendingDomain);
             }
         } elseif ($typeLower === 'complaint') {
@@ -276,18 +181,11 @@ class SesEventService {
             $feedbackType = (string)($comp['complaintFeedbackType'] ?? 'abuse');
             foreach (($comp['complainedRecipients'] ?? []) as $rec) {
                 $email = strtolower(trim((string)($rec['emailAddress'] ?? '')));
-                if ($email === '') {
-                    continue;
-                }
-                if (self::hasExistingSesEventLog($db, 'Complaint', $providerMsgId, $email)) {
-                    $skippedDuplicates++;
-                    continue;
-                }
                 WebhookProcessorService::processComplaint($email, $feedbackType, $campaignId, $event);
                 self::recordSesLog($db, 'Complaint', $campaignId, $category, $sendingDomain, $email, $providerMsgId, $configSet, null, $feedbackType, $event);
                 $processed[] = $email;
             }
-            if ($sendingDomain && !empty($processed)) {
+            if ($sendingDomain) {
                 self::evaluateDomainReputationThresholds($db, $sendingDomain);
             }
         } elseif ($typeLower === 'delivery') {
@@ -295,13 +193,6 @@ class SesEventService {
             $smtpResp = (string)($deliv['smtpResponse'] ?? '250 Ok');
             foreach (($deliv['recipients'] ?? ($mail['destination'] ?? [])) as $email) {
                 $clean = strtolower(trim((string)$email));
-                if ($clean === '') {
-                    continue;
-                }
-                if (self::hasExistingSesEventLog($db, 'Delivery', $providerMsgId, $clean)) {
-                    $skippedDuplicates++;
-                    continue;
-                }
                 WebhookProcessorService::processDelivery($clean, $providerMsgId, $campaignId);
                 self::recordSesLog($db, 'Delivery', $campaignId, $category, $sendingDomain, $clean, $providerMsgId, $configSet, null, $smtpResp, $event);
                 $processed[] = $clean;
@@ -311,13 +202,6 @@ class SesEventService {
             $reason = (string)($reject['reason'] ?? 'SES Reject');
             foreach (($mail['destination'] ?? []) as $email) {
                 $clean = strtolower(trim((string)$email));
-                if ($clean === '') {
-                    continue;
-                }
-                if (self::hasExistingSesEventLog($db, 'Reject', $providerMsgId, $clean)) {
-                    $skippedDuplicates++;
-                    continue;
-                }
                 WebhookProcessorService::processReject($clean, $reason, $campaignId, $event);
                 self::recordSesLog($db, 'Reject', $campaignId, $category, $sendingDomain, $clean, $providerMsgId, $configSet, null, $reason, $event);
                 $processed[] = $clean;
@@ -327,13 +211,6 @@ class SesEventService {
             $delayType = (string)($delay['delayType'] ?? 'TransientDelay');
             foreach (($delay['delayedRecipients'] ?? []) as $rec) {
                 $email = strtolower(trim((string)($rec['emailAddress'] ?? '')));
-                if ($email === '') {
-                    continue;
-                }
-                if (self::hasExistingSesEventLog($db, 'DeliveryDelay', $providerMsgId, $email)) {
-                    $skippedDuplicates++;
-                    continue;
-                }
                 WebhookProcessorService::processDeliveryDelay($email, $delayType, $campaignId, $event);
                 self::recordSesLog($db, 'DeliveryDelay', $campaignId, $category, $sendingDomain, $email, $providerMsgId, $configSet, null, $delayType, $event);
                 $processed[] = $email;
@@ -343,29 +220,34 @@ class SesEventService {
             $contactList = (string)($sub['contactList'] ?? 'ses-subscription');
             foreach (($mail['destination'] ?? []) as $email) {
                 $clean = strtolower(trim((string)$email));
-                if ($clean === '') {
-                    continue;
-                }
-                if (self::hasExistingSesEventLog($db, 'Subscription', $providerMsgId, $clean)) {
-                    $skippedDuplicates++;
-                    continue;
-                }
                 WebhookProcessorService::processSubscription($clean, $contactList, $campaignId, $event);
                 self::recordSesLog($db, 'Subscription', $campaignId, $category, $sendingDomain, $clean, $providerMsgId, $configSet, null, $contactList, $event);
                 $processed[] = $clean;
             }
         } elseif ($typeLower === 'send') {
+            $skippedDuplicates = 0;
             foreach (($mail['destination'] ?? []) as $email) {
                 $clean = strtolower(trim((string)$email));
                 if ($clean === '') {
                     continue;
                 }
-                if (self::hasExistingSesEventLog($db, 'Send', $providerMsgId, $clean)) {
+                if (self::hasExistingSendLog($db, $providerMsgId, $clean)) {
                     $skippedDuplicates++;
                     continue;
                 }
                 self::recordSesLog($db, 'Send', $campaignId, $category, $sendingDomain, $clean, $providerMsgId, $configSet, null, 'SES Send Accepted', $event);
                 $processed[] = $clean;
+            }
+            if ($skippedDuplicates > 0 && empty($processed)) {
+                return [
+                    'success' => true,
+                    'event_type' => $eventType,
+                    'campaign_id' => $campaignId,
+                    'domain' => $sendingDomain,
+                    'processed_count' => 0,
+                    'skipped_duplicates' => $skippedDuplicates,
+                    'recipients' => []
+                ];
             }
         }
 
@@ -375,17 +257,16 @@ class SesEventService {
             'campaign_id' => $campaignId,
             'domain' => $sendingDomain,
             'processed_count' => count($processed),
-            'skipped_duplicates' => $skippedDuplicates,
             'recipients' => $processed
         ];
     }
 
     /**
-     * Check whether an SES event log already exists for this event type, message ID, and recipient.
+     * Check whether a Send log already exists for this message ID and recipient (preventing local + SNS double-count).
      */
-    private static function hasExistingSesEventLog(PDO $db, string $eventType, string $providerMsgId, string $recipientEmail): bool {
+    private static function hasExistingSendLog(PDO $db, string $providerMsgId, string $recipientEmail): bool {
         $raw = trim($providerMsgId);
-        if ($raw === '' || $recipientEmail === '' || $eventType === '') {
+        if ($raw === '' || $recipientEmail === '') {
             return false;
         }
         $stripped = trim($raw, "<> \t\r\n");
@@ -395,7 +276,7 @@ class SesEventService {
             $stmt = $db->prepare("
                 SELECT 1
                 FROM ses_event_logs
-                WHERE event_type = :et
+                WHERE event_type = 'Send'
                   AND LOWER(recipient_email) = :rem
                   AND provider_message_id IS NOT NULL
                   AND (
@@ -409,7 +290,6 @@ class SesEventService {
                 LIMIT 1
             ");
             $stmt->execute([
-                ':et'            => $eventType,
                 ':rem'           => strtolower($recipientEmail),
                 ':raw'           => $raw,
                 ':stripped'      => $stripped,
