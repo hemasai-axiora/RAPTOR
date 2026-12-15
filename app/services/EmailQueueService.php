@@ -235,7 +235,7 @@ class EmailQueueService {
 
     private static function shouldAutoPauseCampaign(object $item): bool {
         $sent = (int)$item->sent_count;
-        if ($sent < 20) {
+        if ($sent < 100) {
             return false; // Require minimum sample size before evaluating ratios
         }
 
