@@ -1763,7 +1763,7 @@ class User extends Model
         try {
             $db->beginTransaction();
 
-            $stmt = $db->prepare("SELECT user_id, name, email, role, status FROM users WHERE user_id = :id LIMIT 1");
+            $stmt = $db->prepare("SELECT u.user_id, u.name, u.email, COALESCE(r.role_name, '') AS role_name, u.status FROM users u LEFT JOIN roles r ON u.role_id = r.role_id WHERE u.user_id = :id LIMIT 1");
             $stmt->execute([':id' => $id]);
             $user = $stmt->fetch(PDO::FETCH_OBJ);
             if (!$user) {
@@ -1771,8 +1771,8 @@ class User extends Model
                 return ['success' => false, 'error' => 'Employee account not found.'];
             }
 
-            if (strtolower((string)$user->role) === 'admin' && strtolower((string)$user->status) === 'active') {
-                $admStmt = $db->prepare("SELECT COUNT(*) FROM users WHERE LOWER(role) = 'admin' AND LOWER(status) = 'active' AND user_id != :id");
+            if (strtolower((string)$user->role_name) === 'admin' && strtolower((string)$user->status) === 'active') {
+                $admStmt = $db->prepare("SELECT COUNT(*) FROM users u JOIN roles r ON u.role_id = r.role_id WHERE LOWER(r.role_name) = 'admin' AND LOWER(u.status) = 'active' AND u.user_id != :id");
                 $admStmt->execute([':id' => $id]);
                 if ((int)$admStmt->fetchColumn() < 1) {
                     $db->rollBack();

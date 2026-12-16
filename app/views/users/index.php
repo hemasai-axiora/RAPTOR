@@ -363,6 +363,12 @@
 
                                 </button>
 
+                                <?php if (strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? ''))) === 'admin' && (int)$user->user_id !== (int)($_SESSION['user_id'] ?? 0)): ?>
+                                <button type="button" class="btn btn-outline-danger btn-sm btn-delete-user-row" data-id="<?php echo (int)$user->user_id; ?>" data-name="<?php echo htmlspecialchars($user->name); ?>" title="Delete Employee">
+                                    <i class="fa-solid fa-trash"></i> Delete
+                                </button>
+                                <?php endif; ?>
+
                             </div>
 
                         </td>
@@ -931,7 +937,7 @@
 
             </div>
 
-            <form action="index.php?route=users/edit" method="POST" enctype="multipart/form-data" class="needs-validation-account">
+            <form action="index.php?route=users/edit" method="POST" enctype="multipart/form-data" class="needs-validation-account" style="display: flex; flex-direction: column; overflow: hidden; min-height: 0; flex: 1 1 auto;">
 
                 <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
 
@@ -1389,7 +1395,7 @@
 
                         </button>
 
-                        <?php if (strtolower(trim((string)($_SESSION['role'] ?? ''))) === 'admin'): ?>
+                        <?php if (strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? ''))) === 'admin'): ?>
                         <button type="button" class="btn btn-danger ms-2 btn-delete-user-modal">
 
                             <i class="fa-solid fa-trash me-2"></i>Delete
@@ -1525,6 +1531,17 @@ $(document).ready(function() {
     $('.btn-delete-user-modal').on('click', function() {
         const id = $('#edit_id').val();
         if (confirm('Permanently delete this employee account and all associated records? This action cannot be undone.')) {
+            const form = $('#delete-user-form');
+            form.attr('action', 'index.php?route=users/delete/' + id);
+            form.submit();
+        }
+    });
+
+    // Permanently Delete User from Table Row (Admin Only)
+    $(document).on('click', '.btn-delete-user-row', function() {
+        const id = $(this).data('id');
+        const name = $(this).data('name') || 'this employee';
+        if (confirm('Permanently delete ' + name + ' and all associated records? This action cannot be undone.')) {
             const form = $('#delete-user-form');
             form.attr('action', 'index.php?route=users/delete/' + id);
             form.submit();
