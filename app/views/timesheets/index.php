@@ -24,11 +24,16 @@ $tsDefault = ($tsToday >= $week_start && $tsToday <= $week_end) ? $tsToday : $we
             <div class="ts-header">
                 <i class="fa-solid fa-business-time"></i>
                 <h4>My Timesheet</h4>
-                <?php if ($is_reviewer): ?>
-                    <a href="index.php?route=timesheets/approvals" class="btn btn-sm btn-outline-primary ms-auto">
-                        <i class="fa-solid fa-user-check me-1"></i>Team Approvals
+                <div class="ms-auto d-flex gap-2">
+                    <a href="index.php?route=timesheets/history" class="btn btn-sm btn-outline-secondary">
+                        <i class="fa-solid fa-clock-rotate-left me-1"></i>My Timesheet History
                     </a>
-                <?php endif; ?>
+                    <?php if ($is_reviewer): ?>
+                        <a href="index.php?route=timesheets/approvals" class="btn btn-sm btn-outline-primary">
+                            <i class="fa-solid fa-user-check me-1"></i>Team Approvals
+                        </a>
+                    <?php endif; ?>
+                </div>
             </div>
 
             <!-- Week navigation -->
@@ -90,7 +95,7 @@ $tsDefault = ($tsToday >= $week_start && $tsToday <= $week_end) ? $tsToday : $we
                 </div>
                 <div class="col-12 col-md-3">
                     <label class="ts-label" for="ts-task">Task</label>
-                    <input type="text" class="form-control form-control-sm" id="ts-task" name="task" maxlength="200" required placeholder="What did you work on?">
+                    <input type="text" class="form-control form-control-sm" id="ts-task" name="task" maxlength="200" required list="ts-task-list" placeholder="What did you work on?">
                 </div>
                 <div class="col-6 col-md-1">
                     <label class="ts-label" for="ts-duration">Time</label>
@@ -113,6 +118,11 @@ $tsDefault = ($tsToday >= $week_start && $tsToday <= $week_end) ? $tsToday : $we
                 <datalist id="ts-project-list">
                     <?php foreach (array_unique(array_map(fn($e) => $e->project, $entries)) as $tsP): ?>
                         <option value="<?php echo htmlspecialchars($tsP); ?>">
+                    <?php endforeach; ?>
+                </datalist>
+                <datalist id="ts-task-list">
+                    <?php foreach (($user_tasks ?? []) as $ut): ?>
+                        <option value="<?php echo htmlspecialchars($ut->title); ?>">
                     <?php endforeach; ?>
                 </datalist>
             </form>

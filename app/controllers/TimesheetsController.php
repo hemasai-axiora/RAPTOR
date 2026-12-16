@@ -59,9 +59,36 @@ class TimesheetsController extends Controller {
             'leave_days'     => $this->ts->getLeaveDays($userId, $weekStart, $weekEnd),
             'history'        => $sheet ? $this->ts->getHistory((int) $sheet->timesheet_id) : [],
             'recent'         => $this->ts->getRecentSheets($userId, 8),
+            'user_tasks'     => $this->ts->getUserTasks($userId),
             'is_reviewer'    => in_array($_SESSION['user_role'] ?? '', self::REVIEWER_ROLES, true),
         ];
         $this->viewWithLayout('timesheets/index', 'main', $data);
+    }
+
+    /** Full searchable timesheet history across all weeks (with month & description filter). */
+    public function history() {
+        $userId = (int) $_SESSION['user_id'];
+        $q = trim((string) ($_GET['q'] ?? ''));
+        $month = trim((string) ($_GET['month'] ?? ''));
+        if ($month !== '' && !preg_match('/^\d{4}-\d{2}$/', $month)) {
+            $month = '';
+        }
+
+        $entries = $this->ts->searchHistory($userId, $q, $month);
+        $totalMinutes = 0;
+        foreach ($entries as $e) {
+            $totalMinutes += (int) ($e->minutes ?? 0);
+        }
+
+        $this->viewWithLayout('timesheets/history', 'main', [
+            'title'         => 'My Timesheet History | Raptor CRM',
+            'active_tab'    => 'timesheets',
+            'entries'       => $entries,
+            'total_minutes' => $totalMinutes,
+            'q'             => $q,
+            'month'         => $month,
+            'is_reviewer'   => in_array($_SESSION['user_role'] ?? '', self::REVIEWER_ROLES, true),
+        ]);
     }
 
     /** Add (entry_id empty) or update (entry_id set) a work entry. POST. */

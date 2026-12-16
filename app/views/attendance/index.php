@@ -247,28 +247,62 @@ $(function () {
             .catch(() => { btn.prop('disabled', false).text('I understand and agree'); msg('Network error.', false); });
     });
 
+    // --- Location acquisition with GPS -> Network/Wi-Fi fallback (mock only on localhost) ---
+    function acquireLocation() {
+        if (!navigator.geolocation) {
+            $('#geo-status').text('Geolocation not supported by this browser.');
+            return;
+        }
+        $('#geo-status').html('<i class="fa-solid fa-spinner fa-spin me-1"></i>Acquiring location...');
+        var isLocal = (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
+
+        function onGeoSuccess(pos) {
+            coords.lat = pos.coords.latitude.toFixed(7);
+            coords.lng = pos.coords.longitude.toFixed(7);
+            coords.accuracy = Math.round(pos.coords.accuracy);
+            $('#geo-status').html('<i class="fa-solid fa-location-crosshairs text-success me-1"></i>Location acquired (±' + coords.accuracy + 'm)');
+        }
+
+        function onFinalGeoError(err) {
+            if (isLocal) {
+                coords.lat = "17.4482930";
+                coords.lng = "78.3741850";
+                coords.accuracy = 10;
+                $('#geo-status').html('<span class="text-warning"><i class="fa-solid fa-location-crosshairs me-1"></i>Using mock location for local testing (±10m)</span>');
+            } else {
+                coords.lat = null;
+                coords.lng = null;
+                coords.accuracy = null;
+                var reason = (err && err.code === 1) ? 'Location permission denied. Please allow location in browser.' : 'Location unavailable. Please enable GPS/Wi-Fi location.';
+                $('#geo-status').html('<span class="text-warning"><i class="fa-solid fa-triangle-exclamation me-1"></i>' + reason + '</span> <button type="button" class="btn btn-link btn-sm p-0 ms-1" id="btn-retry-geo">Retry</button>');
+            }
+        }
+
+        // First try high-accuracy GPS; if it times out or fails (common on desktops/indoors), fall back to network/Wi-Fi location
+        navigator.geolocation.getCurrentPosition(onGeoSuccess, function (err) {
+            if (err && err.code === 1) {
+                onFinalGeoError(err);
+                return;
+            }
+            navigator.geolocation.getCurrentPosition(onGeoSuccess, onFinalGeoError, {
+                enableHighAccuracy: false,
+                timeout: 15000,
+                maximumAge: 300000
+            });
+        }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+    }
+
+    $(document).on('click', '#btn-retry-geo', function () {
+        acquireLocation();
+    });
+
     // --- Start capture: request geolocation + camera ---
     $('#btn-start').on('click', function () {
         currentAction = $(this).data('action');
         $(this).addClass('d-none');
         $('#capture-area').removeClass('d-none');
 
-        // Location (best-effort with mock fallback for local/headless tests)
-        if (navigator.geolocation) {
-            navigator.geolocation.getCurrentPosition(function (pos) {
-                coords.lat = pos.coords.latitude.toFixed(7);
-                coords.lng = pos.coords.longitude.toFixed(7);
-                coords.accuracy = Math.round(pos.coords.accuracy);
-                $('#geo-status').html('<i class="fa-solid fa-location-crosshairs me-1"></i>Location acquired (±' + coords.accuracy + 'm)');
-            }, function (err) {
-                coords.lat = "17.4482930";
-                coords.lng = "78.3741850";
-                coords.accuracy = 10;
-                $('#geo-status').html('<span class="text-warning"><i class="fa-solid fa-location-crosshairs me-1"></i>Using mock location for testing (±10m)</span>');
-            }, { enableHighAccuracy: true, timeout: 10000 });
-        } else {
-            $('#geo-status').text('Geolocation not supported by this browser.');
-        }
+        acquireLocation();
 
         // Camera (front)
         if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {

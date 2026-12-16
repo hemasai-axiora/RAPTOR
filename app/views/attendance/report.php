@@ -102,6 +102,7 @@ $totHrs = round($totMins / 60, 1);
                     <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; letter-spacing:0.4px; padding:0.85rem 1rem; border-bottom:2px solid var(--border-color);">Worked</th>
                     <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; letter-spacing:0.4px; padding:0.85rem 1rem; border-bottom:2px solid var(--border-color);">Break</th>
                     <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; letter-spacing:0.4px; padding:0.85rem 1rem; border-bottom:2px solid var(--border-color);">Flags</th>
+                    <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; letter-spacing:0.4px; padding:0.85rem 1rem; border-bottom:2px solid var(--border-color);">Selfie</th>
                     <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; letter-spacing:0.4px; padding:0.85rem 1rem; border-bottom:2px solid var(--border-color);">Status</th>
                     <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; letter-spacing:0.4px; padding:0.85rem 1rem; border-bottom:2px solid var(--border-color);">Approval</th>
                 </tr>
@@ -109,7 +110,7 @@ $totHrs = round($totMins / 60, 1);
             <tbody>
             <?php if (empty($rows)): ?>
                 <tr>
-                    <td colspan="10" class="text-center py-5" style="color: var(--text-secondary);">
+                    <td colspan="11" class="text-center py-5" style="color: var(--text-secondary);">
                         No attendance records for this date range.
                     </td>
                 </tr>
@@ -149,6 +150,27 @@ $totHrs = round($totMins / 60, 1);
                             <?php if ($r->is_late): ?><span class="badge bg-danger-subtle text-danger" style="font-weight:700;">L</span> <?php endif; ?>
                             <?php if ($r->is_early_logout): ?><span class="badge bg-warning-subtle text-warning" style="font-weight:700;">E</span> <?php endif; ?>
                             <?php if ($r->geofence_ok === '0' || $r->geofence_ok === 0): ?><span class="badge bg-info-subtle text-info" style="font-weight:700;">G</span><?php endif; ?>
+                        </div>
+                    </td>
+                    <td style="padding:0.85rem 1rem;">
+                        <div class="d-flex gap-1 align-items-center">
+                            <?php if (!empty($r->login_selfie_url)):
+                                $inUrl = 'index.php?route=file/show&key=' . urlencode($r->login_selfie_url);
+                            ?>
+                                <a href="<?php echo $inUrl; ?>" target="_blank" title="Check-in Selfie">
+                                    <img src="<?php echo $inUrl; ?>" alt="IN" style="width:36px; height:36px; object-fit:cover; border-radius:6px; border:1px solid var(--border-color);">
+                                </a>
+                            <?php endif; ?>
+                            <?php if (!empty($r->logout_selfie_url)):
+                                $outUrl = 'index.php?route=file/show&key=' . urlencode($r->logout_selfie_url);
+                            ?>
+                                <a href="<?php echo $outUrl; ?>" target="_blank" title="Check-out Selfie">
+                                    <img src="<?php echo $outUrl; ?>" alt="OUT" style="width:36px; height:36px; object-fit:cover; border-radius:6px; border:1px solid var(--border-color);">
+                                </a>
+                            <?php endif; ?>
+                            <?php if (empty($r->login_selfie_url) && empty($r->logout_selfie_url)): ?>
+                                <span class="text-muted small">—</span>
+                            <?php endif; ?>
                         </div>
                     </td>
                     <td style="padding:0.85rem 1rem;">
