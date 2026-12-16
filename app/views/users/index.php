@@ -44,6 +44,12 @@
 
         <div class="d-flex gap-2 flex-wrap align-items-center">
 
+            <?php if (strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? ''))) === 'admin'): ?>
+            <button type="button" class="btn btn-danger btn-sm d-none" id="btn-bulk-delete-employees">
+                <i class="fa-solid fa-trash me-1"></i>Delete Selected (<span id="selected-emp-count">0</span>)
+            </button>
+            <?php endif; ?>
+
             <!-- View Switcher (Sprint 5 Modernization) -->
             <div class="btn-group btn-group-sm me-2" role="group" aria-label="View Mode">
                 <button type="button" class="btn btn-outline-light active px-3 py-2" id="btn-view-table" title="Standard Table View">
@@ -196,6 +202,12 @@
 
                 <tr class="text-secondary" style="border-bottom: 1px solid var(--border-color);">
 
+                    <?php if (strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? ''))) === 'admin'): ?>
+                    <th style="width: 36px;">
+                        <input type="checkbox" id="select-all-employees" class="form-check-input" title="Select All">
+                    </th>
+                    <?php endif; ?>
+
                     <th>EmpID</th>
 
                     <th>Name</th>
@@ -233,6 +245,14 @@
                         data-employment-type="<?php echo htmlspecialchars($user->employment_type ?? ''); ?>"
 
                         data-role="<?php echo htmlspecialchars($user->role_name ?? ''); ?>">
+
+                        <?php if (strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? ''))) === 'admin'): ?>
+                        <td>
+                            <?php if ((int)$user->user_id !== (int)($_SESSION['user_id'] ?? 0)): ?>
+                            <input type="checkbox" class="form-check-input emp-select-checkbox" value="<?php echo (int)$user->user_id; ?>">
+                            <?php endif; ?>
+                        </td>
+                        <?php endif; ?>
 
                         <td class="text-white font-monospace"><?php echo htmlspecialchars($user->employee_code ?? 'SYS-ADMIN'); ?></td>
 
@@ -1441,6 +1461,14 @@
 
 </form>
 
+<!-- Bulk Delete Users Hidden Form (Admin Only) -->
+
+<form id="bulk-delete-users-form" action="index.php?route=users/bulkDelete" method="POST" style="display: none;">
+
+    <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
+
+</form>
+
 
 
 <script>
@@ -1544,6 +1572,40 @@ $(document).ready(function() {
         if (confirm('Permanently delete ' + name + ' and all associated records? This action cannot be undone.')) {
             const form = $('#delete-user-form');
             form.attr('action', 'index.php?route=users/delete/' + id);
+            form.submit();
+        }
+    });
+
+    // Bulk Select & Delete Employees (Admin Only)
+    function updateBulkDeleteState() {
+        const count = $('.emp-select-checkbox:checked').length;
+        $('#selected-emp-count').text(count);
+        if (count > 0) {
+            $('#btn-bulk-delete-employees').removeClass('d-none');
+        } else {
+            $('#btn-bulk-delete-employees').addClass('d-none');
+        }
+    }
+
+    $('#select-all-employees').on('change', function() {
+        const checked = $(this).is(':checked');
+        $('#users-table tbody tr:visible .emp-select-checkbox').prop('checked', checked);
+        updateBulkDeleteState();
+    });
+
+    $(document).on('change', '.emp-select-checkbox', function() {
+        updateBulkDeleteState();
+    });
+
+    $('#btn-bulk-delete-employees').on('click', function() {
+        const ids = $('.emp-select-checkbox:checked').map(function() { return $(this).val(); }).get();
+        if (ids.length === 0) return;
+        if (confirm('Permanently delete ' + ids.length + ' selected employee account(s) and all associated records? This action cannot be undone.')) {
+            const form = $('#bulk-delete-users-form');
+            form.find('input[name="user_ids[]"]').remove();
+            ids.forEach(function(id) {
+                $('<input>').attr({ type: 'hidden', name: 'user_ids[]', value: id }).appendTo(form);
+            });
             form.submit();
         }
     });

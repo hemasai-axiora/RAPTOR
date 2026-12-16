@@ -1808,6 +1808,34 @@ class User extends Model
         }
     }
 
+    /**
+     * Bulk delete multiple employee accounts (admin-only), skipping the acting admin.
+     */
+    public function deleteUsers(array $ids, int $currentUserId): array {
+        $uniqueIds = array_values(array_unique(array_filter(array_map('intval', $ids), static fn($v) => $v > 0 && $v !== $currentUserId)));
+        $deletedCount = 0;
+        $deletedEmails = [];
+        $errors = [];
+
+        foreach ($uniqueIds as $id) {
+            $res = $this->deleteUser($id);
+            if (!empty($res['success'])) {
+                $deletedCount++;
+                if (!empty($res['email'])) {
+                    $deletedEmails[] = $res['email'];
+                }
+            } else {
+                $errors[] = "User #{$id}: " . ($res['error'] ?? 'Could not delete');
+            }
+        }
+
+        return [
+            'deleted_count'  => $deletedCount,
+            'deleted_emails' => $deletedEmails,
+            'errors'         => $errors,
+        ];
+    }
+
     // Reset password by email
 
 
