@@ -681,7 +681,13 @@ $(function () {
         if (ehModal) ehModal.show();
     });
 
-    $('#edit-hierarchy-form').on('submit', function (e) {
+    // Restore active tab from URL hash (e.g. #tab-hierarchy)
+    if (window.location.hash) {
+        var hashBtn = document.querySelector('[data-bs-target="' + window.location.hash + '"]');
+        if (hashBtn) { new bootstrap.Tab(hashBtn).show(); }
+    }
+
+    $(document).on('submit', '#edit-hierarchy-form', function (e) {
         e.preventDefault();
         const btn = $('#btn-save-hierarchy').prop('disabled', true).text('Saving…');
         const fd = new FormData(this);
@@ -694,7 +700,8 @@ $(function () {
         .then(d => {
             if (d.success) {
                 if (ehModal) ehModal.hide();
-                location.reload();
+                window.location.href = 'index.php?route=teams/index#tab-hierarchy';
+                window.location.reload();
             } else {
                 $('#eh-error-msg').text(d.message).show();
                 btn.prop('disabled', false).text('Save Changes');
@@ -763,7 +770,8 @@ $(function () {
             .then(r => r.json())
             .then(d => {
                 if (d.success) {
-                    location.reload();
+                    window.location.href = 'index.php?route=teams/index#tab-hierarchy';
+                    window.location.reload();
                 } else {
                     alert(d.message);
                 }
@@ -861,7 +869,7 @@ $allTeams = $allTeamsStmt->fetchAll(PDO::FETCH_OBJ);
                 <h5 class="modal-title fw-bold text-white" id="editNodeHierarchyModalLabel"><i class="fa-solid fa-sitemap me-2 text-primary"></i>Edit Employee Hierarchy</h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
-            <form id="edit-hierarchy-form">
+            <form id="edit-hierarchy-form" method="POST" action="index.php?route=teams/updateHierarchy">
                 <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
                 <input type="hidden" id="eh_user_id" name="user_id">
                 

@@ -1785,9 +1785,14 @@
                                 <i class="fa-solid fa-clipboard-user"></i><span>Attendance Report</span>
                             </a>
                         </li>
-                        <li class="menu-item <?php echo (($data['title'] ?? '') === 'Task Board | Raptor CRM' || (isset($_GET['route']) && strpos($_GET['route'], 'tasks') !== false)) ? 'active' : ''; ?>">
+                        <li class="menu-item <?php echo (($data['title'] ?? '') === 'Task Board | Raptor CRM' || (isset($_GET['route']) && $_GET['route'] === 'tasks/index')) ? 'active' : ''; ?>">
                             <a href="index.php?route=tasks/index">
                                 <i class="fa-solid fa-list-check"></i><span>Task Board</span>
+                            </a>
+                        </li>
+                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'task_calendar') ? 'active' : ''; ?>">
+                            <a href="index.php?route=tasks/calendar">
+                                <i class="fa-solid fa-calendar-week"></i><span>Task Calendar</span>
                             </a>
                         </li>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'calendar' && (!isset($_GET['route']) || strpos($_GET['route'], 'posts') === false)) ? 'active' : ''; ?>">

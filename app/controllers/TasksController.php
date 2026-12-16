@@ -42,6 +42,42 @@ class TasksController extends Controller {
         $this->viewWithLayout('tasks/index', 'main', $data);
     }
 
+    /** Monthly calendar view of all assigned tasks (managers/admins/HR see all tasks). */
+    public function calendar() {
+        $month = (isset($_GET['month']) && preg_match('/^\d{4}-\d{2}$/', $_GET['month']))
+            ? $_GET['month']
+            : date('Y-m');
+        $monthStart = $month . '-01';
+        $monthEnd   = date('Y-m-t', strtotime($monthStart));
+
+        $filters = [
+            'assigned_to_user_id' => $_GET['assigned_to_user_id'] ?? '',
+            'team_id'             => $_GET['team_id'] ?? '',
+        ];
+
+        $role = strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? '')));
+        $visible = in_array($role, ['admin', 'manager', 'hr', 'ceo', 'employer'], true)
+            ? null
+            : $this->visibleUserIds();
+
+        $teamModel = $this->model('Team');
+        $allTasks = $this->taskModel->getTasks($visible, $filters);
+
+        $this->viewWithLayout('tasks/calendar', 'main', [
+            'title'       => 'Task Calendar | Raptor CRM',
+            'active_tab'  => 'task_calendar',
+            'month'       => $month,
+            'month_start' => $monthStart,
+            'month_end'   => $monthEnd,
+            'prev_month'  => date('Y-m', strtotime($monthStart . ' -1 month')),
+            'next_month'  => date('Y-m', strtotime($monthStart . ' +1 month')),
+            'tasks'       => $allTasks,
+            'assignees'   => $this->getAssignees(),
+            'teams'       => $teamModel->getTeams(),
+            'filters'     => $filters,
+        ]);
+    }
+
     public function add() {
         $this->requirePermission('tasks', 'create');
 
