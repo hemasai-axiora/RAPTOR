@@ -568,8 +568,7 @@ function territoryOptions($territories, $selected = 0) {
         <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
         <div class="modal-body">
             <div class="mb-3"><label class="form-label text-secondary">Employee *</label>
-                <input type="search" id="assign-emp-search" class="form-control form-control-sm bg-dark border-secondary text-white mb-1" placeholder="Search employee...">
-                <select name="user_id" id="assign_user_id" required class="form-select bg-dark border-secondary text-white">
+                <select name="user_id" id="assign_user_id" required class="form-select bg-dark border-secondary text-white raptor-searchable">
                     <option value="">-- Select --</option>
                     <?php foreach ($salespersons as $sp): ?><option value="<?php echo (int)$sp->user_id; ?>"><?php echo htmlspecialchars($sp->name); ?></option><?php endforeach; ?>
                 </select>
@@ -583,8 +582,7 @@ function territoryOptions($territories, $selected = 0) {
                 </select>
             </div>
             <div class="mb-3"><label class="form-label text-secondary">Reporting Manager</label>
-                <input type="search" id="assign-mgr-search" class="form-control form-control-sm bg-dark border-secondary text-white mb-1" placeholder="Search manager...">
-                <select name="reporting_manager_id" id="assign_mgr_id" class="form-select bg-dark border-secondary text-white"><option value="">—</option><?php leaderOptions($leaders); ?></select>
+                <select name="reporting_manager_id" id="assign_mgr_id" class="form-select bg-dark border-secondary text-white raptor-searchable"><option value="">—</option><?php leaderOptions($leaders); ?></select>
             </div>
         </div>
         <div class="modal-footer border-secondary"><button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" style="background: var(--primary); border: none;">Assign</button></div>
@@ -683,23 +681,6 @@ $(function () {
         
         if (ehModal) ehModal.show();
     });
-
-    // Reusable live search filter for <select> dropdowns
-    function bindSelectSearch(inputSel, selectSel) {
-        $(document).on('input', inputSel, function () {
-            var q = ($(this).val() || '').toLowerCase().trim();
-            $(selectSel + ' option').each(function () {
-                var val = $(this).val();
-                if (val === '' || val === '0') { $(this).show(); return; }
-                var txt = ($(this).text() || '').toLowerCase();
-                $(this).toggle(q === '' || txt.indexOf(q) !== -1);
-            });
-        });
-    }
-    bindSelectSearch('#eh-manager-search', '#eh_manager_id');
-    bindSelectSearch('#eh-team-search', '#eh_team_id');
-    bindSelectSearch('#assign-emp-search', '#assign_user_id');
-    bindSelectSearch('#assign-mgr-search', '#assign_mgr_id');
 
     // Hierarchy Tree live employee search + scroll to match
     $('#tree-node-search').on('input', function () {
@@ -920,8 +901,7 @@ $allTeams = $allTeamsStmt->fetchAll(PDO::FETCH_OBJ);
                     
                     <div class="mb-3">
                         <label class="form-label text-secondary small fw-bold text-uppercase">Reporting Manager</label>
-                        <input type="search" id="eh-manager-search" class="form-control form-control-sm bg-dark text-white border-secondary shadow-none mb-1" placeholder="Search manager..." style="border-radius: 8px;">
-                        <select id="eh_manager_id" name="manager_id" class="form-select bg-dark text-white border-secondary shadow-none" style="border-radius: 8px;">
+                        <select id="eh_manager_id" name="manager_id" class="form-select bg-dark text-white border-secondary shadow-none raptor-searchable" style="border-radius: 8px;">
                             <option value="0">— None (Top Level) —</option>
                             <?php foreach ($allUsers as $u): ?>
                                 <option value="<?php echo $u->user_id; ?>"><?php echo htmlspecialchars($u->name); ?> (<?php echo strtoupper($u->role_name); ?>)</option>
@@ -932,8 +912,7 @@ $allTeams = $allTeamsStmt->fetchAll(PDO::FETCH_OBJ);
                     
                     <div class="mb-3">
                         <label class="form-label text-secondary small fw-bold text-uppercase">Assign to Team</label>
-                        <input type="search" id="eh-team-search" class="form-control form-control-sm bg-dark text-white border-secondary shadow-none mb-1" placeholder="Search team..." style="border-radius: 8px;">
-                        <select id="eh_team_id" name="team_id" class="form-select bg-dark text-white border-secondary shadow-none" style="border-radius: 8px;">
+                        <select id="eh_team_id" name="team_id" class="form-select bg-dark text-white border-secondary shadow-none raptor-searchable" style="border-radius: 8px;">
                             <option value="0">— None —</option>
                             <?php foreach ($allTeams as $t): ?>
                                 <option value="<?php echo $t->team_id; ?>"><?php echo htmlspecialchars($t->name); ?></option>

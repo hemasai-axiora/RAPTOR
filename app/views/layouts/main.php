@@ -2955,5 +2955,122 @@
         require APPROOT . '/views/checkins/_prompt.php';
     }
     ?>
+    <style>
+    .raptor-ss-wrap { position: relative; width: 100%; }
+    .raptor-ss-trigger { width: 100%; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 2rem; }
+    .raptor-ss-panel { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 1085; background: var(--panel-dark, #ffffff); color: var(--text-primary, #0f172a); border: 1px solid var(--border-color, #cbd5e1); border-radius: 10px; box-shadow: 0 10px 25px rgba(0,0,0,0.2); padding: 6px; display: none; }
+    .raptor-ss-panel.open { display: block; }
+    .raptor-ss-search { margin-bottom: 6px; }
+    .raptor-ss-list { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+    .raptor-ss-opt { padding: 6px 10px; border-radius: 6px; font-size: 0.875rem; cursor: pointer; text-align: left; background: transparent; border: 0; color: inherit; width: 100%; }
+    .raptor-ss-opt:hover, .raptor-ss-opt.active { background: var(--primary-soft, rgba(37,99,235,0.12)); color: var(--primary, #2563eb); }
+    .raptor-ss-opt:disabled { opacity: 0.45; cursor: not-allowed; }
+    </style>
+    <script>
+    (function () {
+        function closeAllPanels(except) {
+            document.querySelectorAll('.raptor-ss-panel.open').forEach(function (p) {
+                if (p !== except) p.classList.remove('open');
+            });
+        }
+        function enhanceSelect(sel) {
+            if (!sel || sel.dataset.raptorSelectInit || sel.multiple) return;
+            if (sel.closest('.dataTables_length') || sel.classList.contains('no-search-select')) return;
+            if (!sel.classList.contains('raptor-searchable') && sel.options.length < 6) return;
+            sel.dataset.raptorSelectInit = '1';
+
+            var wrap = document.createElement('div');
+            wrap.className = 'raptor-ss-wrap';
+            sel.parentNode.insertBefore(wrap, sel);
+            wrap.appendChild(sel);
+
+            sel.style.position = 'absolute';
+            sel.style.opacity = '0';
+            sel.style.pointerEvents = 'none';
+            sel.style.height = '0';
+            sel.style.width = '100%';
+            sel.tabIndex = -1;
+
+            var trigger = document.createElement('button');
+            trigger.type = 'button';
+            trigger.className = (sel.className || 'form-select') + ' raptor-ss-trigger';
+            wrap.appendChild(trigger);
+
+            var panel = document.createElement('div');
+            panel.className = 'raptor-ss-panel';
+            panel.innerHTML = '<input type="search" class="form-control form-control-sm raptor-ss-search" placeholder="Search..."><div class="raptor-ss-list"></div>';
+            wrap.appendChild(panel);
+
+            var searchInp = panel.querySelector('.raptor-ss-search');
+            var listEl = panel.querySelector('.raptor-ss-list');
+
+            function syncLabel() {
+                var opt = sel.options[sel.selectedIndex];
+                trigger.textContent = opt ? opt.textContent : 'Select...';
+            }
+            function renderOptions(q) {
+                listEl.innerHTML = '';
+                var term = (q || '').toLowerCase().trim();
+                var shown = 0;
+                Array.from(sel.options).forEach(function (opt) {
+                    var txt = opt.textContent || '';
+                    if (term !== '' && txt.toLowerCase().indexOf(term) === -1) return;
+                    var btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'raptor-ss-opt' + (opt.value === sel.value ? ' active' : '');
+                    btn.textContent = txt;
+                    btn.disabled = !!opt.disabled;
+                    btn.addEventListener('click', function () {
+                        sel.value = opt.value;
+                        syncLabel();
+                        panel.classList.remove('open');
+                        sel.dispatchEvent(new Event('change', { bubbles: true }));
+                        if (window.jQuery) window.jQuery(sel).trigger('change');
+                    });
+                    listEl.appendChild(btn);
+                    shown++;
+                });
+                if (shown === 0) {
+                    var empty = document.createElement('div');
+                    empty.className = 'text-muted small px-2 py-1';
+                    empty.textContent = 'No matches';
+                    listEl.appendChild(empty);
+                }
+            }
+
+            trigger.addEventListener('click', function (e) {
+                e.stopPropagation();
+                var willOpen = !panel.classList.contains('open');
+                closeAllPanels(panel);
+                if (willOpen) {
+                    searchInp.value = '';
+                    renderOptions('');
+                    panel.classList.add('open');
+                    setTimeout(function () { searchInp.focus(); }, 10);
+                } else {
+                    panel.classList.remove('open');
+                }
+            });
+            searchInp.addEventListener('input', function () { renderOptions(searchInp.value); });
+            panel.addEventListener('click', function (e) { e.stopPropagation(); });
+            sel.addEventListener('change', syncLabel);
+            sel._raptorSync = syncLabel;
+            syncLabel();
+        }
+        function initAll() {
+            document.querySelectorAll('select').forEach(enhanceSelect);
+        }
+        document.addEventListener('DOMContentLoaded', initAll);
+        document.addEventListener('click', function () { closeAllPanels(null); });
+        document.addEventListener('shown.bs.modal', function (e) {
+            initAll();
+            if (e.target) {
+                e.target.querySelectorAll('select').forEach(function (s) {
+                    if (typeof s._raptorSync === 'function') s._raptorSync();
+                });
+            }
+        });
+    })();
+    </script>
 </body>
 </html>
