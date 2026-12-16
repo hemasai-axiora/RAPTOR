@@ -180,6 +180,9 @@ if (!function_exists('getInitialsBadge')) {
         </p>
     </div>
     <div class="d-flex flex-wrap gap-2">
+        <a href="index.php?route=tasks/calendar" class="btn btn-outline-primary px-3 py-2 fw-semibold shadow-sm" style="border-radius: 10px;">
+            <i class="fa-solid fa-calendar-days me-1"></i> Calendar View
+        </a>
         <?php if (!empty($can_delete)): ?>
             <button type="button" class="btn btn-danger px-3 py-2 fw-semibold shadow-sm" id="btn-bulk-delete-tasks" style="display: none; border-radius: 10px;">
                 🗑️ Delete Selected (<span id="selected-tasks-count">0</span>)
