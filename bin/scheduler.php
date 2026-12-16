@@ -26,6 +26,11 @@ $jobs = [
         'file' => 'cron_followups.php',
         'desc' => 'Followups overdue warnings'
     ],
+    'cron_task_checkin_reminders' => [
+        'schedule' => '0 * * * *',
+        'file' => 'cron_task_checkin_reminders.php',
+        'desc' => 'Hourly task status update reminders'
+    ],
     'cron_travel_rollup' => [
         'schedule' => '30 0 * * *',
         'file' => 'cron_travel_rollup.php',

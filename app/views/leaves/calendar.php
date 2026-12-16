@@ -30,7 +30,8 @@
                             <?php else: ?>
                                 <?php foreach ($data['leaves'] as $l): ?>
                                     <?php 
-                                        $days = $l->half_day ? 0.5 : (int)round((strtotime($l->to_date) - strtotime($l->from_date)) / 86400) + 1;
+                                        $days = $l->working_days ?? ($l->half_day ? 0.5 : (int)round((strtotime($l->to_date) - strtotime($l->from_date)) / 86400) + 1);
+                                        $days = (float)$days == (int)$days ? (int)$days : (float)$days;
                                     ?>
                                     <tr class="small" style="border-bottom: 1px solid var(--border-color);">
                                         <td class="text-white fw-bold"><?php echo htmlspecialchars($l->employee_name); ?></td>

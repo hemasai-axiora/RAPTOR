@@ -12,6 +12,9 @@ class LeavesController extends Controller {
     private $hrmsModel;
     private $notificationModel;
 
+    /** Leave types that have a balance in employee_leave_balances. */
+    private const LEAVE_TYPES = ['Casual Leave', 'Sick Leave', 'Earned Leave', 'Comp-Off'];
+
     public function __construct() {
         $this->requireAuth();
         $this->leaveModel = $this->model('Leave');
@@ -112,16 +115,23 @@ class LeavesController extends Controller {
                 return;
             }
 
-            // Calculate duration in working business days (excluding weekends & statutory holidays) via LeaveService
-            $days = LeaveService::calculateBusinessDays($fromDate, $toDate, (bool)$halfDay);
-            if ($days <= 0.0) {
-                $_SESSION['leaves_error'] = 'Selected date range contains zero working days (weekends or statutory holidays).';
+            if (!in_array($leaveType, self::LEAVE_TYPES, true)) {
+                $_SESSION['leaves_error'] = 'Please choose a valid leave type.';
                 $this->redirect('index.php?route=leaves/index');
                 return;
             }
 
-            // Check balance using LeaveService
-            $balances = $this->leaveModel->getLeaveBalances($userId);
+            // Duration in working days, excluding weekends and the company holiday calendar
+            $days = $this->businessDays($fromDate, $toDate, (bool)$halfDay);
+            if ($days <= 0.0) {
+                $_SESSION['leaves_error'] = 'Selected date range contains zero working days (weekends or holidays).';
+                $this->redirect('index.php?route=leaves/index');
+                return;
+            }
+
+            // Check against the detailed ledger (allocated + carried forward − consumed − pending),
+            // i.e. the same balance the employee sees on their dashboard.
+            $balances = $this->leaveModel->getAvailableBalances($userId, 2026);
             $balanceCheck = LeaveService::checkLeaveBalance($balances, $leaveType, $days);
 
             if (!$balanceCheck['allowed']) {
@@ -175,8 +185,8 @@ class LeavesController extends Controller {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $req = $this->leaveModel->getLeaveRequestById($id);
             if ($req && $this->leaveModel->cancelLeaveRequest($id, $userId)) {
-                $days = $req->half_day ? 0.5 : (int)round((strtotime($req->to_date) - strtotime($req->from_date)) / 86400) + 1;
-                $this->leaveModel->releasePendingLeaveHold($req->user_id, $req->leave_type, $days, $id);
+                $days = $this->requestDays($req);
+                $this->leaveModel->releasePendingLeaveHold((int)$req->user_id, $req->leave_type, $days, $id);
 
                 $this->audit("Cancelled pending leave request #{$id}", 'leave_requests', $id);
                 $_SESSION['leaves_success'] = 'Leave request has been cancelled.';
@@ -198,6 +208,9 @@ class LeavesController extends Controller {
         }
 
         $pending = $this->leaveModel->getLeaveRequestsForApprover($userId, $role);
+        foreach ($pending as $p) {
+            $p->working_days = $this->requestDays($p);
+        }
 
         $data = [
             'title'      => 'Leave Approvals | Raptor CRM',
@@ -217,6 +230,13 @@ class LeavesController extends Controller {
             $req = $this->leaveModel->getLeaveRequestById($id);
             if (!$req) {
                 $_SESSION['leaves_error'] = 'Leave request not found.';
+                $this->redirect('index.php?route=leaves/approvals');
+                return;
+            }
+
+            $scopeError = $this->approvalScopeError($req, $userId, $role);
+            if ($scopeError !== null) {
+                $_SESSION['leaves_error'] = $scopeError;
                 $this->redirect('index.php?route=leaves/approvals');
                 return;
             }
@@ -257,10 +277,10 @@ class LeavesController extends Controller {
                     
                     $this->leaveModel->addLeaveApproval($id, $userId, $stage, 'approved', $comments, $ip);
                     
-                    // Deduct balance and approve balance hold -> consumption
-                    $days = $req->half_day ? 0.5 : (int)round((strtotime($req->to_date) - strtotime($req->from_date)) / 86400) + 1;
-                    $this->leaveModel->deductLeaveBalance($req->user_id, $req->leave_type, $days);
-                    $this->leaveModel->approveLeaveBalanceHold($req->user_id, $req->leave_type, $days, $id, $userId);
+                    // Convert exactly the held working days into consumption (never calendar days)
+                    $days = $this->requestDays($req);
+                    $this->leaveModel->deductLeaveBalance((int)$req->user_id, $req->leave_type, $days);
+                    $this->leaveModel->approveLeaveBalanceHold((int)$req->user_id, $req->leave_type, $days, $id, $userId);
                     
                     $this->leaveModel->updateLeaveRequestStatus($id, 'approved');
 
@@ -298,6 +318,22 @@ class LeavesController extends Controller {
                 return;
             }
 
+            $scopeError = $this->approvalScopeError($req, $userId, $role);
+            if ($scopeError !== null) {
+                $_SESSION['leaves_error'] = $scopeError;
+                $this->redirect('index.php?route=leaves/approvals');
+                return;
+            }
+
+            // Managers may only act at their own stage; HR/Admin may reject at either pending stage.
+            $isHrLevel = in_array($role, ['hr', 'admin', 'ceo', 'employer'], true);
+            $allowedStatuses = $isHrLevel ? ['pending_manager', 'pending_hr'] : ['pending_manager'];
+            if (!in_array($req->status, $allowedStatuses, true)) {
+                $_SESSION['leaves_error'] = 'This leave request is not awaiting your review.';
+                $this->redirect('index.php?route=leaves/approvals');
+                return;
+            }
+
             $comments = trim($_POST['comments'] ?? '');
             if (empty($comments)) {
                 $_SESSION['leaves_error'] = 'Rejection comments are required.';
@@ -306,14 +342,14 @@ class LeavesController extends Controller {
             }
 
             $ip = $_SERVER['REMOTE_ADDR'] ?? null;
-            $stage = in_array($role, ['hr', 'admin', 'ceo', 'employer'], true) ? 'hr' : 'manager';
+            $stage = $isHrLevel ? 'hr' : 'manager';
 
             $this->leaveModel->addLeaveApproval($id, $userId, $stage, 'rejected', $comments, $ip);
             $this->leaveModel->updateLeaveRequestStatus($id, 'rejected');
 
-            // Release pending hold
-            $days = $req->half_day ? 0.5 : (int)round((strtotime($req->to_date) - strtotime($req->from_date)) / 86400) + 1;
-            $this->leaveModel->releasePendingLeaveHold($req->user_id, $req->leave_type, $days, $id);
+            // Release exactly the held working days
+            $days = $this->requestDays($req);
+            $this->leaveModel->releasePendingLeaveHold((int)$req->user_id, $req->leave_type, $days, $id);
 
             // Notify employee
             $this->notificationModel->addNotification(
@@ -331,10 +367,59 @@ class LeavesController extends Controller {
         $this->redirect('index.php?route=leaves/approvals');
     }
 
+    // ================= Helpers =================
+
+    /**
+     * Working days between two dates. The company `holidays` table is the source of truth;
+     * the built-in statutory list is only used when that table is empty.
+     */
+    private function businessDays(string $from, string $to, bool $halfDay): float {
+        $companyHolidays = $this->leaveModel->getHolidayMap();
+        return LeaveService::calculateBusinessDays($from, $to, $halfDay, $companyHolidays, empty($companyHolidays));
+    }
+
+    /**
+     * Days to release/consume for a request: exactly what was held at submission time,
+     * so pending/consumed balances can never drift. Falls back to a working-day count
+     * for legacy requests that pre-date the hold ledger.
+     */
+    private function requestDays($req): float {
+        $held = $this->leaveModel->getHeldDays((int)$req->leave_request_id);
+        if ($held !== null) {
+            return $held;
+        }
+        return $this->businessDays($req->from_date, $req->to_date, (bool)$req->half_day);
+    }
+
+    /**
+     * Who may approve/reject a leave request:
+     *  - nobody may act on their own request
+     *  - manager / team_leader: only requests from their direct reports (employees.reporting_manager_id)
+     *  - hr / admin / ceo / employer: any other employee's request
+     * @return string|null Error message, or null when allowed
+     */
+    private function approvalScopeError($req, int $userId, string $role): ?string {
+        if ((int)$req->user_id === $userId) {
+            return 'You cannot approve or reject your own leave request.';
+        }
+        if (in_array($role, ['hr', 'admin', 'ceo', 'employer'], true)) {
+            return null;
+        }
+        if (in_array($role, ['manager', 'team_leader'], true)) {
+            return ((int)($req->reporting_manager_id ?? 0) === $userId)
+                ? null
+                : 'You can only review leave requests from employees who report to you.';
+        }
+        return 'You do not have permission to review leave requests.';
+    }
+
     /** Renders Calendar view of Approved Leaves and Holidays. */
     public function calendar() {
         $holidays = $this->leaveModel->getHolidays();
         $leaves = $this->leaveModel->getApprovedLeavesForCalendar();
+        foreach ($leaves as $l) {
+            $l->working_days = $this->requestDays($l);
+        }
 
         $data = [
             'title'      => 'Holidays & Leave Calendar | Raptor CRM',

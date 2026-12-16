@@ -1,0 +1,176 @@
+<?php
+/**
+ * Hourly task check-in prompt — included by the main layout for logged-in staff.
+ * Polls checkins/due every 5 minutes; when an update is due it opens a modal
+ * (and a browser notification if the user allowed them). Submitting posts to
+ * checkins/submit, which updates the task and writes the timesheet entry.
+ */
+?>
+<style>
+#ci-prompt .modal-content { background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: var(--raptor-radius-xl, 16px); box-shadow: var(--shadow-hover); }
+#ci-prompt .modal-header { background: var(--primary-soft); border-bottom: 1px solid var(--border-color); border-radius: var(--raptor-radius-xl, 16px) var(--raptor-radius-xl, 16px) 0 0; }
+#ci-prompt .modal-title { color: var(--primary-strong); font-weight: 700; font-size: 1rem; }
+#ci-prompt .ci-label { display: block; font-size: .74rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .4px; margin-bottom: .3rem; }
+#ci-prompt .ci-msg { font-size: .85rem; }
+#ci-toast { position: fixed; right: 1rem; bottom: 1rem; z-index: 2000; max-width: 360px; }
+</style>
+
+<div class="modal fade" id="ci-prompt" tabindex="-1" aria-labelledby="ci-prompt-title" aria-hidden="true" data-bs-backdrop="static">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="ci-prompt-title"><i class="fa-solid fa-bell me-2"></i>Hourly update — what are you working on?</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form id="ci-form">
+                <div class="modal-body">
+                    <input type="hidden" name="source" value="prompt">
+                    <div class="mb-3">
+                        <label class="ci-label" for="ci-task">Task</label>
+                        <select class="form-select" id="ci-task" name="task_id" required></select>
+                    </div>
+                    <div class="row g-2 mb-3">
+                        <div class="col-5">
+                            <label class="ci-label" for="ci-status">Status</label>
+                            <select class="form-select" id="ci-status" name="work_status">
+                                <option value="in_progress">In progress</option>
+                                <option value="blocked">Blocked</option>
+                                <option value="completed">Completed</option>
+                            </select>
+                        </div>
+                        <div class="col-3">
+                            <label class="ci-label" for="ci-progress">Progress %</label>
+                            <input type="number" class="form-control" id="ci-progress" name="progress" min="0" max="100" required>
+                        </div>
+                        <div class="col-4">
+                            <label class="ci-label" for="ci-duration">Time spent</label>
+                            <input type="text" class="form-control" id="ci-duration" name="duration" required title="1:00, 1.5 or 45m">
+                        </div>
+                    </div>
+                    <div class="mb-2">
+                        <label class="ci-label" for="ci-note">What did you do?</label>
+                        <textarea class="form-control" id="ci-note" name="note" rows="3" maxlength="2000" required placeholder="Short summary of the last hour…"></textarea>
+                    </div>
+                    <div class="ci-msg text-danger d-none" id="ci-error"></div>
+                    <div class="ci-msg text-secondary">This will be added to your timesheet automatically.</div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" id="ci-snooze">Remind me in 15 min</button>
+                    <button type="submit" class="btn btn-primary btn-sm" id="ci-send"><i class="fa-solid fa-paper-plane me-1"></i>Send Update</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<div id="ci-toast"></div>
+
+<script>
+(function () {
+    var POLL_MS = 5 * 60 * 1000;
+    var token = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
+    var modalEl = document.getElementById('ci-prompt');
+    if (!modalEl || typeof bootstrap === 'undefined') { return; }
+    var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    var form = document.getElementById('ci-form');
+    var taskSel = document.getElementById('ci-task');
+    var progress = document.getElementById('ci-progress');
+    var status = document.getElementById('ci-status');
+    var errBox = document.getElementById('ci-error');
+    var tasks = [];
+    var dismissedAt = 0;
+
+    function toast(msg, ok) {
+        var box = document.getElementById('ci-toast');
+        var el = document.createElement('div');
+        el.className = 'alert ' + (ok ? 'alert-success' : 'alert-warning') + ' shadow-sm mb-2';
+        el.textContent = msg;
+        box.appendChild(el);
+        setTimeout(function () { el.remove(); }, 6000);
+    }
+
+    function fmt(min) { return Math.floor(min / 60) + ':' + String(min % 60).padStart(2, '0'); }
+
+    function fillProgress() {
+        var t = tasks.find(function (x) { return String(x.task_id) === taskSel.value; });
+        if (t) { progress.value = t.progress; }
+    }
+
+    function open(data) {
+        tasks = data.tasks || [];
+        if (!tasks.length) { return; }
+        taskSel.innerHTML = '';
+        tasks.forEach(function (t) {
+            var o = document.createElement('option');
+            o.value = t.task_id;
+            o.textContent = t.title + ' — ' + t.project + ' (' + t.progress + '%)';
+            taskSel.appendChild(o);
+        });
+        fillProgress();
+        status.value = 'in_progress';
+        document.getElementById('ci-duration').value = fmt(data.suggested_minutes || 60);
+        document.getElementById('ci-note').value = '';
+        errBox.classList.add('d-none');
+        modal.show();
+        if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
+            new Notification('Hourly update due', { body: 'What did you work on in the last hour?' });
+        }
+    }
+
+    function poll() {
+        if (modalEl.classList.contains('show')) { return; }
+        // Closing the modal with × hides it until the next poll cycle.
+        if (Date.now() - dismissedAt < POLL_MS - 1000) { return; }
+        fetch('index.php?route=checkins/due', { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function (res) { if (res && res.data && res.data.due) { open(res.data); } })
+            .catch(function () { /* not checked in / session expired — stay quiet */ });
+    }
+
+    function post(url, body) {
+        return fetch(url, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': token },
+            body: body
+        }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); });
+    }
+
+    taskSel.addEventListener('change', fillProgress);
+    status.addEventListener('change', function () { if (status.value === 'completed') { progress.value = 100; } });
+    modalEl.addEventListener('hidden.bs.modal', function () { dismissedAt = Date.now(); });
+
+    form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var fd = new FormData(form);
+        fd.append('csrf_token', token);
+        document.getElementById('ci-send').disabled = true;
+        post('index.php?route=checkins/submit', fd).then(function (res) {
+            document.getElementById('ci-send').disabled = false;
+            if (res.ok && res.body && res.body.success !== false) {
+                modal.hide();
+                toast(res.body.message || 'Update saved.', true);
+            } else {
+                errBox.textContent = (res.body && res.body.message) || 'Could not save your update.';
+                errBox.classList.remove('d-none');
+            }
+        }).catch(function () {
+            document.getElementById('ci-send').disabled = false;
+            errBox.textContent = 'Network error — please try again.';
+            errBox.classList.remove('d-none');
+        });
+    });
+
+    document.getElementById('ci-snooze').addEventListener('click', function () {
+        var fd = new FormData();
+        fd.append('csrf_token', token);
+        post('index.php?route=checkins/snooze', fd).finally(function () { modal.hide(); toast('Okay — I\'ll ask again in 15 minutes.', true); });
+    });
+
+    if ('Notification' in window && Notification.permission === 'default') {
+        // Ask once, quietly, so the hourly prompt can also reach users on another tab.
+        setTimeout(function () { Notification.requestPermission(); }, 15000);
+    }
+    setTimeout(poll, 4000);
+    setInterval(poll, POLL_MS);
+})();
+</script>

@@ -198,7 +198,7 @@ class HrmsController extends Controller {
 
         if ($type === 'attendance') {
             fputcsv($out, ['Date', 'Employee', 'Check-in', 'Check-out', 'Worked (min)', 'Status', 'Approval']);
-            $stmt = $db->prepare("SELECT a.work_date, u.name, a.login_at, a.logout_at, a.worked_minutes, a.status, a.approval_status
+            $stmt = $db->prepare("SELECT a.work_date, u.name, a.login_at, a.logout_at, a.worked_minutes, a.status, a.attendance_status
                                   FROM attendance a JOIN users u ON a.user_id = u.user_id
                                   WHERE a.work_date BETWEEN :from AND :to ORDER BY a.work_date DESC");
             $stmt->execute([':from' => $from, ':to' => $to]);

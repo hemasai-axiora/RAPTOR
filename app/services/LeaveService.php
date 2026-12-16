@@ -36,9 +36,11 @@ class LeaveService {
      * @param string $toDate   Y-m-d format
      * @param bool   $isHalfDay If true, counts as 0.5 day
      * @param array  $customHolidays Optional associative array of ['Y-m-d' => 'Name'] or list of dates
+     * @param bool   $includeStatutory When false, only $customHolidays are excluded (use when the
+     *                                 company holiday table is the source of truth)
      * @return float Net working days
      */
-    public static function calculateBusinessDays(string $fromDate, string $toDate, bool $isHalfDay = false, array $customHolidays = []): float {
+    public static function calculateBusinessDays(string $fromDate, string $toDate, bool $isHalfDay = false, array $customHolidays = [], bool $includeStatutory = true): float {
         $fromTs = strtotime($fromDate);
         $toTs = strtotime($toDate);
 
@@ -55,8 +57,13 @@ class LeaveService {
             return 0.5;
         }
 
-        $year = (int)date('Y', $fromTs);
-        $statutory = self::getStatutoryHolidays($year);
+        // Statutory list for every calendar year the range touches (handles Dec→Jan spans).
+        $statutory = [];
+        if ($includeStatutory) {
+            for ($y = (int)date('Y', $fromTs); $y <= (int)date('Y', $toTs); $y++) {
+                $statutory = array_merge($statutory, self::getStatutoryHolidays($y));
+            }
+        }
         $allHolidays = array_merge($statutory, $customHolidays);
 
         $businessDays = 0.0;
@@ -110,6 +117,11 @@ class LeaveService {
             case 'privilege leave':
                 $available = (float)($bObj->earned_leave ?? 0.0);
                 break;
+            case 'comp-off':
+            case 'comp off':
+            case 'compensatory off':
+                $available = (float)($bObj->comp_off ?? 0.0);
+                break;
             case 'unpaid leave':
             case 'lop':
                 // Loss of pay / unpaid leave is allowed without balance cap
@@ -121,8 +133,14 @@ class LeaveService {
                     'error'     => null
                 ];
             default:
-                $available = (float)($bObj->casual_leave ?? 0.0);
-                break;
+                // Unknown types must not silently draw from Casual Leave.
+                return [
+                    'allowed'   => false,
+                    'available' => 0.0,
+                    'requested' => $requestedDays,
+                    'remaining' => 0.0,
+                    'error'     => "Unknown leave type: {$leaveType}."
+                ];
         }
 
         if ($requestedDays <= 0) {
