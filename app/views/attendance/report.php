@@ -103,6 +103,7 @@ $totHrs = round($totMins / 60, 1);
                     <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; letter-spacing:0.4px; padding:0.85rem 1rem; border-bottom:2px solid var(--border-color);">Break</th>
                     <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; letter-spacing:0.4px; padding:0.85rem 1rem; border-bottom:2px solid var(--border-color);">Flags</th>
                     <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; letter-spacing:0.4px; padding:0.85rem 1rem; border-bottom:2px solid var(--border-color);">Selfie</th>
+                    <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; letter-spacing:0.4px; padding:0.85rem 1rem; border-bottom:2px solid var(--border-color);">Location</th>
                     <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; letter-spacing:0.4px; padding:0.85rem 1rem; border-bottom:2px solid var(--border-color);">Status</th>
                     <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; letter-spacing:0.4px; padding:0.85rem 1rem; border-bottom:2px solid var(--border-color);">Approval</th>
                 </tr>
@@ -110,7 +111,7 @@ $totHrs = round($totMins / 60, 1);
             <tbody>
             <?php if (empty($rows)): ?>
                 <tr>
-                    <td colspan="11" class="text-center py-5" style="color: var(--text-secondary);">
+                    <td colspan="12" class="text-center py-5" style="color: var(--text-secondary);">
                         No attendance records for this date range.
                     </td>
                 </tr>
@@ -170,6 +171,23 @@ $totHrs = round($totMins / 60, 1);
                             <?php endif; ?>
                             <?php if (empty($r->login_selfie_url) && empty($r->logout_selfie_url)): ?>
                                 <span class="text-muted small">—</span>
+                            <?php endif; ?>
+                        </div>
+                    </td>
+                    <td style="padding:0.85rem 1rem; font-size:0.78rem;">
+                        <div class="d-flex flex-column gap-1">
+                            <?php if (!empty($r->login_lat) && !empty($r->login_lng)): ?>
+                                <a href="https://www.google.com/maps?q=<?php echo urlencode($r->login_lat . ',' . $r->login_lng); ?>" target="_blank" class="text-decoration-none text-success" title="Check-in Location">
+                                    <i class="fa-solid fa-location-dot me-1"></i>IN: <?php echo round((float)$r->login_lat, 4) . ', ' . round((float)$r->login_lng, 4); ?>
+                                </a>
+                            <?php endif; ?>
+                            <?php if (!empty($r->logout_lat) && !empty($r->logout_lng)): ?>
+                                <a href="https://www.google.com/maps?q=<?php echo urlencode($r->logout_lat . ',' . $r->logout_lng); ?>" target="_blank" class="text-decoration-none text-warning" title="Check-out Location">
+                                    <i class="fa-solid fa-location-dot me-1"></i>OUT: <?php echo round((float)$r->logout_lat, 4) . ', ' . round((float)$r->logout_lng, 4); ?>
+                                </a>
+                            <?php endif; ?>
+                            <?php if (empty($r->login_lat) && empty($r->logout_lat)): ?>
+                                <span class="text-muted">—</span>
                             <?php endif; ?>
                         </div>
                     </td>

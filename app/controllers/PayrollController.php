@@ -4277,11 +4277,9 @@ class PayrollController extends Controller {
 
 
 
-        // Enforce employee security bounds: standard employee can only view their own payslip
-
-        $role = $_SESSION['user_role'] ?? '';
-
-        if ($role === 'employee' || $role === 'sales_person') {
+        // Enforce employee security bounds: non-HR/finance/admin users can only view their own payslip
+        $role = strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? '')));
+        if (!in_array($role, ['admin', 'hr', 'finance', 'ceo', 'employer'], true)) {
 
             $allowedEmpIds = $this->payrollModel->getEmployeeIdsByUserId($_SESSION['user_id'] ?? 0);
 
