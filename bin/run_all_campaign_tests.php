@@ -36,7 +36,10 @@ $suites = [
     'Phase 11: Global 120s Scheduler & Deliverability' => 'bin/test_global_120s_scheduler_and_deliverability.php',
     'Phase 12: 20k/Day Email Infra Optimization' => 'bin/test_email_infrastructure_optimization.php',
     'Extensions: Next-Gen UI & Architecture' => 'bin/test_modernization_extensions.php',
-    'Regression: Payroll Calculations'   => 'bin/test_payroll_pipeline.php'
+    'Regression: Payroll Calculations'   => 'bin/test_payroll_pipeline.php',
+    'HRMS: Timesheet Rules'              => 'bin/test_timesheets.php',
+    'HRMS: Leave & Attendance Fixes'     => 'bin/test_leave_fixes.php',
+    'HRMS: Projects & Hourly Check-ins'  => 'bin/test_task_checkins.php'
 ];
 
 echo "====================================================================\n";

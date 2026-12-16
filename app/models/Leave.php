@@ -53,12 +53,15 @@ class Leave extends Model {
 
     public function getLeaveRequestsForApprover(int $userId, string $role): array {
         if (in_array($role, ['admin', 'ceo', 'employer', 'hr'], true)) {
+            // Approvers never see (or act on) their own requests.
             $this->query('SELECT lr.*, u.name AS employee_name, e.department, e.job_title
                           FROM leave_requests lr
                           JOIN users u ON lr.user_id = u.user_id
                           LEFT JOIN employees e ON u.user_id = e.user_id
                           WHERE lr.status IN (\'pending_manager\', \'pending_hr\')
+                            AND lr.user_id <> :uid
                           ORDER BY lr.created_at DESC');
+            $this->bind(':uid', $userId);
             return $this->resultSet() ?: [];
         }
 
@@ -150,6 +153,7 @@ class Leave extends Model {
 
     public function deductLeaveBalance(int $userId, string $leaveType, float $days): bool {
         $column = match($leaveType) {
+            // Fixed whitelist: column names below are never user-supplied.
             'Sick Leave'   => 'sick_leave',
             'Casual Leave' => 'casual_leave',
             'Earned Leave' => 'earned_leave',
@@ -186,6 +190,51 @@ class Leave extends Model {
             ];
         }
         return $fallback;
+    }
+
+    /**
+     * Company holidays from the `holidays` table as ['Y-m-d' => name].
+     * Empty when the table is empty/unavailable (callers then fall back to the statutory list).
+     */
+    public function getHolidayMap(): array {
+        try {
+            $this->query('SELECT holiday_date, holiday_name FROM holidays');
+            $map = [];
+            foreach ($this->resultSet() ?: [] as $h) {
+                $map[$h->holiday_date] = $h->holiday_name;
+            }
+            return $map;
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
+    /**
+     * Working days placed on hold when the request was submitted (sum of its 'Pending Hold' ledger rows).
+     * Returns null for legacy requests that have no hold row.
+     */
+    public function getHeldDays(int $requestId): ?float {
+        $this->query('SELECT COUNT(*) AS n, COALESCE(SUM(days), 0) AS total
+                      FROM employee_leave_transactions
+                      WHERE reference_leave_request_id = :rid AND transaction_type = \'Pending Hold\'');
+        $this->bind(':rid', $requestId);
+        $row = $this->single();
+        return ($row && (int) $row->n > 0) ? (float) $row->total : null;
+    }
+
+    /**
+     * Available days per leave type from the detailed ledger (the same numbers the dashboard shows),
+     * shaped for LeaveService::checkLeaveBalance().
+     */
+    public function getAvailableBalances(int $userId, int $year = 2026): object {
+        $map = ['Sick Leave' => 'sick_leave', 'Casual Leave' => 'casual_leave', 'Earned Leave' => 'earned_leave', 'Comp-Off' => 'comp_off'];
+        $out = (object) ['sick_leave' => 0.0, 'casual_leave' => 0.0, 'earned_leave' => 0.0, 'comp_off' => 0.0];
+        foreach ($this->getDetailedLeaveBalances($userId, $year) as $b) {
+            if (isset($map[$b->leave_type_name])) {
+                $out->{$map[$b->leave_type_name]} = max(0.0, (float) $b->available_days);
+            }
+        }
+        return $out;
     }
 
     public function getApprovedLeavesForCalendar(): array {

@@ -129,6 +129,7 @@ $earned = number_format((float)($data['balances']->earned_leave ?? 15.00), 1);
                             <option value="Sick Leave">Sick Leave</option>
                             <option value="Casual Leave">Casual Leave</option>
                             <option value="Earned Leave">Earned Leave</option>
+                            <option value="Comp-Off">Comp-Off</option>
                         </select>
                     </div>
 

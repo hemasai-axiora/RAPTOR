@@ -340,7 +340,7 @@ class AttendanceController extends Controller {
                 $r->is_early_logout ? 'Yes' : 'No',
                 $r->geofence_ok === null ? 'N/A' : ($r->geofence_ok ? 'In' : 'Out'),
                 $r->status,
-                $r->approval_status,
+                $r->attendance_status ?? '',
             ]);
         }
         fclose($out);

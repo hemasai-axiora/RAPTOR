@@ -1,0 +1,262 @@
+<?php
+/** My Timesheet — weekly work log with submit-for-approval. */
+require APPROOT . '/views/timesheets/_styles.php';
+
+$tsStatus  = $sheet->status ?? 'draft';
+$tsTotal   = (int) ($sheet->total_minutes ?? 0);
+$tsToday   = date('Y-m-d');
+$tsDefault = ($tsToday >= $week_start && $tsToday <= $week_end) ? $tsToday : $week_start;
+?>
+
+<?php foreach (['success' => 'ok', 'error' => 'danger'] as $tsKey => $tsCls): ?>
+    <?php if (!empty($_SESSION['timesheet_' . $tsKey])): ?>
+        <div class="ts-notice ts-notice-<?php echo $tsCls; ?> alert alert-dismissible fade show" role="alert">
+            <i class="fa-solid <?php echo $tsKey === 'success' ? 'fa-circle-check' : 'fa-circle-exclamation'; ?> me-2"></i>
+            <?php echo htmlspecialchars($_SESSION['timesheet_' . $tsKey]); unset($_SESSION['timesheet_' . $tsKey]); ?>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    <?php endif; ?>
+<?php endforeach; ?>
+
+<div class="row g-4">
+    <div class="col-xl-9">
+        <div class="ts-card">
+            <div class="ts-header">
+                <i class="fa-solid fa-business-time"></i>
+                <h4>My Timesheet</h4>
+                <?php if ($is_reviewer): ?>
+                    <a href="index.php?route=timesheets/approvals" class="btn btn-sm btn-outline-primary ms-auto">
+                        <i class="fa-solid fa-user-check me-1"></i>Team Approvals
+                    </a>
+                <?php endif; ?>
+            </div>
+
+            <!-- Week navigation -->
+            <div class="ts-week-nav">
+                <a class="btn btn-sm btn-outline-secondary" href="index.php?route=timesheets/index&week=<?php echo urlencode($prev_week); ?>">
+                    <i class="fa-solid fa-chevron-left me-1"></i>Previous
+                </a>
+                <div class="text-center">
+                    <div class="ts-week-title">
+                        <?php echo date('M d', strtotime($week_start)); ?> – <?php echo date('M d, Y', strtotime($week_end)); ?>
+                    </div>
+                    <span class="ts-status ts-status-<?php echo htmlspecialchars($tsStatus); ?>"><?php echo htmlspecialchars($tsStatus); ?></span>
+                    <span class="ts-muted ms-2">Total: <strong><?php echo TimesheetService::formatMinutes($tsTotal); ?></strong></span>
+                </div>
+                <div class="d-flex gap-2">
+                    <form method="GET" class="d-flex gap-1">
+                        <input type="hidden" name="route" value="timesheets/index">
+                        <input type="date" name="week" class="form-control form-control-sm" value="<?php echo htmlspecialchars($week_start); ?>" aria-label="Jump to week">
+                        <button class="btn btn-sm btn-outline-secondary" type="submit" title="Go"><i class="fa-solid fa-arrow-right"></i></button>
+                    </form>
+                    <?php if (!$is_future_week): ?>
+                    <a class="btn btn-sm btn-outline-secondary" href="index.php?route=timesheets/index&week=<?php echo urlencode($next_week); ?>">
+                        Next<i class="fa-solid fa-chevron-right ms-1"></i>
+                    </a>
+                    <?php endif; ?>
+                </div>
+            </div>
+
+            <?php if ($is_future_week): ?>
+                <div class="ts-notice ts-notice-info"><i class="fa-solid fa-circle-info me-2"></i>This week hasn't started yet — you can log work once it begins.</div>
+            <?php elseif ($tsStatus === 'rejected'): ?>
+                <div class="ts-notice ts-notice-danger">
+                    <i class="fa-solid fa-rotate-left me-2"></i><strong>Sent back by <?php echo htmlspecialchars($sheet->approver_name ?? 'your manager'); ?>:</strong>
+                    <?php echo htmlspecialchars($sheet->manager_comments ?? ''); ?> — update your entries and submit again.
+                </div>
+            <?php elseif ($tsStatus === 'submitted'): ?>
+                <div class="ts-notice ts-notice-info"><i class="fa-solid fa-hourglass-half me-2"></i>Submitted on <?php echo date('M d, h:i A', strtotime($sheet->submitted_at)); ?> — waiting for manager approval. Entries are locked.</div>
+            <?php elseif ($tsStatus === 'approved'): ?>
+                <div class="ts-notice ts-notice-ok"><i class="fa-solid fa-circle-check me-2"></i>Approved by <?php echo htmlspecialchars($sheet->approver_name ?? 'manager'); ?> on <?php echo date('M d, Y', strtotime($sheet->reviewed_at)); ?>.<?php if (!empty($sheet->manager_comments)): ?> “<?php echo htmlspecialchars($sheet->manager_comments); ?>”<?php endif; ?></div>
+            <?php endif; ?>
+
+            <?php require APPROOT . '/views/timesheets/_week_summary.php'; ?>
+
+            <!-- Add / edit entry -->
+            <?php if ($editable && !$is_future_week): ?>
+            <form method="POST" action="index.php?route=timesheets/saveEntry" id="ts-entry-form" class="row g-2 align-items-end mb-4">
+                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
+                <input type="hidden" name="week_start" value="<?php echo htmlspecialchars($week_start); ?>">
+                <input type="hidden" name="entry_id" id="ts-entry-id" value="">
+                <div class="col-6 col-md-2">
+                    <label class="ts-label" for="ts-date">Date</label>
+                    <input type="date" class="form-control form-control-sm" id="ts-date" name="work_date" required
+                           min="<?php echo htmlspecialchars($week_start); ?>" max="<?php echo htmlspecialchars(min($week_end, $tsToday)); ?>"
+                           value="<?php echo htmlspecialchars($tsDefault); ?>">
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="ts-label" for="ts-project">Project / Client</label>
+                    <input type="text" class="form-control form-control-sm" id="ts-project" name="project" maxlength="150" required list="ts-project-list" placeholder="e.g. Raptor CRM">
+                </div>
+                <div class="col-12 col-md-3">
+                    <label class="ts-label" for="ts-task">Task</label>
+                    <input type="text" class="form-control form-control-sm" id="ts-task" name="task" maxlength="200" required placeholder="What did you work on?">
+                </div>
+                <div class="col-6 col-md-1">
+                    <label class="ts-label" for="ts-duration">Time</label>
+                    <input type="text" class="form-control form-control-sm" id="ts-duration" name="duration" required placeholder="2:30" title="Use 2:30, 2.5, or 2h 30m">
+                </div>
+                <div class="col-6 col-md-1 d-flex align-items-center">
+                    <div class="form-check mt-3">
+                        <input class="form-check-input" type="checkbox" id="ts-billable" name="billable" value="1">
+                        <label class="form-check-label ts-muted" for="ts-billable">Billable</label>
+                    </div>
+                </div>
+                <div class="col-12 col-md-3 d-flex gap-2">
+                    <button type="submit" class="btn btn-sm btn-primary flex-grow-1" id="ts-save-btn"><i class="fa-solid fa-plus me-1"></i>Add Entry</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="ts-cancel-edit">Cancel</button>
+                </div>
+                <div class="col-12">
+                    <label class="ts-label" for="ts-desc">Work details (optional)</label>
+                    <textarea class="form-control form-control-sm" id="ts-desc" name="description" rows="2" maxlength="2000" placeholder="Outcome, ticket numbers, meetings attended…"></textarea>
+                </div>
+                <datalist id="ts-project-list">
+                    <?php foreach (array_unique(array_map(fn($e) => $e->project, $entries)) as $tsP): ?>
+                        <option value="<?php echo htmlspecialchars($tsP); ?>">
+                    <?php endforeach; ?>
+                </datalist>
+            </form>
+            <?php endif; ?>
+
+            <!-- Entries table -->
+            <div class="table-responsive">
+                <table class="table ts-table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Date</th><th>Project</th><th>Task &amp; Details</th><th>Billable</th><th class="text-end">Time</th>
+                            <?php if ($editable): ?><th class="text-end">Actions</th><?php endif; ?>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    <?php if (empty($entries)): ?>
+                        <tr><td colspan="<?php echo $editable ? 6 : 5; ?>" class="ts-empty">
+                            <i class="fa-regular fa-clock fa-2x d-block mb-2"></i>No work logged for this week yet.
+                        </td></tr>
+                    <?php else: ?>
+                        <?php foreach ($entries as $tsE): ?>
+                        <tr>
+                            <td class="text-nowrap"><?php echo date('D, M d', strtotime($tsE->work_date)); ?></td>
+                            <td><?php echo htmlspecialchars($tsE->project); ?></td>
+                            <td>
+                                <div class="fw-semibold"><?php echo htmlspecialchars($tsE->task); ?><?php if (!empty($tsE->is_auto)): ?> <span class="ts-tag ts-tag-leave" title="Written automatically from hourly task updates"><i class="fa-solid fa-robot me-1"></i>From updates</span><?php endif; ?></div>
+                                <?php if (!empty($tsE->description)): ?><div class="ts-desc"><?php echo htmlspecialchars($tsE->description); ?></div><?php endif; ?>
+                            </td>
+                            <td><?php echo $tsE->billable ? '<i class="fa-solid fa-check text-success"></i>' : '<span class="ts-muted">—</span>'; ?></td>
+                            <td class="text-end fw-bold text-nowrap"><?php echo TimesheetService::formatMinutes((int) $tsE->minutes); ?></td>
+                            <?php if ($editable): ?>
+                            <td class="text-end text-nowrap">
+                                <button type="button" class="btn btn-sm btn-outline-primary ts-edit-btn"
+                                        data-id="<?php echo (int) $tsE->entry_id; ?>"
+                                        data-date="<?php echo htmlspecialchars($tsE->work_date); ?>"
+                                        data-project="<?php echo htmlspecialchars($tsE->project); ?>"
+                                        data-task="<?php echo htmlspecialchars($tsE->task); ?>"
+                                        data-desc="<?php echo htmlspecialchars($tsE->description ?? ''); ?>"
+                                        data-duration="<?php echo intdiv((int) $tsE->minutes, 60) . ':' . str_pad((string) ((int) $tsE->minutes % 60), 2, '0', STR_PAD_LEFT); ?>"
+                                        data-billable="<?php echo (int) $tsE->billable; ?>" title="Edit">
+                                    <i class="fa-solid fa-pen"></i>
+                                </button>
+                                <form method="POST" action="index.php?route=timesheets/deleteEntry/<?php echo (int) $tsE->entry_id; ?>" class="d-inline" onsubmit="return confirm('Delete this entry?');">
+                                    <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
+                                    <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete"><i class="fa-solid fa-trash"></i></button>
+                                </form>
+                            </td>
+                            <?php endif; ?>
+                        </tr>
+                        <?php endforeach; ?>
+                        <tr class="ts-total-row">
+                            <td colspan="4">Week total</td>
+                            <td class="text-end"><?php echo TimesheetService::formatMinutes($tsTotal); ?></td>
+                            <?php if ($editable): ?><td></td><?php endif; ?>
+                        </tr>
+                    <?php endif; ?>
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Submit -->
+            <?php if ($editable && !empty($entries) && $sheet): ?>
+            <form method="POST" action="index.php?route=timesheets/submit/<?php echo (int) $sheet->timesheet_id; ?>" class="mt-4 row g-2 align-items-end"
+                  onsubmit="return confirm('Submit this week for approval? Entries will be locked until your manager reviews them.');">
+                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
+                <div class="col-md-9">
+                    <label class="ts-label" for="ts-notes">Note to manager (optional)</label>
+                    <input type="text" class="form-control form-control-sm" id="ts-notes" name="employee_notes" maxlength="1000" value="<?php echo htmlspecialchars($sheet->employee_notes ?? ''); ?>">
+                </div>
+                <div class="col-md-3">
+                    <button type="submit" class="btn btn-success w-100"><i class="fa-solid fa-paper-plane me-1"></i><?php echo $tsStatus === 'rejected' ? 'Re-submit' : 'Submit for Approval'; ?></button>
+                </div>
+            </form>
+            <?php endif; ?>
+        </div>
+    </div>
+
+    <!-- Sidebar: history + recent weeks -->
+    <div class="col-xl-3">
+        <div class="ts-card mb-4">
+            <h6 class="fw-bold mb-3"><i class="fa-solid fa-clock-rotate-left me-2 text-primary"></i>Approval History</h6>
+            <?php if (empty($history)): ?>
+                <div class="ts-muted">No activity for this week yet.</div>
+            <?php else: ?>
+                <ul class="ts-history">
+                    <?php foreach ($history as $tsH): ?>
+                        <li class="ts-h-<?php echo htmlspecialchars($tsH->action); ?>">
+                            <strong><?php echo htmlspecialchars(ucfirst($tsH->action)); ?></strong> by <?php echo htmlspecialchars($tsH->actor_name); ?>
+                            <div class="ts-muted"><?php echo date('M d, h:i A', strtotime($tsH->created_at)); ?></div>
+                            <?php if (!empty($tsH->comments)): ?><div class="ts-desc">“<?php echo htmlspecialchars($tsH->comments); ?>”</div><?php endif; ?>
+                        </li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php endif; ?>
+        </div>
+        <div class="ts-card ts-recent">
+            <h6 class="fw-bold mb-3"><i class="fa-solid fa-calendar-week me-2 text-primary"></i>Recent Weeks</h6>
+            <?php if (empty($recent)): ?>
+                <div class="ts-muted">No timesheets yet.</div>
+            <?php else: ?>
+                <?php foreach ($recent as $tsR): ?>
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <a href="index.php?route=timesheets/index&week=<?php echo urlencode($tsR->week_start); ?>">
+                            <?php echo date('M d', strtotime($tsR->week_start)); ?> – <?php echo date('M d', strtotime($tsR->week_end)); ?>
+                            <div class="ts-muted"><?php echo TimesheetService::formatMinutes((int) $tsR->total_minutes); ?></div>
+                        </a>
+                        <span class="ts-status ts-status-<?php echo htmlspecialchars($tsR->status); ?>"><?php echo htmlspecialchars($tsR->status); ?></span>
+                    </div>
+                <?php endforeach; ?>
+            <?php endif; ?>
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var form = document.getElementById('ts-entry-form');
+    if (!form) { return; }
+    var idField = document.getElementById('ts-entry-id');
+    var saveBtn = document.getElementById('ts-save-btn');
+    var cancelBtn = document.getElementById('ts-cancel-edit');
+    var defaults = { date: document.getElementById('ts-date').value };
+
+    document.querySelectorAll('.ts-edit-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            idField.value = btn.dataset.id;
+            document.getElementById('ts-date').value = btn.dataset.date;
+            document.getElementById('ts-project').value = btn.dataset.project;
+            document.getElementById('ts-task').value = btn.dataset.task;
+            document.getElementById('ts-desc').value = btn.dataset.desc;
+            document.getElementById('ts-duration').value = btn.dataset.duration;
+            document.getElementById('ts-billable').checked = btn.dataset.billable === '1';
+            saveBtn.innerHTML = '<i class="fa-solid fa-floppy-disk me-1"></i>Save Changes';
+            cancelBtn.classList.remove('d-none');
+            form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+    });
+
+    cancelBtn.addEventListener('click', function () {
+        form.reset();
+        idField.value = '';
+        document.getElementById('ts-date').value = defaults.date;
+        saveBtn.innerHTML = '<i class="fa-solid fa-plus me-1"></i>Add Entry';
+        cancelBtn.classList.add('d-none');
+    });
+});
+</script>

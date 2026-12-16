@@ -1416,6 +1416,16 @@
                                 <i class="fa-solid fa-calendar-day"></i><span>My Leaves</span>
                             </a>
                         </li>
+                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'timesheets') ? 'active' : ''; ?>">
+                            <a href="index.php?route=timesheets/index">
+                                <i class="fa-solid fa-business-time"></i><span>My Timesheet</span>
+                            </a>
+                        </li>
+                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'checkins') ? 'active' : ''; ?>">
+                            <a href="index.php?route=checkins/index">
+                                <i class="fa-solid fa-list-check"></i><span>My Tasks &amp; Updates</span>
+                            </a>
+                        </li>
                         <?php endif; ?>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'followups') ? 'active' : ''; ?>">
                             <a href="index.php?route=followups/index">
@@ -1601,6 +1611,13 @@
                             </a>
                         </li>
                         <?php endif; ?>
+                        <?php if (in_array($role, ['admin', 'ceo', 'employer', 'hr', 'manager', 'team_leader'], true)): ?>
+                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'timesheet_approvals') ? 'active' : ''; ?>">
+                            <a href="index.php?route=timesheets/approvals">
+                                <i class="fa-solid fa-user-clock"></i><span>Timesheet Approvals</span>
+                            </a>
+                        </li>
+                        <?php endif; ?>
                         <?php if (Policy::canApproveDataEdit() || Policy::canRequestDataEdit()): ?>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'edit_requests') ? 'active' : ''; ?>">
                             <a href="index.php?route=editrequests/index">
@@ -1741,6 +1758,16 @@
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'monitoring_dashboard') ? 'active' : ''; ?>">
                             <a href="index.php?route=dashboard/monitoring">
                                 <i class="fa-solid fa-tower-observation"></i><span>Command Center</span>
+                            </a>
+                        </li>
+                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'task_dashboard') ? 'active' : ''; ?>">
+                            <a href="index.php?route=projects/dashboard">
+                                <i class="fa-solid fa-chart-pie"></i><span>Task Dashboard</span>
+                            </a>
+                        </li>
+                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'projects') ? 'active' : ''; ?>">
+                            <a href="index.php?route=projects/index">
+                                <i class="fa-solid fa-diagram-project"></i><span>Projects</span>
                             </a>
                         </li>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'attendance_approvals') ? 'active' : ''; ?>">
@@ -2912,5 +2939,11 @@
         }
     })();
     </script>
+    <?php
+    // Hourly task check-in prompt (staff only; admin/CEO are exempt from attendance and check-ins).
+    if (!empty($_SESSION['user_id']) && !in_array($_SESSION['user_role'] ?? '', ['admin', 'ceo'], true)) {
+        require APPROOT . '/views/checkins/_prompt.php';
+    }
+    ?>
 </body>
 </html>

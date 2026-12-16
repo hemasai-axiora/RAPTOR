@@ -45,7 +45,8 @@
                 <?php else: ?>
                     <?php foreach ($data['pending'] as $i => $req): ?>
                         <?php
-                            $days = $req->half_day ? 0.5 : (int)round((strtotime($req->to_date) - strtotime($req->from_date)) / 86400) + 1;
+                            $days = $req->working_days ?? ($req->half_day ? 0.5 : (int)round((strtotime($req->to_date) - strtotime($req->from_date)) / 86400) + 1);
+                            $days = (float)$days == (int)$days ? (int)$days : (float)$days;
                             $rowBg = ($i % 2 === 0) ? '#ffffff' : '#F8FAFC';
                         ?>
                         <tr style="background:<?php echo $rowBg; ?>; border-bottom: 1px solid #E2E8F0; transition: background 0.15s;"
