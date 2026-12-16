@@ -435,7 +435,6 @@ $(function () {
         } else {
             runCaptureSubmit();
         }
-            });
     });
 
     // --- Break start/end ---
