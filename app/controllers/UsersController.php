@@ -858,28 +858,61 @@ class UsersController extends Controller
         $this->requirePermission('employees', 'delete');
         $sessionRole = strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? $_SESSION['role'] ?? '')));
         if ($sessionRole !== 'admin') {
-            $_SESSION['flash_error'] = 'Access denied. Only administrators can permanently delete employees.';
+            $_SESSION['user_error'] = 'Access denied. Only administrators can permanently delete employees.';
             $this->redirect('index.php?route=users/index');
             return;
         }
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $targetId = (int)$id;
             if ($targetId <= 0) {
-                $_SESSION['flash_error'] = 'Invalid employee ID.';
+                $_SESSION['user_error'] = 'Invalid employee ID.';
                 $this->redirect('index.php?route=users/index');
                 return;
             }
             if ($targetId === (int)($_SESSION['user_id'] ?? 0)) {
-                $_SESSION['flash_error'] = 'You cannot delete your own administrator account.';
+                $_SESSION['user_error'] = 'You cannot delete your own administrator account.';
                 $this->redirect('index.php?route=users/index');
                 return;
             }
             $res = $this->userModel->deleteUser($targetId);
             if (!empty($res['success'])) {
                 $this->audit("Permanently deleted employee account ({$res['email']})", 'users', $targetId);
-                $_SESSION['flash_success'] = "Employee '{$res['name']}' has been permanently deleted.";
+                $_SESSION['user_success'] = "Employee '{$res['name']}' has been permanently deleted.";
             } else {
-                $_SESSION['flash_error'] = $res['error'] ?? 'Could not delete employee account.';
+                $_SESSION['user_error'] = $res['error'] ?? 'Could not delete employee account.';
+            }
+        }
+        $this->redirect('index.php?route=users/index');
+    }
+
+    /**
+     * Permanently delete multiple employee accounts (Administrator only).
+     */
+    public function bulkDelete()
+    {
+        $this->requirePermission('employees', 'delete');
+        $sessionRole = strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? $_SESSION['role'] ?? '')));
+        if ($sessionRole !== 'admin') {
+            $_SESSION['user_error'] = 'Access denied. Only administrators can permanently delete employees.';
+            $this->redirect('index.php?route=users/index');
+            return;
+        }
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $rawIds = $_POST['user_ids'] ?? [];
+            if (!is_array($rawIds)) {
+                $rawIds = explode(',', (string)$rawIds);
+            }
+            $currentId = (int)($_SESSION['user_id'] ?? 0);
+            $res = $this->userModel->deleteUsers($rawIds, $currentId);
+
+            if ($res['deleted_count'] > 0) {
+                $this->audit("Bulk permanently deleted {$res['deleted_count']} employee account(s)", 'users', null);
+                $_SESSION['user_success'] = "Permanently deleted {$res['deleted_count']} employee account(s).";
+            }
+            if (!empty($res['errors'])) {
+                $_SESSION['user_error'] = implode(' | ', array_slice($res['errors'], 0, 5));
+            } elseif ($res['deleted_count'] === 0) {
+                $_SESSION['user_error'] = 'No eligible employee accounts were selected for deletion.';
             }
         }
         $this->redirect('index.php?route=users/index');
