@@ -132,63 +132,35 @@ class UsersController extends Controller
 
                 'password' => trim($_POST['password']),
 
-                'status' => trim($_POST['status']),
-
-
+                'status' => trim($_POST['status'] ?? 'active'),
 
                 // New employee fields
-
-                'employee_code' => trim($_POST['employee_code']),
-
-                'phone_number' => trim($_POST['phone_number']),
-
-                'salary' => trim($_POST['salary']),
-
-                'date_of_joining' => trim($_POST['date_of_joining']),
-
-                'date_of_birth' => trim($_POST['date_of_birth']),
-
-                'job_title' => trim($_POST['job_title']),
-
+                'employee_code' => trim($_POST['employee_code'] ?? ''),
+                'phone_number' => trim($_POST['phone_number'] ?? ''),
+                'salary' => trim($_POST['salary'] ?? ''),
+                'date_of_joining' => trim($_POST['date_of_joining'] ?? ''),
+                'date_of_birth' => trim($_POST['date_of_birth'] ?? ''),
+                'job_title' => trim($_POST['job_title'] ?? ''),
                 'department' => trim($_POST['department'] ?? 'Sales'),
-
-                'employment_type' => trim($_POST['employment_type']),
-
-                'work_location' => trim($_POST['work_location']),
-
-                'bio' => trim($_POST['bio']),
-
-                'emergency_contact' => trim($_POST['emergency_contact']),
-
-                'pan_number' => trim($_POST['pan_number']),
-
-                'aadhaar_number' => trim($_POST['aadhaar_number']),
-
-                'uan' => trim($_POST['uan']),
-
+                'employment_type' => trim($_POST['employment_type'] ?? 'Full-time'),
+                'work_location' => trim($_POST['work_location'] ?? 'Office'),
+                'bio' => trim($_POST['bio'] ?? ''),
+                'emergency_contact' => trim($_POST['emergency_contact'] ?? ''),
+                'pan_number' => trim($_POST['pan_number'] ?? ''),
+                'aadhaar_number' => trim($_POST['aadhaar_number'] ?? ''),
+                'uan' => trim($_POST['uan'] ?? ''),
                 'pf_applicable' => isset($_POST['pf_applicable']) ? 1 : 0,
-
-                'esic_number' => trim($_POST['esic_number']),
-
-                'pay_grade' => trim($_POST['pay_grade']),
-
+                'esic_number' => trim($_POST['esic_number'] ?? ''),
+                'pay_grade' => trim($_POST['pay_grade'] ?? ''),
                 'force_password_reset' => isset($_POST['force_password_reset']) ? 1 : 0,
 
-
-
                 // Bank details
-
-                'account_holder_name' => trim($_POST['account_holder_name']),
-
-                'bank_name' => trim($_POST['bank_name']),
-
-                'account_number' => trim($_POST['account_number']),
-
-                'ifsc_code' => trim($_POST['ifsc_code']),
-
-                'branch_name' => trim($_POST['branch_name']),
-
-                'account_type' => trim($_POST['account_type'])
+                'account_holder_name' => trim($_POST['account_holder_name'] ?? ''),
+                'bank_name' => trim($_POST['bank_name'] ?? ''),
+                'account_number' => trim($_POST['account_number'] ?? ''),
+                'ifsc_code' => trim($_POST['ifsc_code'] ?? ''),
+                'branch_name' => trim($_POST['branch_name'] ?? ''),
+                'account_type' => trim($_POST['account_type'] ?? 'Savings')
 
             ];
 
@@ -492,55 +464,31 @@ class UsersController extends Controller
 
                 'employee_code' => trim($_POST['employee_code']),
 
-                'phone_number' => trim($_POST['phone_number']),
-
-                'salary' => trim($_POST['salary']),
-
-                'date_of_joining' => trim($_POST['date_of_joining']),
-
-                'date_of_birth' => trim($_POST['date_of_birth']),
-
-                'job_title' => trim($_POST['job_title']),
-
+                'phone_number' => trim($_POST['phone_number'] ?? ''),
+                'salary' => trim($_POST['salary'] ?? ''),
+                'date_of_joining' => trim($_POST['date_of_joining'] ?? ''),
+                'date_of_birth' => trim($_POST['date_of_birth'] ?? ''),
+                'job_title' => trim($_POST['job_title'] ?? ''),
                 'department' => trim($_POST['department'] ?? 'Sales'),
-
-                'employment_type' => trim($_POST['employment_type']),
-
-                'work_location' => trim($_POST['work_location']),
-
-                'bio' => trim($_POST['bio']),
-
-                'emergency_contact' => trim($_POST['emergency_contact']),
-
-                'pan_number' => trim($_POST['pan_number']),
-
-                'aadhaar_number' => trim($_POST['aadhaar_number']),
-
-                'uan' => trim($_POST['uan']),
-
+                'employment_type' => trim($_POST['employment_type'] ?? 'Full-time'),
+                'work_location' => trim($_POST['work_location'] ?? 'Office'),
+                'bio' => trim($_POST['bio'] ?? ''),
+                'emergency_contact' => trim($_POST['emergency_contact'] ?? ''),
+                'pan_number' => trim($_POST['pan_number'] ?? ''),
+                'aadhaar_number' => trim($_POST['aadhaar_number'] ?? ''),
+                'uan' => trim($_POST['uan'] ?? ''),
                 'pf_applicable' => isset($_POST['pf_applicable']) ? 1 : 0,
-
-                'esic_number' => trim($_POST['esic_number']),
-
-                'pay_grade' => trim($_POST['pay_grade']),
-
+                'esic_number' => trim($_POST['esic_number'] ?? ''),
+                'pay_grade' => trim($_POST['pay_grade'] ?? ''),
                 'force_password_reset' => isset($_POST['force_password_reset']) ? 1 : 0,
 
-
-
                 // Bank details
-
-                'account_holder_name' => trim($_POST['account_holder_name']),
-
-                'bank_name' => trim($_POST['bank_name']),
-
-                'account_number' => trim($_POST['account_number']),
-
-                'ifsc_code' => trim($_POST['ifsc_code']),
-
-                'branch_name' => trim($_POST['branch_name']),
-
-                'account_type' => trim($_POST['account_type'])
+                'account_holder_name' => trim($_POST['account_holder_name'] ?? ''),
+                'bank_name' => trim($_POST['bank_name'] ?? ''),
+                'account_number' => trim($_POST['account_number'] ?? ''),
+                'ifsc_code' => trim($_POST['ifsc_code'] ?? ''),
+                'branch_name' => trim($_POST['branch_name'] ?? ''),
+                'account_type' => trim($_POST['account_type'] ?? 'Savings')
 
             ];
 
