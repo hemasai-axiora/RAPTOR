@@ -222,12 +222,12 @@ class CampaignBroadcast extends Model
             $clicked = $rawClicked;
         }
 
-        if ($explicitDeliv > 0) {
+        if ($explicitDeliv > 0 && $opened <= $explicitDeliv) {
             $delivered = ($sent > 0) ? min($sent, $explicitDeliv) : $explicitDeliv;
             $row->delivery_source = 'webhook_confirmed';
         } elseif ($sent > 0) {
-            $delivered = max(0, $sent - $bounced);
-            $row->delivery_source = 'smtp_accepted';
+            $delivered = max($explicitDeliv, max(0, $sent - $bounced));
+            $row->delivery_source = ($explicitDeliv > 0) ? 'mixed_confirmed_and_smtp' : 'smtp_accepted';
         } else {
             $delivered = 0;
             $row->delivery_source = 'none';
@@ -238,7 +238,7 @@ class CampaignBroadcast extends Model
             $clicked = min($sent, $clicked);
         }
 
-        $rateBase = ($delivered > 0) ? $delivered : $sent;
+        $rateBase = ($delivered > 0 && $opened <= $delivered) ? $delivered : (($sent > 0) ? max(0, $sent - $bounced) : $delivered);
         $openRate = ($rateBase > 0) ? min(100.0, round(($opened / $rateBase) * 100, 1)) : 0.0;
         $clickRate = ($rateBase > 0) ? min(100.0, round(($clicked / $rateBase) * 100, 1)) : 0.0;
         $ctorRate = ($opened > 0) ? min(100.0, round(($clicked / $opened) * 100, 1)) : 0.0;
@@ -495,18 +495,42 @@ class CampaignBroadcast extends Model
         $hasPdfName = $this->hasCampaignColumn('pdf_attachment_name');
         $hasVideoUrl = $this->hasCampaignColumn('video_url');
         $hasVideoTitle = $this->hasCampaignColumn('video_title');
+        $hasAttJson = $this->hasCampaignColumn('attachments_json');
+        $hasVidJson = $this->hasCampaignColumn('video_links_json');
 
-        $pdfPath = class_exists('CampaignTemplate')
-            ? CampaignTemplate::sanitizeAttachmentRelPath($data['pdf_attachment_path'] ?? null)
-            : null;
-        $pdfName = ($pdfPath !== null)
-            ? (trim((string)($data['pdf_attachment_name'] ?? '')) ?: basename($pdfPath))
-            : null;
-        $videoUrl = trim((string)($data['video_url'] ?? '')) ?: null;
-        if ($videoUrl !== null && !preg_match('/^(https?:\/\/|public\/uploads\/campaign_attachments\/)/i', $videoUrl)) {
-            $videoUrl = null;
+        if (class_exists('CampaignTemplate')) {
+            $normAtt = CampaignTemplate::normalizeAttachmentsList(
+                $data['attachments_json'] ?? null,
+                $data['pdf_attachment_path'] ?? null,
+                $data['pdf_attachment_name'] ?? null
+            );
+            $pdfPath = $normAtt[0]['path'] ?? null;
+            $pdfName = $normAtt[0]['name'] ?? null;
+            $attachmentsJson = !empty($normAtt)
+                ? json_encode($normAtt, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+                : null;
+
+            $normVid = CampaignTemplate::normalizeVideoLinksList(
+                $data['video_links_json'] ?? null,
+                $data['video_url'] ?? null,
+                $data['video_title'] ?? null
+            );
+            $videoUrl = $normVid[0]['url'] ?? null;
+            $videoTitle = $normVid[0]['title'] ?? null;
+            $videoLinksJson = !empty($normVid)
+                ? json_encode($normVid, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+                : null;
+        } else {
+            $pdfPath = null;
+            $pdfName = null;
+            $attachmentsJson = null;
+            $videoUrl = trim((string)($data['video_url'] ?? '')) ?: null;
+            if ($videoUrl !== null && !preg_match('/^(https?:\/\/|public\/uploads\/campaign_attachments\/)/i', $videoUrl)) {
+                $videoUrl = null;
+            }
+            $videoTitle = trim((string)($data['video_title'] ?? '')) ?: null;
+            $videoLinksJson = null;
         }
-        $videoTitle = trim((string)($data['video_title'] ?? '')) ?: null;
 
         $trackOpensVal = array_key_exists('track_opens', $data)
             ? (!empty($data['track_opens']) ? 1 : 0)
@@ -599,6 +623,12 @@ class CampaignBroadcast extends Model
             if ($hasVideoTitle) {
                 $sql .= ', video_title = :vid_title';
             }
+            if ($hasAttJson) {
+                $sql .= ', attachments_json = :att_json';
+            }
+            if ($hasVidJson) {
+                $sql .= ', video_links_json = :vid_json';
+            }
             $sql .= ', updated_at = CURRENT_TIMESTAMP WHERE campaign_id = :id';
 
             $this->query($sql);
@@ -663,6 +693,12 @@ class CampaignBroadcast extends Model
             }
             if ($hasVideoTitle) {
                 $this->bind(':vid_title', $videoTitle);
+            }
+            if ($hasAttJson) {
+                $this->bind(':att_json', $attachmentsJson);
+            }
+            if ($hasVidJson) {
+                $this->bind(':vid_json', $videoLinksJson);
             }
             $this->bind(':id', $campaignId);
             $this->execute();
@@ -745,6 +781,14 @@ class CampaignBroadcast extends Model
             $insCols .= ', video_title';
             $insVals .= ', :vid_title';
         }
+        if ($hasAttJson) {
+            $insCols .= ', attachments_json';
+            $insVals .= ', :att_json';
+        }
+        if ($hasVidJson) {
+            $insCols .= ', video_links_json';
+            $insVals .= ', :vid_json';
+        }
 
         $insCols .= ', status, created_by';
         $insVals .= ', "draft", :uid';
@@ -813,17 +857,114 @@ class CampaignBroadcast extends Model
         if ($hasVideoTitle) {
             $this->bind(':vid_title', $videoTitle);
         }
+        if ($hasAttJson) {
+            $this->bind(':att_json', $attachmentsJson);
+        }
+        if ($hasVidJson) {
+            $this->bind(':vid_json', $videoLinksJson);
+        }
         $this->bind(':uid', $userId);
         $this->execute();
 
         return (int)$this->lastInsertId();
     }
 
+    private function campaignTableExists(PDO $db, string $table): bool
+    {
+        try {
+            $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+            if ($driver === 'sqlite') {
+                $st = $db->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = :tbl");
+                $st->execute([':tbl' => $table]);
+                return (bool)$st->fetchColumn();
+            }
+            $st = $db->prepare('SHOW TABLES LIKE :tbl');
+            $st->execute([':tbl' => $table]);
+            return (bool)$st->fetchColumn();
+        } catch (Throwable $e) {
+            return false;
+        }
+    }
+
     public function deleteCampaign(int $campaignId): bool
     {
-        $this->query('DELETE FROM campaigns_broadcast WHERE campaign_id = :id AND status IN ("draft", "cancelled")');
-        $this->bind(':id', $campaignId);
-        return $this->execute();
+        if ($campaignId <= 0) {
+            return false;
+        }
+
+        $db = Database::getInstance()->getConnection();
+        $st = $db->prepare('SELECT campaign_id, status FROM campaigns_broadcast WHERE campaign_id = :id LIMIT 1');
+        $st->execute([':id' => $campaignId]);
+        $row = $st->fetch(PDO::FETCH_OBJ);
+        if (!$row) {
+            return false;
+        }
+
+        $deletableStatuses = ['draft', 'cancelled', 'completed', 'failed'];
+        if (!in_array((string)$row->status, $deletableStatuses, true)) {
+            return false;
+        }
+
+        // Extra safeguard: never delete a campaign that still has active queue items
+        if ($this->campaignTableExists($db, 'campaign_email_queue')) {
+            $qSt = $db->prepare('SELECT COUNT(*) FROM campaign_email_queue WHERE campaign_id = :id AND status IN ("pending", "processing")');
+            $qSt->execute([':id' => $campaignId]);
+            if ((int)$qSt->fetchColumn() > 0) {
+                return false;
+            }
+        }
+
+        $startedTx = !$db->inTransaction();
+        if ($startedTx) {
+            $db->beginTransaction();
+        }
+
+        try {
+            // Preserve suppression history while detaching deleted source campaign FK
+            if ($this->campaignTableExists($db, 'campaign_suppressions')) {
+                $db->prepare('UPDATE campaign_suppressions SET source_campaign_id = NULL WHERE source_campaign_id = :id')
+                    ->execute([':id' => $campaignId]);
+            }
+
+            // Preserve webhook/audit logs while detaching campaign reference if present
+            foreach (['ses_event_logs', 'ses_webhook_events', 'campaign_audit_log'] as $logTable) {
+                if ($this->campaignTableExists($db, $logTable)) {
+                    $db->prepare("UPDATE {$logTable} SET campaign_id = NULL WHERE campaign_id = :id")
+                        ->execute([':id' => $campaignId]);
+                }
+            }
+
+            $childTables = [
+                'campaign_email_events',
+                'campaign_email_queue',
+                'campaign_recipients',
+                'campaign_alerts',
+                'campaign_recipient_cancellations',
+                'campaign_recipient_retries',
+                'marketing_campaign_snapshots',
+                'marketing_preflight_runs',
+            ];
+            foreach ($childTables as $childTable) {
+                if ($this->campaignTableExists($db, $childTable)) {
+                    $db->prepare("DELETE FROM {$childTable} WHERE campaign_id = :id")
+                        ->execute([':id' => $campaignId]);
+                }
+            }
+
+            $del = $db->prepare('DELETE FROM campaigns_broadcast WHERE campaign_id = :id AND status IN ("draft", "cancelled", "completed", "failed")');
+            $del->execute([':id' => $campaignId]);
+            $deleted = $del->rowCount() > 0;
+
+            if ($startedTx && $db->inTransaction()) {
+                $db->commit();
+            }
+            return $deleted;
+        } catch (Throwable $e) {
+            if ($startedTx && $db->inTransaction()) {
+                $db->rollBack();
+            }
+            return false;
+        }
     }
 
     /**

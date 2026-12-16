@@ -54,10 +54,11 @@ class EmailService
             'username'        => $getEnvOrDb('mail.username', 'SMTP_USER', ''),
             'password'        => $getEnvOrDb('mail.password', 'SMTP_PASS', ''),
             'encryption'      => strtolower($getEnvOrDb('mail.encryption', 'SMTP_ENCRYPTION', 'tls')), // 'tls', 'ssl', 'none'
-            'from_address'    => $getEnvOrDb('mail.from_address', 'SMTP_FROM_EMAIL', 'accounts@axioraglobalsolutions.com'),
-            'from_name'       => $getEnvOrDb('mail.from_name', 'SMTP_FROM_NAME', 'Axiora Global Solutions'),
-            'auto_send'       => (string)$getEnvOrDb('mail.auto_send_on_generation', 'MAIL_AUTO_SEND', '1'),
-            'timeout'         => 15
+            'from_address'          => $getEnvOrDb('mail.from_address', 'SMTP_FROM_EMAIL', 'accounts@axioraglobalsolutions.com'),
+            'from_name'             => $getEnvOrDb('mail.from_name', 'SMTP_FROM_NAME', 'Axiora Global Solutions'),
+            'ses_configuration_set' => $getEnvOrDb('mail.ses_configuration_set', 'SES_TX_CONFIGURATION_SET', 'transactional-emails'),
+            'auto_send'             => (string)$getEnvOrDb('mail.auto_send_on_generation', 'MAIL_AUTO_SEND', '1'),
+            'timeout'               => 15
         ];
     }
 
@@ -156,7 +157,20 @@ class EmailService
 
         $config = $customConfig ?? self::getConfig();
         $driver = strtolower($config['driver'] ?? 'smtp');
-        $isMarketing = !empty($config['is_marketing']) || in_array($driver, ['ses', 'aws_ses', 'amazon_ses'], true) || (!empty($config['host']) && str_contains($config['host'], 'email-smtp.'));
+        $isMarketing = !empty($config['is_marketing']) || in_array($driver, ['ses', 'aws_ses', 'amazon_ses'], true) || (!empty($config['host']) && str_contains($config['host'], 'email-smtp.') && !empty($customConfig['is_marketing']));
+
+        if (!$isMarketing && !empty($config['host']) && str_contains(strtolower((string)$config['host']), 'email-smtp.')) {
+            $txConfigSet = trim((string)($config['ses_configuration_set'] ?? 'transactional-emails'));
+            if ($txConfigSet !== '') {
+                $config['custom_headers'] = is_array($config['custom_headers'] ?? null) ? $config['custom_headers'] : [];
+                if (empty($config['custom_headers']['X-SES-CONFIGURATION-SET'])) {
+                    $config['custom_headers']['X-SES-CONFIGURATION-SET'] = $txConfigSet;
+                }
+                if (empty($config['custom_headers']['X-SES-MESSAGE-TAGS'])) {
+                    $config['custom_headers']['X-SES-MESSAGE-TAGS'] = 'category=transactional';
+                }
+            }
+        }
 
         if (in_array($driver, ['smtp', 'ses', 'aws_ses', 'amazon_ses'], true) && !empty($config['host'])) {
             try {
@@ -401,10 +415,15 @@ class EmailService
 
         @fclose($socket);
 
+        $realMsgId = '';
+        if (preg_match('/250\s+Ok\s+([0-9a-zA-Z._-]+)/i', (string)$dataRes, $m)) {
+            $realMsgId = trim($m[1]);
+        }
+
         return [
             'success'    => true,
             'error'      => null,
-            'message_id' => '<' . md5(uniqid(microtime(), true)) . '@' . $localhost . '>'
+            'message_id' => $realMsgId !== '' ? $realMsgId : ('<' . md5(uniqid(microtime(), true)) . '@' . $localhost . '>')
         ];
     }
 

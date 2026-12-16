@@ -396,9 +396,9 @@ $pdo->exec("DELETE FROM campaign_recipients WHERE campaign_id = 103");
 $pdo->exec("DELETE FROM campaigns_broadcast WHERE campaign_id = 103");
 
 // -----------------------------------------------------------------------------
-// TEST GROUP 6: AUTO-PAUSE CAMPAIGN ON HIGH BOUNCE / COMPLAINT RATE
+// TEST GROUP 6: DELIVERABILITY THRESHOLD NOTIFIES WITHOUT AUTO-PAUSING
 // -----------------------------------------------------------------------------
-echo "\n[GROUP 6] Auto-Pause Safety Tripwire (Bounce > 2% / Complaint > 0.1%):\n";
+echo "\n[GROUP 6] Deliverability Threshold Notify-Only (No Auto-Pause on Bounce > 2%):\n";
 
 // Create campaign with 100 sent and 5 bounces (5% bounce rate, exceeds 2% threshold)
 $pdo->exec("
@@ -410,15 +410,15 @@ $pdo->exec("
 $pdo->exec("INSERT INTO campaign_recipients (recipient_id, campaign_id, email, status) VALUES (401, 104, 'pending.user@example.com', 'queued');");
 $pdo->exec("INSERT INTO campaign_email_queue (queue_id, campaign_id, recipient_id, status) VALUES (401, 104, 401, 'pending');");
 
-// Process batch: auto-pause should trip immediately
+// Process batch: campaign must NOT auto-pause and must continue dispatching
 EmailQueueService::processBatch(1, 0, 'worker_autopause_test');
 
-$pausedCamp = $pdo->query("SELECT status, paused_reason FROM campaigns_broadcast WHERE campaign_id = 104")->fetch(PDO::FETCH_ASSOC);
-assertCondition($pausedCamp['status'] === 'paused', 'Campaign was automatically paused due to high bounce rate (> 2%)');
-assertCondition(!empty($pausedCamp['paused_reason']), 'Recorded auto-pause reason in campaign record');
+$activeCamp = $pdo->query("SELECT status, paused_reason FROM campaigns_broadcast WHERE campaign_id = 104")->fetch(PDO::FETCH_ASSOC);
+assertCondition($activeCamp['status'] !== 'paused', 'Campaign was NOT automatically paused on high bounce rate (> 2%)');
+assertCondition(empty($activeCamp['paused_reason']), 'No auto-pause reason recorded in campaign record');
 
-$qPaused = $pdo->query("SELECT status FROM campaign_email_queue WHERE queue_id = 401")->fetch(PDO::FETCH_ASSOC);
-assertCondition($qPaused['status'] === 'pending', 'Pending item was unlocked and left unsent while campaign is paused');
+$qDispatched = $pdo->query("SELECT status FROM campaign_email_queue WHERE queue_id = 401")->fetch(PDO::FETCH_ASSOC);
+assertCondition($qDispatched['status'] === 'sent', 'Pending item continued dispatching cleanly without auto-pause');
 
 // Clean up
 $pdo->exec("DELETE FROM campaign_email_queue WHERE campaign_id = 104");
