@@ -54,6 +54,50 @@ class Timesheet extends Model {
         return $this->resultSet();
     }
 
+    /** Active tasks assigned to the user for optional selection when logging hours. */
+    public function getUserTasks(int $userId, int $limit = 50): array {
+        try {
+            $this->query("SELECT task_id, title, status
+                          FROM tasks
+                          WHERE assigned_to_user_id = :uid AND status != 'completed'
+                          ORDER BY updated_at DESC, task_id DESC
+                          LIMIT :lim");
+            $this->bind(':uid', $userId);
+            $this->bind(':lim', $limit);
+            return $this->resultSet();
+        } catch (Throwable $e) {
+            return [];
+        }
+    }
+
+    /** Search all logged timesheet entries for a user with optional keyword and YYYY-MM month filter. */
+    public function searchHistory(int $userId, string $q = '', string $month = ''): array {
+        $sql = 'SELECT e.*, t.status AS sheet_status, t.week_start
+                FROM timesheet_entries e
+                JOIN timesheets t ON e.timesheet_id = t.timesheet_id
+                WHERE t.user_id = :uid';
+        if ($month !== '' && preg_match('/^\d{4}-\d{2}$/', $month)) {
+            $sql .= ' AND e.work_date LIKE :month';
+        }
+        if ($q !== '') {
+            $sql .= ' AND (e.description LIKE :q1 OR e.project LIKE :q2 OR e.task LIKE :q3)';
+        }
+        $sql .= ' ORDER BY e.work_date DESC, e.entry_id DESC LIMIT 500';
+
+        $this->query($sql);
+        $this->bind(':uid', $userId);
+        if ($month !== '' && preg_match('/^\d{4}-\d{2}$/', $month)) {
+            $this->bind(':month', $month . '%');
+        }
+        if ($q !== '') {
+            $like = '%' . $q . '%';
+            $this->bind(':q1', $like);
+            $this->bind(':q2', $like);
+            $this->bind(':q3', $like);
+        }
+        return $this->resultSet();
+    }
+
     // ---------------- Entries ----------------
 
     public function getEntries(int $sheetId): array {
