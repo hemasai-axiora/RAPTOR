@@ -232,6 +232,7 @@ if (!function_exists('renderOrgTree')) {
                     <p class="text-secondary small mb-0">Visualize organizational reporting structure. Use controls to zoom, minimize, or maximize view.</p>
                 </div>
                 <div class="d-flex flex-wrap align-items-center gap-2">
+                    <input type="search" id="tree-node-search" class="form-control form-control-sm" placeholder="Search employee..." style="width: 190px;" aria-label="Search employee in tree">
                     <div class="btn-group btn-group-sm me-1" role="group" aria-label="Zoom Controls">
                         <button type="button" class="btn btn-outline-secondary" id="btn-tree-zoom-out" title="Zoom Out"><i class="fa-solid fa-minus"></i></button>
                         <button type="button" class="btn btn-outline-secondary disabled fw-semibold text-primary" id="tree-zoom-val" style="min-width: 50px;">100%</button>
@@ -567,7 +568,8 @@ function territoryOptions($territories, $selected = 0) {
         <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
         <div class="modal-body">
             <div class="mb-3"><label class="form-label text-secondary">Employee *</label>
-                <select name="user_id" required class="form-select bg-dark border-secondary text-white">
+                <input type="search" id="assign-emp-search" class="form-control form-control-sm bg-dark border-secondary text-white mb-1" placeholder="Search employee...">
+                <select name="user_id" id="assign_user_id" required class="form-select bg-dark border-secondary text-white">
                     <option value="">-- Select --</option>
                     <?php foreach ($salespersons as $sp): ?><option value="<?php echo (int)$sp->user_id; ?>"><?php echo htmlspecialchars($sp->name); ?></option><?php endforeach; ?>
                 </select>
@@ -581,7 +583,8 @@ function territoryOptions($territories, $selected = 0) {
                 </select>
             </div>
             <div class="mb-3"><label class="form-label text-secondary">Reporting Manager</label>
-                <select name="reporting_manager_id" class="form-select bg-dark border-secondary text-white"><option value="">—</option><?php leaderOptions($leaders); ?></select>
+                <input type="search" id="assign-mgr-search" class="form-control form-control-sm bg-dark border-secondary text-white mb-1" placeholder="Search manager...">
+                <select name="reporting_manager_id" id="assign_mgr_id" class="form-select bg-dark border-secondary text-white"><option value="">—</option><?php leaderOptions($leaders); ?></select>
             </div>
         </div>
         <div class="modal-footer border-secondary"><button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" style="background: var(--primary); border: none;">Assign</button></div>
@@ -679,6 +682,42 @@ $(function () {
         $('#eh-error-msg').hide();
         
         if (ehModal) ehModal.show();
+    });
+
+    // Reusable live search filter for <select> dropdowns
+    function bindSelectSearch(inputSel, selectSel) {
+        $(document).on('input', inputSel, function () {
+            var q = ($(this).val() || '').toLowerCase().trim();
+            $(selectSel + ' option').each(function () {
+                var val = $(this).val();
+                if (val === '' || val === '0') { $(this).show(); return; }
+                var txt = ($(this).text() || '').toLowerCase();
+                $(this).toggle(q === '' || txt.indexOf(q) !== -1);
+            });
+        });
+    }
+    bindSelectSearch('#eh-manager-search', '#eh_manager_id');
+    bindSelectSearch('#eh-team-search', '#eh_team_id');
+    bindSelectSearch('#assign-emp-search', '#assign_user_id');
+    bindSelectSearch('#assign-mgr-search', '#assign_mgr_id');
+
+    // Hierarchy Tree live employee search + scroll to match
+    $('#tree-node-search').on('input', function () {
+        var q = ($(this).val() || '').toLowerCase().trim();
+        var firstMatch = null;
+        $('.org-tree .org-node-card, .org-tree .draggable-node').each(function () {
+            $(this).css('outline', '');
+            if (q === '') return;
+            var txt = ($(this).text() || '').toLowerCase();
+            if (txt.indexOf(q) !== -1) {
+                $(this).css('outline', '2px solid #2563eb');
+                $(this).parents('ul').show();
+                if (!firstMatch) firstMatch = this;
+            }
+        });
+        if (firstMatch) {
+            firstMatch.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+        }
     });
 
     // Restore active tab from URL hash (e.g. #tab-hierarchy)
@@ -881,6 +920,7 @@ $allTeams = $allTeamsStmt->fetchAll(PDO::FETCH_OBJ);
                     
                     <div class="mb-3">
                         <label class="form-label text-secondary small fw-bold text-uppercase">Reporting Manager</label>
+                        <input type="search" id="eh-manager-search" class="form-control form-control-sm bg-dark text-white border-secondary shadow-none mb-1" placeholder="Search manager..." style="border-radius: 8px;">
                         <select id="eh_manager_id" name="manager_id" class="form-select bg-dark text-white border-secondary shadow-none" style="border-radius: 8px;">
                             <option value="0">— None (Top Level) —</option>
                             <?php foreach ($allUsers as $u): ?>
@@ -892,6 +932,7 @@ $allTeams = $allTeamsStmt->fetchAll(PDO::FETCH_OBJ);
                     
                     <div class="mb-3">
                         <label class="form-label text-secondary small fw-bold text-uppercase">Assign to Team</label>
+                        <input type="search" id="eh-team-search" class="form-control form-control-sm bg-dark text-white border-secondary shadow-none mb-1" placeholder="Search team..." style="border-radius: 8px;">
                         <select id="eh_team_id" name="team_id" class="form-select bg-dark text-white border-secondary shadow-none" style="border-radius: 8px;">
                             <option value="0">— None —</option>
                             <?php foreach ($allTeams as $t): ?>
