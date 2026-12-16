@@ -497,7 +497,7 @@
 
             </div>
 
-            <form action="index.php?route=users/add" method="POST" enctype="multipart/form-data" class="needs-validation-account">
+            <form action="index.php?route=users/add" method="POST" enctype="multipart/form-data" class="needs-validation-account" style="display: flex; flex-direction: column; overflow: hidden; min-height: 0; flex: 1 1 auto;">
 
                 <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
 
