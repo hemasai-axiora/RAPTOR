@@ -874,7 +874,7 @@ class UsersController extends Controller
                 $this->redirect('index.php?route=users/index');
                 return;
             }
-            $res = $this->userModel->deleteUser($targetId);
+            $res = $this->userModel->deleteUser($targetId, (int)($_SESSION['user_id'] ?? 0));
             if (!empty($res['success'])) {
                 $this->audit("Permanently deleted employee account ({$res['email']})", 'users', $targetId);
                 $_SESSION['user_success'] = "Employee '{$res['name']}' has been permanently deleted.";
