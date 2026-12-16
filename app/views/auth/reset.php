@@ -183,12 +183,6 @@
             <div class="logo-sub text-secondary small">Enter OTP and your new password.</div>
         </div>
 
-        <?php if (!empty($_SESSION['forgot_otp'])): ?>
-            <div class="alert alert-info py-2 px-3 small mb-4" style="background: rgba(13, 110, 253, 0.1); border-color: rgba(13, 110, 253, 0.2); color: var(--text-primary);">
-                <i class="fa-solid fa-circle-info me-2"></i>[MOCK OTP] Your code is: <strong><?php echo $_SESSION['forgot_otp']; ?></strong>
-            </div>
-        <?php endif; ?>
-
         <form action="index.php?route=auth/reset_password" method="POST">
             <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ''; ?>">
             <input type="hidden" name="email" value="<?php echo htmlspecialchars($email ?? ''); ?>">
