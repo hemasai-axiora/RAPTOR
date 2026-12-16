@@ -370,7 +370,7 @@ class SesEventService {
                     require_once APPROOT . '/services/CampaignAlertService.php';
                 }
                 if (class_exists('CampaignAlertService')) {
-                    CampaignAlertService::evaluateAllAlerts(null, $db);
+                    CampaignAlertService::evaluateAllAlerts(null, null, $db);
                 }
             }
         } catch (Throwable $e) {}
