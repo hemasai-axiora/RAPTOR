@@ -856,7 +856,8 @@ class UsersController extends Controller
     public function delete($id)
     {
         $this->requirePermission('employees', 'delete');
-        if (strtolower(trim((string)($_SESSION['role'] ?? ''))) !== 'admin') {
+        $sessionRole = strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? $_SESSION['role'] ?? '')));
+        if ($sessionRole !== 'admin') {
             $_SESSION['flash_error'] = 'Access denied. Only administrators can permanently delete employees.';
             $this->redirect('index.php?route=users/index');
             return;
