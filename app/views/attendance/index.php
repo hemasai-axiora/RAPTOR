@@ -365,54 +365,76 @@ $(function () {
         if (stream) { stream.getTracks().forEach(t => t.stop()); }
 
         const btn = $(this).prop('disabled', true).text('Submitting…');
-        const fd = new FormData();
-        fd.append('csrf_token', csrf);
-        fd.append('selfie', dataUrl);
-        fd.append('lat', coords.lat);
-        fd.append('lng', coords.lng);
-        fd.append('accuracy', coords.accuracy);
 
-        if (!currentAction) {
-            btn.prop('disabled', false).html('<i class="fa-solid fa-camera me-2"></i>Capture &amp; Submit');
-            msg('Action invalid or not selected. Please reload and try again.', false);
-            return;
+        function runCaptureSubmit() {
+            const fd = new FormData();
+            fd.append('csrf_token', csrf);
+            fd.append('selfie', dataUrl);
+            if (coords.lat !== null && coords.lng !== null) {
+                fd.append('lat', coords.lat);
+                fd.append('lng', coords.lng);
+                if (coords.accuracy !== null) {
+                    fd.append('accuracy', coords.accuracy);
+                }
+            }
+
+            if (!currentAction) {
+                btn.prop('disabled', false).html('<i class="fa-solid fa-camera me-2"></i>Capture &amp; Submit');
+                msg('Action invalid or not selected. Please reload and try again.', false);
+                return;
+            }
+
+            fetch('index.php?route=attendance/' + currentAction, { method: 'POST', body: fd })
+                .then(async r => {
+                    const text = await r.text();
+                    let d;
+                    try {
+                        d = JSON.parse(text);
+                    } catch (e) {
+                        throw new Error(text || ('Server HTTP error (' + r.status + ')'));
+                    }
+                    return d;
+                })
+                .then(d => {
+                    msg(d.message, d.success);
+                    if (d.success) {
+                        if (currentAction === 'checkout') {
+                            // Trigger celebratory confetti
+                            if (typeof confetti === 'function') {
+                                confetti({ particleCount: 150, spread: 80, origin: { y: 0.6 } });
+                                setTimeout(() => {
+                                    confetti({ particleCount: 100, spread: 120, origin: { y: 0.6 } });
+                                }, 300);
+                            }
+                            // Show success modal
+                            const successModal = new bootstrap.Modal(document.getElementById('clockOutSuccessModal'));
+                            successModal.show();
+                        } else {
+                            setTimeout(() => location.reload(), 900);
+                        }
+                    } else {
+                        btn.prop('disabled', false).html('<i class="fa-solid fa-camera me-2"></i>Capture &amp; Submit');
+                    }
+                })
+                .catch(err => {
+                    btn.prop('disabled', false).html('<i class="fa-solid fa-camera me-2"></i>Capture &amp; Submit');
+                    msg(err.message || 'Network error.', false);
+                });
         }
 
-        fetch('index.php?route=attendance/' + currentAction, { method: 'POST', body: fd })
-            .then(async r => {
-                const text = await r.text();
-                let d;
-                try {
-                    d = JSON.parse(text);
-                } catch (e) {
-                    throw new Error(text || ('Server HTTP error (' + r.status + ')'));
-                }
-                return d;
-            })
-            .then(d => {
-                msg(d.message, d.success);
-                if (d.success) {
-                    if (currentAction === 'checkout') {
-                        // Trigger celebratory confetti
-                        if (typeof confetti === 'function') {
-                            confetti({ particleCount: 150, spread: 80, origin: { y: 0.6 } });
-                            setTimeout(() => {
-                                confetti({ particleCount: 100, spread: 120, origin: { y: 0.6 } });
-                            }, 300);
-                        }
-                        // Show success modal
-                        const successModal = new bootstrap.Modal(document.getElementById('clockOutSuccessModal'));
-                        successModal.show();
-                    } else {
-                        setTimeout(() => location.reload(), 900);
-                    }
-                } else {
-                    btn.prop('disabled', false).html('<i class="fa-solid fa-camera me-2"></i>Capture &amp; Submit');
-                }
-            })
-            .catch(err => {
-                btn.prop('disabled', false).html('<i class="fa-solid fa-camera me-2"></i>Capture &amp; Submit');
-                msg(err.message || 'Network error.', false);
+        if (coords.lat === null && navigator.geolocation) {
+            btn.text('Getting Location…');
+            navigator.geolocation.getCurrentPosition(function (pos) {
+                coords.lat = pos.coords.latitude.toFixed(7);
+                coords.lng = pos.coords.longitude.toFixed(7);
+                coords.accuracy = Math.round(pos.coords.accuracy);
+                runCaptureSubmit();
+            }, function () {
+                runCaptureSubmit();
+            }, { enableHighAccuracy: false, timeout: 4000, maximumAge: 300000 });
+        } else {
+            runCaptureSubmit();
+        }
             });
     });
 

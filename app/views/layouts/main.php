@@ -1426,6 +1426,11 @@
                                 <i class="fa-solid fa-list-check"></i><span>My Tasks &amp; Updates</span>
                             </a>
                         </li>
+                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'payroll_payslips') ? 'active' : ''; ?>">
+                            <a href="index.php?route=payroll/payslips">
+                                <i class="fa-solid fa-file-invoice-dollar"></i><span>My Payroll / Payslips</span>
+                            </a>
+                        </li>
                         <?php endif; ?>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'followups') ? 'active' : ''; ?>">
                             <a href="index.php?route=followups/index">
