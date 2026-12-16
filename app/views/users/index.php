@@ -1389,6 +1389,14 @@
 
                         </button>
 
+                        <?php if (strtolower(trim((string)($_SESSION['role'] ?? ''))) === 'admin'): ?>
+                        <button type="button" class="btn btn-danger ms-2 btn-delete-user-modal">
+
+                            <i class="fa-solid fa-trash me-2"></i>Delete
+
+                        </button>
+                        <?php endif; ?>
+
                     </div>
 
                     <div>
@@ -1414,6 +1422,14 @@
 <!-- Deactivate User Hidden Form -->
 
 <form id="deactivate-user-form" action="" method="POST" style="display: none;">
+
+    <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
+
+</form>
+
+<!-- Delete User Hidden Form (Admin Only) -->
+
+<form id="delete-user-form" action="" method="POST" style="display: none;">
 
     <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
 
@@ -1505,6 +1521,16 @@ $(document).ready(function() {
 
     });
 
+    // Permanently Delete User from Modal (Admin Only)
+    $('.btn-delete-user-modal').on('click', function() {
+        const id = $('#edit_id').val();
+        if (confirm('Permanently delete this employee account and all associated records? This action cannot be undone.')) {
+            const form = $('#delete-user-form');
+            form.attr('action', 'index.php?route=users/delete/' + id);
+            form.submit();
+        }
+    });
+
 
 
     // Populate Edit Modal
@@ -1537,17 +1563,17 @@ $(document).ready(function() {
 
         
 
-        // Show/hide Deactivate button based on current user session
+        // Show/hide Deactivate & Delete buttons based on current user session
 
         const currentUserId = <?php echo $_SESSION['user_id']; ?>;
 
         if (id == currentUserId) {
 
-            $('.btn-deactivate-user-modal').hide();
+            $('.btn-deactivate-user-modal, .btn-delete-user-modal').hide();
 
         } else {
 
-            $('.btn-deactivate-user-modal').show();
+            $('.btn-deactivate-user-modal, .btn-delete-user-modal').show();
 
         }
 
