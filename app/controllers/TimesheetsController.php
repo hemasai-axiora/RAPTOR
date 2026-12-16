@@ -156,11 +156,72 @@ class TimesheetsController extends Controller {
             ? $this->ts->updateEntry($entryId, $sheetId, $entry)
             : $this->ts->addEntry($sheetId, $entry);
 
-        if ($ok) {
-            $this->audit(($entryId > 0 ? 'Updated' : 'Added') . " timesheet entry ({$entry['work_date']}, {$minutes} min)", 'timesheets', $sheetId);
-            $this->flash('success', $entryId > 0 ? 'Entry updated.' : 'Entry added.', $back);
-        } else {
+        if (!$ok) {
             $this->flash('error', 'Could not save the entry. Please try again.', $back);
+            return;
+        }
+
+        $savedCount = 1;
+        $extraErrors = [];
+        if ($entryId === 0 && !empty($_POST['extra_entries']) && is_array($_POST['extra_entries'])) {
+            $today = date('Y-m-d');
+            foreach ($_POST['extra_entries'] as $idx => $raw) {
+                if (!is_array($raw)) {
+                    continue;
+                }
+                $exProj = trim((string) ($raw['project'] ?? ''));
+                $exTask = trim((string) ($raw['task'] ?? ''));
+                $exDur  = trim((string) ($raw['duration'] ?? ''));
+                if ($exProj === '' && $exTask === '' && $exDur === '') {
+                    continue;
+                }
+                $exEntry = [
+                    'work_date'   => trim((string) ($raw['work_date'] ?? $entry['work_date'])),
+                    'project'     => $exProj,
+                    'task'        => $exTask,
+                    'description' => mb_substr(trim((string) ($raw['description'] ?? '')), 0, 2000),
+                    'minutes'     => TimesheetService::parseDuration($exDur),
+                    'billable'    => !empty($raw['billable']),
+                ];
+                $exAlready = preg_match('/^\d{4}-\d{2}-\d{2}$/', $exEntry['work_date'])
+                    ? $this->ts->minutesOnDate($sheetId, $exEntry['work_date'], 0)
+                    : 0;
+                $exErr = TimesheetService::validateEntry($exEntry, $weekStart, $exAlready, $today);
+                if ($exErr !== null) {
+                    $extraErrors[] = 'Extra row #' . ((int)$idx + 2) . ': ' . $exErr;
+                    continue;
+                }
+                if ($this->ts->addEntry($sheetId, $exEntry)) {
+                    $savedCount++;
+                }
+            }
+        }
+
+        $this->audit(($entryId > 0 ? 'Updated' : "Added {$savedCount}") . " timesheet entry(ies) ({$entry['work_date']}, {$minutes} min)", 'timesheets', $sheetId);
+        if (!empty($extraErrors)) {
+            $this->flash('error', "Saved {$savedCount} entry(ies), but some rows had errors: " . implode(' | ', $extraErrors), $back);
+        } else {
+            $this->flash('success', $entryId > 0 ? 'Entry updated.' : ($savedCount > 1 ? "{$savedCount} work entries added." : 'Entry added.'), $back);
+        }
+    }
+
+    /** Reopen a submitted (not yet approved) timesheet back to draft so more works can be added. POST. */
+    public function reopen() {
+        $userId = (int) $_SESSION['user_id'];
+        $week = (string) ($_POST['week_start'] ?? '');
+        [$weekStart] = TimesheetService::weekBounds(preg_match('/^\d{4}-\d{2}-\d{2}$/', $week) ? $week : date('Y-m-d'));
+        $back = 'index.php?route=timesheets/index&week=' . urlencode($weekStart);
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect($back);
+            return;
+        }
+        $sheetId = (int) ($_POST['timesheet_id'] ?? 0);
+        $ip = $_SERVER['REMOTE_ADDR'] ?? null;
+        if ($sheetId > 0 && $this->ts->reopenToDraft($sheetId, $userId, $ip)) {
+            $this->audit('Reopened submitted timesheet to add more work entries', 'timesheets', $sheetId);
+            $this->flash('success', 'Timesheet reopened. You can now add more work entries and submit again.', $back);
+        } else {
+            $this->flash('error', 'Only submitted timesheets waiting for approval can be reopened.', $back);
         }
     }
 

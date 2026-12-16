@@ -247,6 +247,20 @@ class Timesheet extends Model {
         return $ok;
     }
 
+    /** Reopen a submitted (not yet approved) sheet back to draft so the employee can add more work entries. */
+    public function reopenToDraft(int $sheetId, int $userId, ?string $ip): bool {
+        $this->query('UPDATE timesheets
+                      SET status = \'draft\', submitted_at = NULL
+                      WHERE timesheet_id = :id AND user_id = :uid AND status = \'submitted\'');
+        $this->bind(':id', $sheetId);
+        $this->bind(':uid', $userId);
+        $ok = $this->execute() && $this->rowCount() > 0;
+        if ($ok) {
+            $this->logAction($sheetId, $userId, 'reopened', 'Reopened to add more work entries', $ip);
+        }
+        return $ok;
+    }
+
     /** Approve or reject a submitted sheet. Guarded on status so double-clicks are harmless. */
     public function review(int $sheetId, int $reviewerId, string $decision, string $comments, ?string $ip): bool {
         $this->query('UPDATE timesheets
