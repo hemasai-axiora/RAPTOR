@@ -96,7 +96,7 @@
                                 <input type="text" name="preheader" class="form-control" placeholder="Preview text shown next to subject line in inbox" value="<?php echo htmlspecialchars($campaign->preheader ?? ''); ?>">
                             </div>
                             <!-- Deliverability Guardrails: Warm-Up & Anti-Bulk Pacing -->
-                            <div class="col-md-4">
+                            <div class="col-md-6">
                                 <label class="form-label small fw-semibold">
                                     <i class="fa-solid fa-stopwatch text-warning me-1"></i>Dispatch Pacing (Per-Domain Gap)
                                 </label>
@@ -107,18 +107,10 @@
                                 </div>
                                 <div class="form-text small text-muted" id="pacing-hint-text"><i class="fa-solid fa-shield-halved text-success me-1"></i>Opt-in min 15s/domain; Cold B2B strictly &ge;120s/domain.</div>
                             </div>
-                            <div class="col-md-4">
+                            <div class="col-md-6">
                                 <label class="form-label small fw-semibold">Daily Campaign Send Limit</label>
                                 <input type="number" min="10" max="50000" name="daily_send_limit" class="form-control font-monospace" placeholder="Auto (Warmup / Pool Cap)" value="<?php echo htmlspecialchars((string)($campaign->daily_send_limit ?? '')); ?>">
                                 <div class="form-text small text-muted">Caps dispatches per 24h window.</div>
-                            </div>
-                            <div class="col-md-2">
-                                <label class="form-label small fw-semibold">Max Bounce %</label>
-                                <input type="number" step="0.1" min="0.5" max="10" name="bounce_pause_threshold" class="form-control font-monospace" value="<?php echo htmlspecialchars((string)($campaign->bounce_pause_threshold ?? '2.0')); ?>">
-                            </div>
-                            <div class="col-md-2">
-                                <label class="form-label small fw-semibold">Max Complaint %</label>
-                                <input type="number" step="0.01" min="0.02" max="1" name="complaint_pause_threshold" class="form-control font-monospace" value="<?php echo htmlspecialchars((string)($campaign->complaint_pause_threshold ?? '0.10')); ?>">
                             </div>
                             <script>
                             function syncCategoryPacingGuardrails(cat) {

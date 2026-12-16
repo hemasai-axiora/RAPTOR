@@ -673,15 +673,15 @@ class EmailQueueService {
             }
 
             if (self::shouldAutoPauseCampaign($item)) {
-                $reason = 'Deliverability safeguard: Bounce/Complaint threshold breached during sending.';
-                self::autoPauseCampaign((int)$item->campaign_id, $reason);
-                if ($fromDomain !== '' && class_exists('CampaignDomain')) {
-                    try {
-                        (new CampaignDomain())->quarantineDomain($fromDomain, $reason);
-                    } catch (Throwable $qe) {}
-                }
-                self::unlockQueueItem((int)$item->queue_id);
-                return;
+                // Notify admins via CampaignAlertService without auto-pausing or quarantining
+                try {
+                    if (!class_exists('CampaignAlertService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAlertService.php')) {
+                        require_once APPROOT . '/services/CampaignAlertService.php';
+                    }
+                    if (class_exists('CampaignAlertService')) {
+                        CampaignAlertService::evaluateAllAlerts((int)$item->campaign_id);
+                    }
+                } catch (Throwable $ae) {}
             }
 
             // Domain Quarantine / Category Authorization Gate (never silently rotate past quarantined domains)

@@ -701,7 +701,7 @@ assertOpt($supModel->isSuppressed('complainer@example.com'), 'Complaint auto-add
 assertOpt($supModel->isSuppressed('unsub-ses@example.com'), 'SES Subscription unsubscribe auto-added to Global Suppression List');
 assertOpt(!$supModel->isSuppressed('softbounce@example.com'), 'Transient Soft Bounce NOT permanently suppressed');
 
-echo "[10/12] Testing Auto-Quarantine at >=2% Bounce / >=0.1% Complaint & No Bypass...\n";
+echo "[10/12] Testing Notify-Only at >=2% Bounce (No Auto-Quarantine) & Manual Quarantine Gate...\n";
 for ($i = 0; $i < 20; $i++) {
     SesEventService::processSesEvent([
         'eventType' => 'Send',
@@ -714,14 +714,15 @@ SesEventService::processSesEvent([
     'bounce' => ['bounceType' => 'Permanent', 'bouncedRecipients' => [['emailAddress' => 'bad@example.com', 'diagnosticCode' => '550 User unknown']]]
 ]);
 $coldCheck = $domModel->isDomainAuthorizedForCategory('cold.axiora.test', EmailRouterService::CATEGORY_COLD_OUTREACH);
-assertOpt($coldCheck['authorized'] === false && str_contains(strtolower($coldCheck['reason'] ?? ''), 'quarantined'), 'Domain auto-quarantined when hard bounce rate >= 2%');
+assertOpt($coldCheck['authorized'] === true, 'Domain is NOT auto-quarantined when hard bounce rate >= 2%');
 
+$domModel->quarantineDomain('cold.axiora.test', 'Manual quarantine test');
 $routerQuarantine = EmailRouterService::evaluateEligibility([
     'email' => 'prospect@b2b-example.com',
     'category' => EmailRouterService::CATEGORY_COLD_OUTREACH,
     'from_email' => 'cold@cold.axiora.test'
 ]);
-assertOpt($routerQuarantine['eligible'] === false, 'Intelligent Email Router blocks sends from quarantined domain (no automatic bypass)');
+assertOpt($routerQuarantine['eligible'] === false, 'Intelligent Email Router still blocks sends from manually quarantined domain');
 
 echo "[11/12] Testing Analytics Telemetry, Google Postmaster & Health Report...\n";
 $db->exec("INSERT INTO google_postmaster_metrics (domain_name, metric_date, spam_rate, domain_reputation, ip_reputation) VALUES ('optin.axiora.test', '2026-12-01', 0.04, 'HIGH', 'HIGH')");

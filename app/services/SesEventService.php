@@ -342,7 +342,7 @@ class SesEventService {
     }
 
     /**
-     * Automatically quarantine a domain & pause its active campaigns if SES bounces >= 2% or complaints >= 0.1%.
+     * Evaluate domain bounce/complaint thresholds and trigger notifications without pausing campaigns.
      */
     public static function evaluateDomainReputationThresholds(PDO $db, string $domainName): void {
         $cleanDom = strtolower(trim($domainName));
@@ -366,14 +366,12 @@ class SesEventService {
             $compPct   = ((int)$row['complaints'] / $sends) * 100.0;
 
             if ($bouncePct >= 2.0 || $compPct >= 0.1) {
-                $reason = sprintf('SES Reputation Breach (%s): %.2f%% hard bounce, %.3f%% complaint across %d sends', $cleanDom, $bouncePct, $compPct, $sends);
-                if (class_exists('CampaignDomain')) {
-                    (new CampaignDomain())->quarantineDomain($cleanDom, $reason);
+                if (!class_exists('CampaignAlertService') && defined('APPROOT') && file_exists(APPROOT . '/services/CampaignAlertService.php')) {
+                    require_once APPROOT . '/services/CampaignAlertService.php';
                 }
-                // Pause active queued/sending campaigns assigned to this domain
-                $db->prepare("UPDATE campaigns_broadcast SET status = 'paused', paused_reason = :r
-                              WHERE status IN ('queued','sending') AND LOWER(from_email) LIKE :dlike")
-                   ->execute([':r' => $reason, ':dlike' => '%@' . $cleanDom]);
+                if (class_exists('CampaignAlertService')) {
+                    CampaignAlertService::evaluateAllAlerts(null, $db);
+                }
             }
         } catch (Throwable $e) {}
     }
