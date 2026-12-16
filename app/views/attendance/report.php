@@ -29,15 +29,19 @@ $totHrs = round($totMins / 60, 1);
 <div class="pulse-card mb-4" style="background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: 14px; padding: 1.5rem; box-shadow: var(--shadow-soft);">
     <form method="GET" class="row g-3 align-items-end">
         <input type="hidden" name="route" value="attendance/report">
-        <div class="col-6 col-md-3">
+        <div class="col-6 col-md-2">
             <label class="form-label" style="display:block; font-size:0.76rem; font-weight:700; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.4px; margin-bottom:0.35rem;">From Date</label>
             <input type="date" name="from" id="attendance_from" value="<?php echo htmlspecialchars($from); ?>" class="form-control" style="border-radius: 8px; border-color: var(--border-strong);">
         </div>
-        <div class="col-6 col-md-3">
+        <div class="col-6 col-md-2">
             <label class="form-label" style="display:block; font-size:0.76rem; font-weight:700; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.4px; margin-bottom:0.35rem;">To Date</label>
             <input type="date" name="to" id="attendance_to" value="<?php echo htmlspecialchars($to); ?>" class="form-control" style="border-radius: 8px; border-color: var(--border-strong);">
         </div>
-        <div class="col-12 col-md-6 d-flex gap-2">
+        <div class="col-12 col-md-3">
+            <label class="form-label" for="att-report-search" style="display:block; font-size:0.76rem; font-weight:700; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.4px; margin-bottom:0.35rem;">Search Employee / Team</label>
+            <input type="search" id="att-report-search" class="form-control" placeholder="Search name, team, status..." style="border-radius: 8px; border-color: var(--border-strong);">
+        </div>
+        <div class="col-12 col-md-5 d-flex gap-2">
             <button type="submit" class="btn btn-primary px-4" style="background: var(--primary); border: none; border-radius: 8px; font-weight: 600;"
                     onmouseover="this.style.background='var(--primary-strong)'" onmouseout="this.style.background='var(--primary)'">
                 <i class="fa-solid fa-filter me-2"></i>Apply Filter
@@ -225,3 +229,16 @@ $totHrs = round($totMins / 60, 1);
         <strong>Flags Guide:</strong> <span class="badge bg-danger-subtle text-danger me-1">L</span> Late Login &middot; <span class="badge bg-warning-subtle text-warning me-1">E</span> Early Logout &middot; <span class="badge bg-info-subtle text-info">G</span> Outside Geofence Boundary
     </div>
 </div>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var inp = document.getElementById('att-report-search');
+    if (!inp) return;
+    inp.addEventListener('input', function () {
+        var q = (inp.value || '').toLowerCase().trim();
+        document.querySelectorAll('#attendance-report-table tbody tr').forEach(function (tr) {
+            if (tr.querySelector('td[colspan]')) return;
+            tr.style.display = (q === '' || (tr.textContent || '').toLowerCase().indexOf(q) !== -1) ? '' : 'none';
+        });
+    });
+});
+</script>
