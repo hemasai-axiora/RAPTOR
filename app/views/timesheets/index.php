@@ -70,7 +70,17 @@ $tsDefault = ($tsToday >= $week_start && $tsToday <= $week_end) ? $tsToday : $we
                     <?php echo htmlspecialchars($sheet->manager_comments ?? ''); ?> — update your entries and submit again.
                 </div>
             <?php elseif ($tsStatus === 'submitted'): ?>
-                <div class="ts-notice ts-notice-info"><i class="fa-solid fa-hourglass-half me-2"></i>Submitted on <?php echo date('M d, h:i A', strtotime($sheet->submitted_at)); ?> — waiting for manager approval. Entries are locked.</div>
+                <div class="ts-notice ts-notice-info d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <span><i class="fa-solid fa-hourglass-half me-2"></i>Submitted on <?php echo date('M d, h:i A', strtotime($sheet->submitted_at)); ?> — waiting for manager approval.</span>
+                    <form method="POST" action="index.php?route=timesheets/reopen" class="d-inline">
+                        <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
+                        <input type="hidden" name="timesheet_id" value="<?php echo (int) $sheet->timesheet_id; ?>">
+                        <input type="hidden" name="week_start" value="<?php echo htmlspecialchars($week_start); ?>">
+                        <button type="submit" class="btn btn-sm btn-outline-primary">
+                            <i class="fa-solid fa-plus me-1"></i>Add More Works (Reopen)
+                        </button>
+                    </form>
+                </div>
             <?php elseif ($tsStatus === 'approved'): ?>
                 <div class="ts-notice ts-notice-ok"><i class="fa-solid fa-circle-check me-2"></i>Approved by <?php echo htmlspecialchars($sheet->approver_name ?? 'manager'); ?> on <?php echo date('M d, Y', strtotime($sheet->reviewed_at)); ?>.<?php if (!empty($sheet->manager_comments)): ?> “<?php echo htmlspecialchars($sheet->manager_comments); ?>”<?php endif; ?></div>
             <?php endif; ?>
@@ -109,12 +119,14 @@ $tsDefault = ($tsToday >= $week_start && $tsToday <= $week_end) ? $tsToday : $we
                 </div>
                 <div class="col-12 col-md-3 d-flex gap-2">
                     <button type="submit" class="btn btn-sm btn-primary flex-grow-1" id="ts-save-btn"><i class="fa-solid fa-plus me-1"></i>Add Entry</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="ts-add-work-row" title="Add another work row"><i class="fa-solid fa-layer-group me-1"></i>+ Row</button>
                     <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="ts-cancel-edit">Cancel</button>
                 </div>
                 <div class="col-12">
                     <label class="ts-label" for="ts-desc">Work details (optional)</label>
                     <textarea class="form-control form-control-sm" id="ts-desc" name="description" rows="2" maxlength="2000" placeholder="Outcome, ticket numbers, meetings attended…"></textarea>
                 </div>
+                <div class="col-12 d-none" id="ts-extra-rows"></div>
                 <datalist id="ts-project-list">
                     <?php foreach (array_unique(array_map(fn($e) => $e->project, $entries)) as $tsP): ?>
                         <option value="<?php echo htmlspecialchars($tsP); ?>">
@@ -268,5 +280,32 @@ document.addEventListener('DOMContentLoaded', function () {
         saveBtn.innerHTML = '<i class="fa-solid fa-plus me-1"></i>Add Entry';
         cancelBtn.classList.add('d-none');
     });
+
+    var extraWrap = document.getElementById('ts-extra-rows');
+    var addRowBtn = document.getElementById('ts-add-work-row');
+    var extraIdx = 0;
+    if (addRowBtn && extraWrap) {
+        addRowBtn.addEventListener('click', function () {
+            var idx = extraIdx++;
+            var curDate = document.getElementById('ts-date').value || '<?php echo htmlspecialchars($tsDefault); ?>';
+            extraWrap.classList.remove('d-none');
+            var row = document.createElement('div');
+            row.className = 'row g-2 align-items-end p-2 mb-2 rounded border';
+            row.style.borderColor = 'var(--border-color)';
+            row.innerHTML =
+                '<div class="col-6 col-md-2"><label class="ts-label">Date</label><input type="date" class="form-control form-control-sm" name="extra_entries[' + idx + '][work_date]" min="<?php echo htmlspecialchars($week_start); ?>" max="<?php echo htmlspecialchars(min($week_end, $tsToday)); ?>" value="' + curDate + '" required></div>' +
+                '<div class="col-6 col-md-2"><label class="ts-label">Project / Client</label><input type="text" class="form-control form-control-sm" name="extra_entries[' + idx + '][project]" maxlength="150" required list="ts-project-list" placeholder="e.g. Raptor CRM"></div>' +
+                '<div class="col-12 col-md-3"><label class="ts-label">Task</label><input type="text" class="form-control form-control-sm" name="extra_entries[' + idx + '][task]" maxlength="200" required list="ts-task-list" placeholder="What did you work on?"></div>' +
+                '<div class="col-6 col-md-2"><label class="ts-label">Time</label><input type="text" class="form-control form-control-sm" name="extra_entries[' + idx + '][duration]" required placeholder="2:30"></div>' +
+                '<div class="col-4 col-md-2"><div class="form-check mt-3"><input class="form-check-input" type="checkbox" name="extra_entries[' + idx + '][billable]" value="1" id="ex-bill-' + idx + '"><label class="form-check-label ts-muted" for="ex-bill-' + idx + '">Billable</label></div></div>' +
+                '<div class="col-2 col-md-1 text-end"><button type="button" class="btn btn-sm btn-outline-danger ts-remove-extra" title="Remove row"><i class="fa-solid fa-xmark"></i></button></div>' +
+                '<div class="col-12"><input type="text" class="form-control form-control-sm" name="extra_entries[' + idx + '][description]" maxlength="2000" placeholder="Work details (optional)"></div>';
+            row.querySelector('.ts-remove-extra').addEventListener('click', function () {
+                row.remove();
+                if (!extraWrap.children.length) extraWrap.classList.add('d-none');
+            });
+            extraWrap.appendChild(row);
+        });
+    }
 });
 </script>
