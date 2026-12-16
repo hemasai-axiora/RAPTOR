@@ -1757,7 +1757,7 @@ class User extends Model
      * Permanently delete an employee user account (admin-only).
      * Relies on FK ON DELETE CASCADE / SET NULL; returns a clear error if RESTRICTed by historical records.
      */
-    public function deleteUser(int $id): array
+    public function deleteUser(int $id, int $fallbackAdminId = 0): array
     {
         $db = Database::getInstance()->getConnection();
         try {
@@ -1779,6 +1779,41 @@ class User extends Model
                     return ['success' => false, 'error' => 'Cannot delete the last active administrator account.'];
                 }
             }
+
+            if ($fallbackAdminId <= 0 || $fallbackAdminId === $id) {
+                $fbStmt = $db->prepare("SELECT u.user_id FROM users u JOIN roles r ON u.role_id = r.role_id WHERE LOWER(r.role_name) = 'admin' AND LOWER(u.status) = 'active' AND u.user_id != :id ORDER BY u.user_id ASC LIMIT 1");
+                $fbStmt->execute([':id' => $id]);
+                $fallbackAdminId = (int)$fbStmt->fetchColumn();
+            }
+
+            if ($fallbackAdminId > 0 && $fallbackAdminId !== $id) {
+                $restrictRefs = [
+                    ['dashboard_templates', 'created_by_user_id'],
+                    ['recruitment_requisitions', 'hiring_manager_id'],
+                    ['recruitment_requisitions', 'created_by'],
+                    ['recruitment_job_descriptions', 'created_by'],
+                    ['recruitment_jobs', 'created_by'],
+                    ['recruitment_candidate_notes', 'author_user_id'],
+                    ['recruitment_application_screenings', 'screener_user_id'],
+                    ['recruitment_interviews', 'coordinator_user_id'],
+                    ['recruitment_interview_panel', 'interviewer_user_id'],
+                    ['recruitment_interview_feedback', 'interviewer_user_id'],
+                    ['recruitment_offers', 'created_by'],
+                ];
+                foreach ($restrictRefs as [$tbl, $col]) {
+                    try {
+                        $up = $db->prepare("UPDATE IGNORE `{$tbl}` SET `{$col}` = :fb WHERE `{$col}` = :id");
+                        $up->execute([':fb' => $fallbackAdminId, ':id' => $id]);
+                        // Remove any duplicate-key rows that UPDATE IGNORE skipped
+                        $rm = $db->prepare("DELETE FROM `{$tbl}` WHERE `{$col}` = :id");
+                        $rm->execute([':id' => $id]);
+                    } catch (Throwable $ignored) {}
+                }
+            }
+
+            try {
+                $db->prepare("DELETE FROM data_edit_requests WHERE requested_by_user_id = :id")->execute([':id' => $id]);
+            } catch (Throwable $ignored) {}
 
             $del = $db->prepare("DELETE FROM users WHERE user_id = :id");
             $del->execute([':id' => $id]);
@@ -1818,7 +1853,7 @@ class User extends Model
         $errors = [];
 
         foreach ($uniqueIds as $id) {
-            $res = $this->deleteUser($id);
+            $res = $this->deleteUser($id, $currentUserId);
             if (!empty($res['success'])) {
                 $deletedCount++;
                 if (!empty($res['email'])) {
