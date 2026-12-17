@@ -2,55 +2,93 @@
 
 <?php
 if (!function_exists('renderOrgTree')) {
-    function renderOrgTree($nodes) {
-        $isEditor = ($_SESSION['user_role'] === 'admin' || $_SESSION['user_role'] === 'ceo');
-        echo '<ul>';
+    function orgNodeInitials(string $name): string {
+        $parts = preg_split('/\s+/', trim($name));
+        $init = '';
+        foreach ($parts as $p) {
+            if ($p !== '') {
+                $init .= strtoupper(mb_substr($p, 0, 1));
+            }
+            if (strlen($init) >= 2) break;
+        }
+        return $init ?: 'U';
+    }
+
+    function renderOrgTree($nodes, int $depth = 0, bool $isLeafStack = false) {
+        $isEditor = (($_SESSION['user_role'] ?? '') === 'admin' || ($_SESSION['user_role'] ?? '') === 'ceo');
+        $ulClass = $isLeafStack ? ' class="org-leaf-stack"' : '';
+        echo '<ul' . $ulClass . '>';
         foreach ($nodes as $node) {
-            $avatarIcon = 'fa-user-tie text-primary';
-            if ($node->role_name === 'ceo') {
-                $avatarIcon = 'fa-crown text-warning animate-pulse';
-            } elseif ($node->role_name === 'admin') {
-                $avatarIcon = 'fa-user-shield text-danger';
-            } elseif ($node->role_name === 'manager') {
-                $avatarIcon = 'fa-briefcase text-warning';
-            } elseif ($node->role_name === 'team_leader') {
-                $avatarIcon = 'fa-users-gear text-info';
-            } else {
-                $avatarIcon = 'fa-user text-secondary';
-            }
-            
-            $dragAttributes = '';
-            $editButton = '';
-            
-            if ($isEditor) {
-                $dragAttributes = ' draggable="true" class="org-node draggable-node drop-zone position-relative" data-user-id="' . $node->user_id . '" data-user-name="' . htmlspecialchars($node->name) . '" data-manager-id="' . ($node->reporting_manager_id ?? 0) . '" data-team-id="' . ($node->team_id ?? 0) . '"';
-                $editButton = '<button class="btn btn-sm btn-link p-0 text-secondary position-absolute edit-hierarchy-btn" style="top: 8px; right: 8px; z-index: 10;" data-user-id="' . $node->user_id . '" data-user-name="' . htmlspecialchars($node->name) . '" data-manager-id="' . ($node->reporting_manager_id ?? 0) . '" data-team-id="' . ($node->team_id ?? 0) . '"><i class="fa-solid fa-pencil"></i></button>';
-            } else {
-                $dragAttributes = ' class="org-node"';
-            }
-            
             $hasChildren = !empty($node->children);
+            $childrenAreLeaves = false;
+            if ($hasChildren) {
+                $childrenAreLeaves = true;
+                foreach ($node->children as $ch) {
+                    if (!empty($ch->children)) {
+                        $childrenAreLeaves = false;
+                        break;
+                    }
+                }
+            }
+
+            $roleLower = strtolower((string)($node->role_name ?? 'employee'));
+            $isExec = ($depth === 0 && in_array($roleLower, ['ceo', 'admin'], true));
+            $initials = htmlspecialchars(orgNodeInitials((string)$node->name));
+            $empId = !empty($node->employee_code) ? htmlspecialchars($node->employee_code) : 'N/A';
+            $jobOrRole = !empty($node->job_title) ? htmlspecialchars($node->job_title) : strtoupper(htmlspecialchars($node->role_name));
+            $badgeLabel = !empty($node->team_name)
+                ? htmlspecialchars($node->team_name)
+                : ($isExec ? 'EXECUTIVE LEADERSHIP' : strtoupper(htmlspecialchars($node->role_name)));
+
+            $cardClasses = 'org-node org-card-modern position-relative';
+            if ($isExec) $cardClasses .= ' org-card-exec';
+            if ($isLeafStack) $cardClasses .= ' org-card-leaf';
+            if ($isEditor) $cardClasses .= ' draggable-node drop-zone';
+
+            $dragAttributes = $isEditor
+                ? ' draggable="true" class="' . $cardClasses . '" data-user-id="' . (int)$node->user_id . '" data-user-name="' . htmlspecialchars($node->name) . '" data-manager-id="' . (int)($node->reporting_manager_id ?? 0) . '" data-team-id="' . (int)($node->team_id ?? 0) . '"'
+                : ' class="' . $cardClasses . '"';
+
+            $editButton = $isEditor
+                ? '<button class="btn btn-sm btn-link p-0 text-secondary position-absolute edit-hierarchy-btn" style="top: 8px; right: 8px; z-index: 10;" data-user-id="' . (int)$node->user_id . '" data-user-name="' . htmlspecialchars($node->name) . '" data-manager-id="' . (int)($node->reporting_manager_id ?? 0) . '" data-team-id="' . (int)($node->team_id ?? 0) . '" title="Edit Hierarchy"><i class="fa-solid fa-pencil"></i></button>'
+                : '';
 
             echo '<li>';
             echo '<div' . $dragAttributes . '>';
             echo $editButton;
-            echo '  <div class="org-node-avatar"><i class="fa-solid ' . $avatarIcon . '" style="font-size: 1.6rem;"></i></div>';
-            echo '  <div class="org-node-name fw-bold mt-1 text-white">' . htmlspecialchars($node->name) . '</div>';
-            
-            // Display Employee ID
-            $empId = !empty($node->employee_code) ? htmlspecialchars($node->employee_code) : 'N/A';
-            echo '  <div class="org-node-id text-secondary small mt-1" style="font-size: 0.72rem; font-weight: 500;">ID: ' . $empId . '</div>';
-            
-            // Display Role
-            echo '  <div class="org-node-role text-muted small text-uppercase mt-1" style="font-size: 0.68rem; font-weight: 700; letter-spacing: 0.5px;">' . htmlspecialchars($node->role_name) . '</div>';
 
-            if ($hasChildren) {
-                echo '  <button type="button" class="org-toggle-btn btn btn-sm btn-outline-primary border-0 rounded-circle mt-2 p-0" title="Minimize / Expand Sub-tree" style="width: 26px; height: 26px; line-height: 24px; font-size: 0.75rem; background: var(--primary-soft);"><i class="fa-solid fa-minus"></i></button>';
+            if ($isLeafStack) {
+                echo '  <div class="org-leaf-row">';
+                echo '    <div class="org-init-circle org-init-leaf">' . $initials . '</div>';
+                echo '    <div class="text-start overflow-hidden">';
+                echo '      <div class="org-node-name fw-bold text-truncate">' . htmlspecialchars($node->name) . '</div>';
+                echo '      <div class="org-node-sub text-truncate">' . $jobOrRole . ' &middot; ' . $empId . '</div>';
+                echo '    </div>';
+                echo '  </div>';
+            } else {
+                $reportCount = $hasChildren ? count($node->children) : 0;
+                $reportLabel = ($depth === 0)
+                    ? ($reportCount . ' Direct ' . ($reportCount === 1 ? 'Division' : 'Divisions'))
+                    : ($reportCount . ' ' . ($reportCount === 1 ? 'Report' : 'Reports'));
+                echo '  <div class="org-card-top">';
+                echo '    <div class="org-init-circle ' . ($isExec ? 'org-init-exec' : 'org-init-mgr') . '">' . $initials . '</div>';
+                echo '    <div class="text-start overflow-hidden flex-grow-1">';
+                echo '      <span class="org-badge ' . ($isExec ? 'org-badge-exec' : 'org-badge-mgr') . '">' . $badgeLabel . '</span>';
+                echo '      <div class="org-node-name fw-bold mt-1 text-truncate">' . htmlspecialchars($node->name) . '</div>';
+                echo '      <div class="org-node-sub text-truncate">' . $jobOrRole . ' &middot; ID: ' . $empId . '</div>';
+                echo '    </div>';
+                echo '  </div>';
+                echo '  <div class="org-card-foot">';
+                echo '    <span class="org-report-pill"><i class="fa-solid fa-users me-1"></i>' . $reportLabel . '</span>';
+                if ($hasChildren) {
+                    echo '    <button type="button" class="org-toggle-btn btn btn-sm btn-outline-primary border-0 rounded-circle p-0" title="Minimize / Expand Sub-tree" style="width: 24px; height: 24px; line-height: 22px; font-size: 0.7rem; background: var(--primary-soft);"><i class="fa-solid fa-minus"></i></button>';
+                }
+                echo '  </div>';
             }
 
             echo '</div>';
             if ($hasChildren) {
-                renderOrgTree($node->children);
+                renderOrgTree($node->children, $depth + 1, $childrenAreLeaves);
             }
             echo '</li>';
         }
@@ -128,6 +166,27 @@ if (!function_exists('renderOrgTree')) {
     width: 0; 
     height: 20px;
 }
+/* Modern Org Chart Cards & Stacked Direct Reports (no call/mail/profile buttons) */
+.org-card-modern { width: 250px; min-width: 220px; max-width: 270px; padding: 12px 14px; border-radius: 12px; background: var(--panel-dark); border: 1px solid var(--border-color); box-shadow: var(--shadow-soft); text-align: left; }
+.org-card-exec { border: 2px solid #2563eb; background: rgba(37, 99, 235, 0.08); }
+.org-card-top { display: flex; align-items: center; gap: 10px; padding-right: 16px; }
+.org-init-circle { width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 0.85rem; flex-shrink: 0; }
+.org-init-exec { background: #2563eb; color: #fff; }
+.org-init-mgr { background: #64748b; color: #fff; }
+.org-init-leaf { width: 32px; height: 32px; font-size: 0.76rem; background: rgba(37, 99, 235, 0.14); color: #2563eb; }
+.org-badge { display: inline-block; font-size: 0.65rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; letter-spacing: 0.3px; }
+.org-badge-exec { background: #2563eb; color: #fff; }
+.org-badge-mgr { background: rgba(14, 165, 233, 0.16); color: #0284c7; }
+.org-node-name { font-size: 0.88rem; color: var(--text-primary); }
+.org-node-sub { font-size: 0.72rem; color: var(--text-secondary); }
+.org-card-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border-color); }
+.org-report-pill { font-size: 0.72rem; font-weight: 600; color: var(--text-secondary); background: var(--surface-soft); padding: 2px 8px; border-radius: 6px; }
+.org-tree ul.org-leaf-stack { display: flex !important; flex-direction: column !important; align-items: center; gap: 8px; padding-top: 16px !important; }
+.org-tree ul.org-leaf-stack > li { float: none !important; padding: 0 !important; width: 100%; display: flex; justify-content: center; }
+.org-tree ul.org-leaf-stack > li::before, .org-tree ul.org-leaf-stack > li::after { display: none !important; }
+.org-card-leaf { width: 250px !important; min-width: 220px; max-width: 270px; padding: 8px 12px !important; }
+.org-leaf-row { display: flex; align-items: center; gap: 10px; padding-right: 14px; }
+
 /* Auto-Grid mode: wraps large teams into responsive grids so all profiles fit on screen */
 .org-tree.org-auto-grid {
     display: block;
