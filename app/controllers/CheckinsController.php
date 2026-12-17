@@ -134,7 +134,7 @@ class CheckinsController extends Controller {
         unset($_SESSION['checkin_snooze_until']);
 
         $tsNote = $this->writeToTimesheet($uid, $task, $minutes, $note, $checkinId);
-        $this->notifyManager($task, $workStatus, $note);
+        $this->notifyManager($task, $workStatus, $note, (int) $state['progress']);
 
         $this->audit("Hourly update on task #{$task->task_id}: {$workStatus}, {$state['progress']}%, {$minutes} min", 'task_checkins', $checkinId);
         $this->respond(true, 'Update saved. ' . $tsNote);
@@ -170,23 +170,44 @@ class CheckinsController extends Controller {
         return 'It could not be added to your timesheet.';
     }
 
-    /** Tell the project manager (or task creator) right away when work is blocked or finished. */
-    private function notifyManager($task, string $workStatus, string $note): void {
-        if (!in_array($workStatus, ['blocked', 'completed'], true)) {
+    /** Notify the project manager, task creator, and active admins on hourly task/project status updates. */
+    private function notifyManager($task, string $workStatus, string $note, int $progress = 0): void {
+        $targets = [];
+        $mgrOrCreator = (int) ($task->manager_user_id ?: $task->created_by_user_id);
+        if ($mgrOrCreator > 0) {
+            $targets[] = $mgrOrCreator;
+        }
+        foreach ($this->checkins->getActiveAdminIds() as $adminId) {
+            if ($adminId > 0) {
+                $targets[] = $adminId;
+            }
+        }
+        $targets = array_values(array_filter(array_unique($targets), fn($id) => $id !== $this->uid()));
+        if (!$targets) {
             return;
         }
-        $target = (int) ($task->manager_user_id ?: $task->created_by_user_id);
-        if ($target <= 0 || $target === $this->uid()) {
-            return;
-        }
+
         $who = $_SESSION['user_name'] ?? 'An employee';
-        $where = $task->project_id ? 'index.php?route=projects/show/' . (int) $task->project_id : 'index.php?route=tasks/index';
+        $proj = !empty($task->project_name) ? $task->project_name : 'General';
+        $where = 'index.php?route=board/index&task=' . (int) $task->task_id;
+        $snippet = mb_substr($note, 0, 120);
+
         if ($workStatus === 'blocked') {
-            $this->notificationModel->addNotification($target, 'Task Blocked',
-                "{$who} is blocked on \"{$task->title}\": {$note}", 'task', $where, 'warning', 'tasks');
+            $title = 'Task Blocked — ' . $proj;
+            $msg = "{$who} is blocked on \"{$task->title}\" ({$progress}%): {$snippet}";
+            $level = 'warning';
+        } elseif ($workStatus === 'completed') {
+            $title = 'Task Completed — ' . $proj;
+            $msg = "{$who} marked \"{$task->title}\" as completed (100%) and ready for review.";
+            $level = 'success';
         } else {
-            $this->notificationModel->addNotification($target, 'Task Completed',
-                "{$who} marked \"{$task->title}\" as completed and it is ready for review.", 'task', $where, 'info', 'tasks');
+            $title = 'Hourly Status Update — ' . $proj;
+            $msg = "{$who} updated \"{$task->title}\" to {$progress}% (In Progress): {$snippet}";
+            $level = 'info';
+        }
+
+        foreach ($targets as $target) {
+            $this->notificationModel->addNotification($target, $title, $msg, 'task', $where, $level, 'tasks');
         }
     }
 

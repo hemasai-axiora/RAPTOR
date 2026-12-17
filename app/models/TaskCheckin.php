@@ -63,22 +63,34 @@ class TaskCheckin extends Model {
         return $this->execute() ? (int) $this->lastInsertId() : 0;
     }
 
-    /** Push the check-in onto the task: status, progress and accumulated actual hours. */
+    /** Push the check-in onto the task: status, board_status, progress and accumulated actual hours. */
     public function applyToTask(int $taskId, string $status, int $progress, int $minutes): bool {
+        $boardStatus = $status === 'completed' ? 'done' : 'in_progress';
         $this->query('UPDATE tasks
                       SET status = :st,
+                          board_status = :bs,
                           progress_percent = :pr,
                           actual_hours = LEAST(999.99, COALESCE(actual_hours, 0) + :hrs),
                           completed_at = CASE WHEN :st2 = \'completed\' THEN COALESCE(completed_at, NOW()) ELSE completed_at END,
                           review_status = CASE WHEN :st3 = \'completed\' THEN \'pending_review\' ELSE review_status END
                       WHERE task_id = :t');
         $this->bind(':st', $status);
+        $this->bind(':bs', $boardStatus);
         $this->bind(':st2', $status);
         $this->bind(':st3', $status);
         $this->bind(':pr', $progress);
         $this->bind(':hrs', number_format($minutes / 60, 2, '.', ''));
         $this->bind(':t', $taskId);
         return $this->execute();
+    }
+
+    /** Active admin user IDs for project/task hourly status notifications. */
+    public function getActiveAdminIds(): array {
+        $this->query('SELECT u.user_id
+                      FROM users u
+                      JOIN roles r ON u.role_id = r.role_id
+                      WHERE LOWER(r.role_name) = "admin" AND LOWER(u.status) = "active"');
+        return array_map(fn($r) => (int) $r->user_id, $this->resultSet());
     }
 
     public function linkTimesheetEntry(int $checkinId, int $entryId): void {

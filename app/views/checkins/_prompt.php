@@ -7,19 +7,24 @@
  */
 ?>
 <style>
-#ci-prompt .modal-content { background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: var(--raptor-radius-xl, 16px); box-shadow: var(--shadow-hover); }
+#ci-prompt .modal-content { background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: var(--raptor-radius-xl, 16px); box-shadow: var(--shadow-hover); animation: ci-pop 280ms cubic-bezier(.2, .9, .3, 1.15); }
 #ci-prompt .modal-header { background: var(--primary-soft); border-bottom: 1px solid var(--border-color); border-radius: var(--raptor-radius-xl, 16px) var(--raptor-radius-xl, 16px) 0 0; }
-#ci-prompt .modal-title { color: var(--primary-strong); font-weight: 700; font-size: 1rem; }
+#ci-prompt .modal-title { color: var(--primary-strong); font-weight: 700; font-size: 1rem; display: flex; align-items: center; gap: 8px; }
+#ci-prompt .ci-bell { display: inline-block; animation: ci-ring 1.6s ease-in-out infinite; transform-origin: top center; }
 #ci-prompt .ci-label { display: block; font-size: .74rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .4px; margin-bottom: .3rem; }
 #ci-prompt .ci-msg { font-size: .85rem; }
 #ci-toast { position: fixed; right: 1rem; bottom: 1rem; z-index: 2000; max-width: 360px; }
+#ci-toast .alert { animation: ci-slide-in 260ms cubic-bezier(.2, .8, .2, 1); }
+@keyframes ci-pop { from { opacity: 0; transform: scale(.94) translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes ci-ring { 0%, 100% { transform: rotate(0deg); } 10%, 30% { transform: rotate(14deg); } 20%, 40% { transform: rotate(-14deg); } 50% { transform: rotate(0deg); } }
+@keyframes ci-slide-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
 </style>
 
 <div class="modal fade" id="ci-prompt" tabindex="-1" aria-labelledby="ci-prompt-title" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title" id="ci-prompt-title"><i class="fa-solid fa-bell me-2"></i>Hourly update — what are you working on?</h5>
+                <h5 class="modal-title" id="ci-prompt-title"><i class="fa-solid fa-bell ci-bell"></i>Hourly update — what are you working on?</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <form id="ci-form">
@@ -78,6 +83,41 @@
     var errBox = document.getElementById('ci-error');
     var tasks = [];
     var dismissedAt = 0;
+    var baseTitle = document.title;
+    var titleTimer = null;
+
+    function playChime() {
+        try {
+            var Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) { return; }
+            var ctx = new Ctx();
+            var osc = ctx.createOscillator();
+            var gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(660, ctx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.14);
+            gain.gain.setValueAtTime(0.08, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.36);
+        } catch (e) {}
+    }
+
+    function startTitleFlash() {
+        if (titleTimer) { return; }
+        var on = false;
+        titleTimer = setInterval(function () {
+            on = !on;
+            document.title = on ? '⏰ Hourly Update Due — RAPTOR' : baseTitle;
+        }, 1200);
+    }
+
+    function stopTitleFlash() {
+        if (titleTimer) { clearInterval(titleTimer); titleTimer = null; }
+        document.title = baseTitle;
+    }
 
     function toast(msg, ok) {
         var box = document.getElementById('ci-toast');
@@ -111,8 +151,18 @@
         document.getElementById('ci-note').value = '';
         errBox.classList.add('d-none');
         modal.show();
-        if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
-            new Notification('Hourly update due', { body: 'What did you work on in the last hour?' });
+        playChime();
+        startTitleFlash();
+        if ('Notification' in window && Notification.permission === 'granted') {
+            try {
+                var firstTask = tasks[0];
+                var n = new Notification('Hourly Project & Task Update Due', {
+                    body: 'Update status for "' + firstTask.title + '" (' + firstTask.project + ') — managers & admins will be notified.',
+                    tag: 'raptor-hourly-checkin',
+                    requireInteraction: true
+                });
+                n.onclick = function () { window.focus(); n.close(); };
+            } catch (e) {}
         }
     }
 
@@ -137,7 +187,7 @@
 
     taskSel.addEventListener('change', fillProgress);
     status.addEventListener('change', function () { if (status.value === 'completed') { progress.value = 100; } });
-    modalEl.addEventListener('hidden.bs.modal', function () { dismissedAt = Date.now(); });
+    modalEl.addEventListener('hidden.bs.modal', function () { dismissedAt = Date.now(); stopTitleFlash(); });
 
     form.addEventListener('submit', function (e) {
         e.preventDefault();
@@ -167,9 +217,15 @@
     });
 
     if ('Notification' in window && Notification.permission === 'default') {
-        // Ask once, quietly, so the hourly prompt can also reach users on another tab.
-        setTimeout(function () { Notification.requestPermission(); }, 15000);
+        var askDesktopPerm = function () {
+            if (Notification.permission === 'default') {
+                Notification.requestPermission().catch(function () {});
+            }
+        };
+        document.addEventListener('click', askDesktopPerm, { once: true });
     }
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) { poll(); } });
+    window.addEventListener('focus', poll);
     setTimeout(poll, 4000);
     setInterval(poll, POLL_MS);
 })();
