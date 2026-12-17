@@ -218,10 +218,10 @@ class TimesheetsController extends Controller {
         $sheetId = (int) ($_POST['timesheet_id'] ?? 0);
         $ip = $_SERVER['REMOTE_ADDR'] ?? null;
         if ($sheetId > 0 && $this->ts->reopenToDraft($sheetId, $userId, $ip)) {
-            $this->audit('Reopened submitted timesheet to add more work entries', 'timesheets', $sheetId);
+            $this->audit('Reopened timesheet to add more work entries', 'timesheets', $sheetId);
             $this->flash('success', 'Timesheet reopened. You can now add more work entries and submit again.', $back);
         } else {
-            $this->flash('error', 'Only submitted timesheets waiting for approval can be reopened.', $back);
+            $this->flash('error', 'Only submitted or approved timesheets can be reopened.', $back);
         }
     }
 

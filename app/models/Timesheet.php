@@ -57,10 +57,13 @@ class Timesheet extends Model {
     /** Active tasks assigned to the user for optional selection when logging hours. */
     public function getUserTasks(int $userId, int $limit = 50): array {
         try {
-            $this->query("SELECT task_id, title, status
-                          FROM tasks
-                          WHERE assigned_to_user_id = :uid AND status != 'completed'
-                          ORDER BY updated_at DESC, task_id DESC
+            $this->query("SELECT t.task_id, t.title, t.status, COALESCE(p.name, '') AS project_name
+                          FROM tasks t
+                          LEFT JOIN projects p ON t.project_id = p.project_id
+                          WHERE t.assigned_to_user_id = :uid
+                            AND t.status != 'completed'
+                            AND COALESCE(t.is_archived, 0) = 0
+                          ORDER BY t.updated_at DESC, t.task_id DESC
                           LIMIT :lim");
             $this->bind(':uid', $userId);
             $this->bind(':lim', $limit);
@@ -251,7 +254,7 @@ class Timesheet extends Model {
     public function reopenToDraft(int $sheetId, int $userId, ?string $ip): bool {
         $this->query('UPDATE timesheets
                       SET status = \'draft\', submitted_at = NULL
-                      WHERE timesheet_id = :id AND user_id = :uid AND status = \'submitted\'');
+                      WHERE timesheet_id = :id AND user_id = :uid AND status IN (\'submitted\', \'approved\')');
         $this->bind(':id', $sheetId);
         $this->bind(':uid', $userId);
         $ok = $this->execute() && $this->rowCount() > 0;

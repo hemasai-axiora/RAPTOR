@@ -82,62 +82,116 @@ $tsDefault = ($tsToday >= $week_start && $tsToday <= $week_end) ? $tsToday : $we
                     </form>
                 </div>
             <?php elseif ($tsStatus === 'approved'): ?>
-                <div class="ts-notice ts-notice-ok"><i class="fa-solid fa-circle-check me-2"></i>Approved by <?php echo htmlspecialchars($sheet->approver_name ?? 'manager'); ?> on <?php echo date('M d, Y', strtotime($sheet->reviewed_at)); ?>.<?php if (!empty($sheet->manager_comments)): ?> “<?php echo htmlspecialchars($sheet->manager_comments); ?>”<?php endif; ?></div>
+                <div class="ts-notice ts-notice-ok d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <span><i class="fa-solid fa-circle-check me-2"></i>Approved by <?php echo htmlspecialchars($sheet->approver_name ?? 'manager'); ?> on <?php echo date('M d, Y', strtotime($sheet->reviewed_at)); ?>.<?php if (!empty($sheet->manager_comments)): ?> “<?php echo htmlspecialchars($sheet->manager_comments); ?>”<?php endif; ?></span>
+                    <form method="POST" action="index.php?route=timesheets/reopen" class="d-inline">
+                        <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
+                        <input type="hidden" name="timesheet_id" value="<?php echo (int) $sheet->timesheet_id; ?>">
+                        <input type="hidden" name="week_start" value="<?php echo htmlspecialchars($week_start); ?>">
+                        <button type="submit" class="btn btn-sm btn-outline-primary">
+                            <i class="fa-solid fa-plus me-1"></i>Add More Works (Reopen)
+                        </button>
+                    </form>
+                </div>
             <?php endif; ?>
 
             <?php require APPROOT . '/views/timesheets/_week_summary.php'; ?>
 
-            <!-- Add / edit entry -->
+            <!-- Log Hours (Manual Timesheet Entry) -->
             <?php if ($editable && !$is_future_week): ?>
-            <form method="POST" action="index.php?route=timesheets/saveEntry" id="ts-entry-form" class="row g-2 align-items-end mb-4">
-                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
-                <input type="hidden" name="week_start" value="<?php echo htmlspecialchars($week_start); ?>">
-                <input type="hidden" name="entry_id" id="ts-entry-id" value="">
-                <div class="col-6 col-md-2">
-                    <label class="ts-label" for="ts-date">Date</label>
-                    <input type="date" class="form-control form-control-sm" id="ts-date" name="work_date" required
-                           min="<?php echo htmlspecialchars($week_start); ?>" max="<?php echo htmlspecialchars(min($week_end, $tsToday)); ?>"
-                           value="<?php echo htmlspecialchars($tsDefault); ?>">
-                </div>
-                <div class="col-6 col-md-2">
-                    <label class="ts-label" for="ts-project">Project / Client</label>
-                    <input type="text" class="form-control form-control-sm" id="ts-project" name="project" maxlength="150" required list="ts-project-list" placeholder="e.g. Raptor CRM">
-                </div>
-                <div class="col-12 col-md-3">
-                    <label class="ts-label" for="ts-task">Task</label>
-                    <input type="text" class="form-control form-control-sm" id="ts-task" name="task" maxlength="200" required list="ts-task-list" placeholder="What did you work on?">
-                </div>
-                <div class="col-6 col-md-1">
-                    <label class="ts-label" for="ts-duration">Time</label>
-                    <input type="text" class="form-control form-control-sm" id="ts-duration" name="duration" required placeholder="2:30" title="Use 2:30, 2.5, or 2h 30m">
-                </div>
-                <div class="col-6 col-md-1 d-flex align-items-center">
-                    <div class="form-check mt-3">
-                        <input class="form-check-input" type="checkbox" id="ts-billable" name="billable" value="1">
-                        <label class="form-check-label ts-muted" for="ts-billable">Billable</label>
+            <div class="row g-3 mb-4">
+                <div class="col-lg-6">
+                    <div class="p-3 rounded-3 border h-100" style="border-color: var(--border-color); background: var(--surface-muted);">
+                        <div class="d-flex align-items-center justify-content-between mb-3">
+                            <h6 class="fw-bold mb-0 text-primary"><i class="fa-regular fa-calendar-plus me-2"></i>Log Hours Form</h6>
+                            <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="ts-cancel-edit">Cancel Edit</button>
+                        </div>
+                        <form method="POST" action="index.php?route=timesheets/saveEntry" id="ts-entry-form" class="row g-2">
+                            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
+                            <input type="hidden" name="week_start" value="<?php echo htmlspecialchars($week_start); ?>">
+                            <input type="hidden" name="entry_id" id="ts-entry-id" value="">
+
+                            <div class="col-12">
+                                <label class="ts-label" for="ts-date">Select Date</label>
+                                <input type="date" class="form-control form-control-sm" id="ts-date" name="work_date" required
+                                       min="<?php echo htmlspecialchars($week_start); ?>" max="<?php echo htmlspecialchars(min($week_end, $tsToday)); ?>"
+                                       value="<?php echo htmlspecialchars($tsDefault); ?>">
+                            </div>
+
+                            <div class="col-12">
+                                <label class="ts-label" for="ts-assoc-task">Associated Task (Optional)</label>
+                                <select class="form-select form-select-sm" id="ts-assoc-task">
+                                    <option value="">-- No Specific Task / General Work --</option>
+                                    <?php foreach (($user_tasks ?? []) as $ut): ?>
+                                        <option value="<?php echo htmlspecialchars($ut->title); ?>"
+                                                data-project="<?php echo htmlspecialchars($ut->project_name ?: 'General Work'); ?>">
+                                            <?php echo htmlspecialchars($ut->title . (!empty($ut->project_name) ? ' (' . $ut->project_name . ')' : '')); ?>
+                                        </option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+
+                            <div class="col-sm-6">
+                                <label class="ts-label" for="ts-project">Project / Client</label>
+                                <input type="text" class="form-control form-control-sm" id="ts-project" name="project" maxlength="150" required list="ts-project-list" placeholder="e.g. General Work">
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="ts-label" for="ts-task">Task Title</label>
+                                <input type="text" class="form-control form-control-sm" id="ts-task" name="task" maxlength="200" required list="ts-task-list" placeholder="What did you work on?">
+                            </div>
+
+                            <div class="col-sm-7">
+                                <label class="ts-label" for="ts-duration">Worked Duration (Hours)</label>
+                                <input type="text" class="form-control form-control-sm" id="ts-duration" name="duration" required placeholder="e.g. 8.5 or 1:30" title="Use 8.5, 2:30, or 2h 30m">
+                            </div>
+                            <div class="col-sm-5 d-flex align-items-end">
+                                <div class="form-check mb-1">
+                                    <input class="form-check-input" type="checkbox" id="ts-billable" name="billable" value="1">
+                                    <label class="form-check-label ts-muted" for="ts-billable">Billable</label>
+                                </div>
+                            </div>
+
+                            <div class="col-12">
+                                <label class="ts-label" for="ts-desc">Description of Work</label>
+                                <textarea class="form-control form-control-sm" id="ts-desc" name="description" rows="3" maxlength="2000" placeholder="Briefly describe what you worked on..."></textarea>
+                            </div>
+
+                            <div class="col-12 d-none" id="ts-extra-rows"></div>
+
+                            <div class="col-12 d-flex gap-2 mt-2">
+                                <button type="submit" class="btn btn-sm btn-primary flex-grow-1 fw-semibold" id="ts-save-btn">
+                                    <i class="fa-solid fa-plus me-1"></i>Log Hours
+                                </button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="ts-add-work-row" title="Add another work row">
+                                    <i class="fa-solid fa-layer-group me-1"></i>+ Row
+                                </button>
+                            </div>
+
+                            <datalist id="ts-project-list">
+                                <option value="General Work">
+                                <?php foreach (array_unique(array_map(fn($e) => $e->project, $entries)) as $tsP): ?>
+                                    <option value="<?php echo htmlspecialchars($tsP); ?>">
+                                <?php endforeach; ?>
+                            </datalist>
+                            <datalist id="ts-task-list">
+                                <?php foreach (($user_tasks ?? []) as $ut): ?>
+                                    <option value="<?php echo htmlspecialchars($ut->title); ?>">
+                                <?php endforeach; ?>
+                            </datalist>
+                        </form>
                     </div>
                 </div>
-                <div class="col-12 col-md-3 d-flex gap-2">
-                    <button type="submit" class="btn btn-sm btn-primary flex-grow-1" id="ts-save-btn"><i class="fa-solid fa-plus me-1"></i>Add Entry</button>
-                    <button type="button" class="btn btn-sm btn-outline-secondary" id="ts-add-work-row" title="Add another work row"><i class="fa-solid fa-layer-group me-1"></i>+ Row</button>
-                    <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="ts-cancel-edit">Cancel</button>
+
+                <div class="col-lg-6">
+                    <div class="p-3 rounded-3 border h-100 d-flex flex-column" style="border-color: var(--border-color); background: var(--surface-muted);">
+                        <div class="d-flex align-items-center justify-content-between mb-3">
+                            <h6 class="fw-bold mb-0 text-primary"><i class="fa-regular fa-clock me-2"></i>Selected Day's Entries (Editable)</h6>
+                            <span class="badge bg-primary-subtle text-primary rounded-pill" id="ts-day-badge"><?php echo htmlspecialchars($tsDefault); ?></span>
+                        </div>
+                        <div id="ts-day-entries" class="flex-grow-1 d-flex flex-column gap-2"></div>
+                    </div>
                 </div>
-                <div class="col-12">
-                    <label class="ts-label" for="ts-desc">Work details (optional)</label>
-                    <textarea class="form-control form-control-sm" id="ts-desc" name="description" rows="2" maxlength="2000" placeholder="Outcome, ticket numbers, meetings attended…"></textarea>
-                </div>
-                <div class="col-12 d-none" id="ts-extra-rows"></div>
-                <datalist id="ts-project-list">
-                    <?php foreach (array_unique(array_map(fn($e) => $e->project, $entries)) as $tsP): ?>
-                        <option value="<?php echo htmlspecialchars($tsP); ?>">
-                    <?php endforeach; ?>
-                </datalist>
-                <datalist id="ts-task-list">
-                    <?php foreach (($user_tasks ?? []) as $ut): ?>
-                        <option value="<?php echo htmlspecialchars($ut->title); ?>">
-                    <?php endforeach; ?>
-                </datalist>
-            </form>
+            </div>
             <?php endif; ?>
 
             <!-- Entries table -->
@@ -256,19 +310,94 @@ document.addEventListener('DOMContentLoaded', function () {
     var idField = document.getElementById('ts-entry-id');
     var saveBtn = document.getElementById('ts-save-btn');
     var cancelBtn = document.getElementById('ts-cancel-edit');
-    var defaults = { date: document.getElementById('ts-date').value };
+    var dateField = document.getElementById('ts-date');
+    var assocSel = document.getElementById('ts-assoc-task');
+    var projField = document.getElementById('ts-project');
+    var taskField = document.getElementById('ts-task');
+    var dayBadge = document.getElementById('ts-day-badge');
+    var dayWrap = document.getElementById('ts-day-entries');
+    var defaults = { date: dateField.value };
+
+    var allEntries = <?php echo json_encode(array_map(fn($e) => [
+        'id'       => (int) $e->entry_id,
+        'date'     => (string) $e->work_date,
+        'project'  => (string) $e->project,
+        'task'     => (string) $e->task,
+        'desc'     => (string) ($e->description ?? ''),
+        'time'     => TimesheetService::formatMinutes((int) $e->minutes),
+        'duration' => intdiv((int) $e->minutes, 60) . ':' . str_pad((string) ((int) $e->minutes % 60), 2, '0', STR_PAD_LEFT),
+        'billable' => !empty($e->billable),
+    ], $entries), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE); ?>;
+
+    function renderDayEntries() {
+        if (!dayWrap) { return; }
+        var d = dateField.value;
+        if (dayBadge) { dayBadge.textContent = d; }
+        var items = allEntries.filter(function (x) { return x.date === d; });
+        dayWrap.innerHTML = '';
+        if (!items.length) {
+            dayWrap.innerHTML = '<div class="text-center text-secondary py-4 my-auto"><i class="fa-regular fa-calendar-xmark fa-2x mb-2 d-block opacity-50"></i><div class="small">You have not logged any hours for this date.</div></div>';
+            return;
+        }
+        items.forEach(function (it) {
+            var card = document.createElement('div');
+            card.className = 'p-2 rounded border d-flex justify-content-between align-items-start gap-2';
+            card.style.borderColor = 'var(--border-color)';
+            card.style.background = 'var(--panel-dark)';
+
+            var left = document.createElement('div');
+            var ttl = document.createElement('div');
+            ttl.className = 'fw-semibold small';
+            ttl.textContent = it.task + ' · ' + it.project;
+            var meta = document.createElement('div');
+            meta.className = 'small text-secondary';
+            meta.textContent = it.time + (it.desc ? ' — ' + it.desc : '');
+            left.appendChild(ttl);
+            left.appendChild(meta);
+
+            var editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'btn btn-xs btn-sm btn-outline-primary';
+            editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
+            editBtn.title = 'Edit entry';
+            editBtn.addEventListener('click', function () {
+                var tableBtn = document.querySelector('.ts-edit-btn[data-id="' + it.id + '"]');
+                if (tableBtn) { tableBtn.click(); }
+            });
+
+            card.appendChild(left);
+            card.appendChild(editBtn);
+            dayWrap.appendChild(card);
+        });
+    }
+
+    if (assocSel) {
+        assocSel.addEventListener('change', function () {
+            var opt = assocSel.options[assocSel.selectedIndex];
+            if (assocSel.value) {
+                taskField.value = assocSel.value;
+                projField.value = (opt && opt.dataset.project) ? opt.dataset.project : 'General Work';
+            } else {
+                if (!projField.value.trim()) { projField.value = 'General Work'; }
+                taskField.value = '';
+            }
+        });
+    }
+    dateField.addEventListener('change', renderDayEntries);
+    renderDayEntries();
 
     document.querySelectorAll('.ts-edit-btn').forEach(function (btn) {
         btn.addEventListener('click', function () {
             idField.value = btn.dataset.id;
-            document.getElementById('ts-date').value = btn.dataset.date;
-            document.getElementById('ts-project').value = btn.dataset.project;
-            document.getElementById('ts-task').value = btn.dataset.task;
+            dateField.value = btn.dataset.date;
+            projField.value = btn.dataset.project;
+            taskField.value = btn.dataset.task;
             document.getElementById('ts-desc').value = btn.dataset.desc;
             document.getElementById('ts-duration').value = btn.dataset.duration;
             document.getElementById('ts-billable').checked = btn.dataset.billable === '1';
             saveBtn.innerHTML = '<i class="fa-solid fa-floppy-disk me-1"></i>Save Changes';
             cancelBtn.classList.remove('d-none');
+            renderDayEntries();
             form.scrollIntoView({ behavior: 'smooth', block: 'center' });
         });
     });
@@ -276,9 +405,10 @@ document.addEventListener('DOMContentLoaded', function () {
     cancelBtn.addEventListener('click', function () {
         form.reset();
         idField.value = '';
-        document.getElementById('ts-date').value = defaults.date;
-        saveBtn.innerHTML = '<i class="fa-solid fa-plus me-1"></i>Add Entry';
+        dateField.value = defaults.date;
+        saveBtn.innerHTML = '<i class="fa-solid fa-plus me-1"></i>Log Hours';
         cancelBtn.classList.add('d-none');
+        renderDayEntries();
     });
 
     var extraWrap = document.getElementById('ts-extra-rows');
