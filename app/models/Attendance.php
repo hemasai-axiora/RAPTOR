@@ -460,4 +460,26 @@ class Attendance extends Model {
         foreach ($params as $k => $v) { $this->bind($k, $v); }
         return $this->resultSet();
     }
+
+    /** Active non-admin/CEO employees with no attendance record on $date. */
+    public function getNotCheckedInUsers(string $date, ?array $userIds = null): array {
+        $sql = "SELECT u.user_id, u.name AS employee_name, u.email, r.role_name, e.employee_code, t.name AS team_name
+                FROM users u
+                JOIN roles r ON u.role_id = r.role_id
+                LEFT JOIN employees e ON u.user_id = e.user_id
+                LEFT JOIN teams t ON e.team_id = t.team_id
+                LEFT JOIN attendance a ON u.user_id = a.user_id AND a.work_date = :d
+                WHERE u.status = 'active'
+                  AND LOWER(r.role_name) NOT IN ('admin', 'ceo')
+                  AND a.attendance_id IS NULL";
+        if (is_array($userIds)) {
+            if (empty($userIds)) { return []; }
+            $in = implode(',', array_map('intval', $userIds));
+            $sql .= " AND u.user_id IN ($in)";
+        }
+        $sql .= ' ORDER BY u.name ASC';
+        $this->query($sql);
+        $this->bind(':d', $date);
+        return $this->resultSet();
+    }
 }
