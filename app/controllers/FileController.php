@@ -22,6 +22,17 @@ class FileController extends Controller {
             die('Invalid file key.');
         }
 
+        if (strpos($key, 'task-proof/') === 0) {
+            $db = Database::getInstance()->getConnection();
+            $stmt = $db->prepare('SELECT task_id FROM tasks WHERE proof_url = :key LIMIT 1');
+            $stmt->execute([':key' => $key]);
+            $taskId = (int) $stmt->fetchColumn();
+            if ($taskId <= 0 || !$this->model('Task')->getTaskById($taskId, $this->visibleUserIds())) {
+                http_response_code(403);
+                die('Forbidden.');
+            }
+        }
+
         if (defined('STORAGE_PROVIDER') && STORAGE_PROVIDER === 's3') {
             if (!Storage::exists($key)) {
                 http_response_code(404);

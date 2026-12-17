@@ -1788,6 +1788,7 @@ class User extends Model
 
             if ($fallbackAdminId > 0 && $fallbackAdminId !== $id) {
                 $restrictRefs = [
+                    ['tasks', 'created_by_user_id'],
                     ['dashboard_templates', 'created_by_user_id'],
                     ['recruitment_requisitions', 'hiring_manager_id'],
                     ['recruitment_requisitions', 'created_by'],
@@ -1810,6 +1811,10 @@ class User extends Model
                     } catch (Throwable $ignored) {}
                 }
             }
+
+            try {
+                $db->prepare("UPDATE tasks SET assigned_to_user_id = NULL WHERE assigned_to_user_id = :id")->execute([':id' => $id]);
+            } catch (Throwable $ignored) {}
 
             try {
                 $db->prepare("DELETE FROM data_edit_requests WHERE requested_by_user_id = :id")->execute([':id' => $id]);

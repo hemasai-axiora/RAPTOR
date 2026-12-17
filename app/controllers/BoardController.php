@@ -43,6 +43,7 @@ class BoardController extends Controller {
 
     public function index() {
         $this->requireAuth();
+        $this->requirePermission('tasks', 'view');
 
         [$scope, $project] = $this->resolveScope($_GET);
         $openTask = (int) ($_GET['task'] ?? 0);
@@ -128,6 +129,7 @@ class BoardController extends Controller {
 
     public function create() {
         $this->requireAuthApi();
+        $this->requirePermission('tasks', 'create');
         $this->requirePost();
 
         $projectId = (int) ($_POST['project_id'] ?? 0);
@@ -150,8 +152,8 @@ class BoardController extends Controller {
 
         $today = date('Y-m-d');
         $d = [
-            'title'            => trim(strip_tags((string) ($_POST['title'] ?? ''))),
-            'description'      => trim(strip_tags((string) ($_POST['description'] ?? ''))),
+            'title'            => trim((string) ($_POST['title'] ?? '')),
+            'description'      => trim((string) ($_POST['description'] ?? '')),
             'priority'         => (string) ($_POST['priority'] ?? 'medium'),
             'column'           => (string) ($_POST['column'] ?? 'todo'),
             'deadline'         => TaskBoardService::normalizeDeadline((string) ($_POST['deadline'] ?? ''), $today),
@@ -266,7 +268,7 @@ class BoardController extends Controller {
         $this->requireAuthApi();
         $this->requirePost();
         $task = $this->loadVisibleTask((int) ($_POST['task_id'] ?? 0));
-        $body = trim(strip_tags((string) ($_POST['body'] ?? '')));
+        $body = trim((string) ($_POST['body'] ?? ''));
         $err = TaskBoardService::validateComment($body);
         if ($err !== null) {
             $this->jsonError($err, 422);

@@ -119,7 +119,7 @@ foreach ($tasks as $t) {
                     $st = strtolower((string)($dt->status ?? 'pending'));
                     $isOverdue = ($st !== 'completed' && $ymd < $todayYmd);
                     $cls = $isOverdue ? 'overdue' : (in_array($st, ['pending', 'in_progress', 'completed'], true) ? $st : 'pending');
-                    $who = $dt->assigned_to_name ?? ($dt->team_name ?? 'Unassigned');
+                    $who = $dt->assignee_name ?? ($dt->team_name ?? 'Unassigned');
                 ?>
                     <a href="javascript:void(0)"
                        class="tc-pill tc-pill-<?php echo $cls; ?> tc-task-item"

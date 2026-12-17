@@ -53,6 +53,8 @@ class TasksController extends Controller {
         $filters = [
             'assigned_to_user_id' => $_GET['assigned_to_user_id'] ?? '',
             'team_id'             => $_GET['team_id'] ?? '',
+            'start_date'          => $monthStart,
+            'end_date'            => $monthEnd,
         ];
 
         $role = strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? '')));
@@ -82,10 +84,9 @@ class TasksController extends Controller {
         $this->requirePermission('tasks', 'create');
 
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $_POST = filter_input_array(INPUT_POST, FILTER_SANITIZE_SPECIAL_CHARS) ?: [];
-            $title = strip_tags(trim($_POST['title'] ?? ''));
-            $assignedTo = trim($_POST['assigned_to_user_id'] ?? '');
-            $teamId = trim($_POST['team_id'] ?? '');
+            $title = trim((string) ($_POST['title'] ?? ''));
+            $assignedTo = trim((string) ($_POST['assigned_to_user_id'] ?? ''));
+            $teamId = trim((string) ($_POST['team_id'] ?? ''));
             $startDate = $this->normalizeDatetime($_POST['start_date'] ?? '');
             $deadline = $this->normalizeDatetime($_POST['deadline'] ?? '');
 
@@ -94,9 +95,21 @@ class TasksController extends Controller {
                 $this->redirect('index.php?route=tasks/index');
                 return;
             }
+            if (mb_strlen($title) > 150) {
+                $_SESSION['task_error'] = 'Task Title must be 150 characters or fewer.';
+                $this->redirect('index.php?route=tasks/index');
+                return;
+            }
 
             if (empty($assignedTo) && empty($teamId)) {
                 $_SESSION['task_error'] = 'Please assign the task to an employee or a team.';
+                $this->redirect('index.php?route=tasks/index');
+                return;
+            }
+
+            $visible = $this->visibleUserIds();
+            if ($assignedTo !== '' && $visible !== null && !in_array((int) $assignedTo, $visible, true)) {
+                $_SESSION['task_error'] = 'You can only assign tasks within your team scope.';
                 $this->redirect('index.php?route=tasks/index');
                 return;
             }
@@ -130,18 +143,31 @@ class TasksController extends Controller {
                 'team_id' => $teamId ?: null,
                 'created_by_user_id' => $_SESSION['user_id'],
                 'title' => $title,
-                'description' => strip_tags(trim($_POST['description'] ?? '')),
+                'description' => trim((string) ($_POST['description'] ?? '')),
                 'start_date' => $startDate,
-                'priority' => trim($_POST['priority'] ?? 'medium'),
+                'priority' => trim((string) ($_POST['priority'] ?? 'medium')),
                 'deadline' => $deadline,
                 'estimated_hours' => $_POST['estimated_hours'] ?? 0,
-                'remarks' => strip_tags(trim($_POST['remarks'] ?? '')),
+                'remarks' => trim((string) ($_POST['remarks'] ?? '')),
                 'status' => 'pending',
             ];
 
             $taskId = $this->taskModel->addTask($data);
             if ($taskId) {
                 $this->audit('Created task: ' . $data['title'], 'task', (int) $taskId, null, $data);
+                if (!empty($assignedTo) && (int) $assignedTo !== (int) ($_SESSION['user_id'] ?? 0)) {
+                    try {
+                        $this->model('Notification')->addNotification(
+                            (int) $assignedTo,
+                            'New Task Assigned',
+                            'Task "' . $title . '" has been assigned to you (due ' . date('M d, h:i A', strtotime($deadline)) . ').',
+                            'task',
+                            'index.php?route=tasks/index',
+                            'info',
+                            'tasks'
+                        );
+                    } catch (Throwable $ignored) {}
+                }
                 $_SESSION['task_success'] = 'Task created successfully.';
             } else {
                 $_SESSION['task_error'] = 'Something went wrong while saving the task.';
@@ -167,11 +193,10 @@ class TasksController extends Controller {
 
     public function progress($id) {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $_POST = filter_input_array(INPUT_POST, FILTER_SANITIZE_SPECIAL_CHARS) ?: [];
             $ok = $this->taskModel->updateProgress((int) $id, [
                 'progress_percent' => $_POST['progress_percent'] ?? 0,
                 'actual_hours' => $_POST['actual_hours'] ?? 0,
-                'remarks' => strip_tags(trim($_POST['remarks'] ?? '')),
+                'remarks' => trim((string) ($_POST['remarks'] ?? '')),
             ], $this->visibleUserIds());
             if ($ok) {
                 $this->audit('Updated task #' . (int) $id . ' progress', 'task', (int) $id);
@@ -182,7 +207,6 @@ class TasksController extends Controller {
 
     public function complete($id) {
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $_POST = filter_input_array(INPUT_POST, FILTER_SANITIZE_SPECIAL_CHARS) ?: [];
             $task = $this->taskModel->getTaskById((int) $id, $this->visibleUserIds());
             if (!$task) {
                 $this->redirect('index.php?route=tasks/index');
@@ -203,7 +227,7 @@ class TasksController extends Controller {
             $ok = $this->taskModel->completeWithProof(
                 (int) $id,
                 $proofKey,
-                strip_tags(trim($_POST['remarks'] ?? '')),
+                trim((string) ($_POST['remarks'] ?? '')),
                 (float) ($_POST['actual_hours'] ?? 0),
                 $this->visibleUserIds()
             );
@@ -218,15 +242,21 @@ class TasksController extends Controller {
         $this->requirePermission('tasks', 'assign');
 
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $_POST = filter_input_array(INPUT_POST, FILTER_SANITIZE_SPECIAL_CHARS) ?: [];
-            $rawDecision = strtolower(trim($_POST['review_action'] ?? $_POST['decision'] ?? ''));
+            $task = $this->taskModel->getTaskById((int) $id, $this->visibleUserIds());
+            $role = strtolower(trim((string) ($_SESSION['user_role'] ?? '')));
+            if ($task && (int) $task->assigned_to_user_id === (int) ($_SESSION['user_id'] ?? 0) && !in_array($role, ['admin', 'ceo'], true)) {
+                $_SESSION['task_error'] = 'You cannot review your own task.';
+                $this->redirect('index.php?route=tasks/index');
+                return;
+            }
+            $rawDecision = strtolower(trim((string) ($_POST['review_action'] ?? $_POST['decision'] ?? '')));
             if (in_array($rawDecision, ['approve', 'approved'], true)) {
                 $decision = 'approved';
             } else {
                 $decision = 'rejected';
             }
 
-            $remark = strip_tags(trim($_POST['review_remark'] ?? ''));
+            $remark = trim((string) ($_POST['review_remark'] ?? ''));
             if ($this->taskModel->review((int) $id, $decision, (int) $_SESSION['user_id'], $remark, $this->visibleUserIds())) {
                 $this->audit('Reviewed task #' . (int) $id . ' as ' . $decision, 'task', (int) $id);
                 $_SESSION['task_success'] = 'Task reviewed as ' . ucfirst($decision) . '.';
