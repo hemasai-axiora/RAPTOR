@@ -181,10 +181,12 @@ if (!function_exists('renderOrgTree')) {
 .org-node-sub { font-size: 0.72rem; color: var(--text-secondary); }
 .org-card-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border-color); }
 .org-report-pill { font-size: 0.72rem; font-weight: 600; color: var(--text-secondary); background: var(--surface-soft); padding: 2px 8px; border-radius: 6px; }
-.org-tree ul.org-leaf-stack { display: flex !important; flex-direction: column !important; align-items: center; gap: 8px; padding-top: 16px !important; }
-.org-tree ul.org-leaf-stack > li { float: none !important; padding: 0 !important; width: 100%; display: flex; justify-content: center; }
+.org-tree li.node-collapsed > ul { display: none !important; }
+.org-tree ul.org-leaf-stack { display: grid; grid-template-columns: repeat(2, minmax(200px, 1fr)); gap: 10px; padding-top: 16px; max-width: 500px; margin: 0 auto; }
+.org-tree ul.org-leaf-stack:has(> li:only-child) { grid-template-columns: minmax(220px, 260px); justify-content: center; }
+.org-tree ul.org-leaf-stack > li { float: none; padding: 0; width: 100%; display: flex; justify-content: center; }
 .org-tree ul.org-leaf-stack > li::before, .org-tree ul.org-leaf-stack > li::after { display: none !important; }
-.org-card-leaf { width: 250px !important; min-width: 220px; max-width: 270px; padding: 8px 12px !important; }
+.org-card-leaf { width: 100% !important; min-width: 200px; max-width: 250px; padding: 8px 12px !important; }
 .org-leaf-row { display: flex; align-items: center; gap: 10px; padding-right: 14px; }
 
 /* Auto-Grid mode: wraps large teams into responsive grids so all profiles fit on screen */
@@ -915,32 +917,36 @@ $(function () {
 
     // --- Hierarchy Tree Maximize / Minimize & Zoom Controls ---
     $(document).on('click', '.org-toggle-btn', function(e) {
+        e.preventDefault();
         e.stopPropagation();
         var $btn = $(this);
         var $node = $btn.closest('li');
         var $subList = $node.children('ul');
 
-        if ($subList.is(':visible')) {
-            $subList.slideUp(200);
-            $btn.html('<i class="fa-solid fa-plus"></i>').attr('title', 'Expand Sub-tree');
+        if (!$node.hasClass('node-collapsed')) {
             $node.addClass('node-collapsed');
+            $subList.hide();
+            $btn.html('<i class="fa-solid fa-plus"></i>').attr('title', 'Expand Sub-tree');
         } else {
-            $subList.slideDown(200);
-            $btn.html('<i class="fa-solid fa-minus"></i>').attr('title', 'Minimize Sub-tree');
             $node.removeClass('node-collapsed');
+            $subList.css('display', '');
+            $btn.html('<i class="fa-solid fa-minus"></i>').attr('title', 'Minimize Sub-tree');
         }
     });
 
     $('#btn-tree-expand-all').on('click', function() {
-        $('.org-tree ul').slideDown(200);
-        $('.org-toggle-btn').html('<i class="fa-solid fa-minus"></i>').attr('title', 'Minimize Sub-tree');
         $('.org-tree li').removeClass('node-collapsed');
+        $('.org-tree ul').css('display', '');
+        $('.org-toggle-btn').html('<i class="fa-solid fa-minus"></i>').attr('title', 'Minimize Sub-tree');
     });
 
     $('#btn-tree-collapse-all').on('click', function() {
-        $('.org-tree ul ul').slideUp(200);
-        $('.org-tree ul ul').parent('li').find('> .org-node .org-toggle-btn').html('<i class="fa-solid fa-plus"></i>').attr('title', 'Expand Sub-tree');
-        $('.org-tree ul ul').parent('li').addClass('node-collapsed');
+        $('.org-tree ul ul').each(function() {
+            $(this).hide();
+            var $li = $(this).parent('li');
+            $li.addClass('node-collapsed');
+            $li.find('> .org-node .org-toggle-btn').html('<i class="fa-solid fa-plus"></i>').attr('title', 'Expand Sub-tree');
+        });
     });
 
     var treeScale = 1.0;
