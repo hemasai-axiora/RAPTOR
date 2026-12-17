@@ -328,6 +328,7 @@ class AttendanceController extends Controller {
         $role = strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? '')));
         $visibleIds = in_array($role, ['admin', 'hr', 'manager', 'ceo', 'employer'], true) ? null : $this->visibleUserIds();
         $rows = $this->att->getReport(['from' => $from, 'to' => $to, 'user_ids' => $visibleIds]);
+        $notCheckedIn = $this->att->getNotCheckedInUsers($to, $visibleIds);
 
         header('Content-Type: text/csv; charset=utf-8');
         header('Content-Disposition: attachment; filename="attendance_' . $from . '_to_' . $to . '.csv"');
@@ -347,6 +348,22 @@ class AttendanceController extends Controller {
                 $r->geofence_ok === null ? 'N/A' : ($r->geofence_ok ? 'In' : 'Out'),
                 $r->status,
                 $r->attendance_status ?? '',
+            ]);
+        }
+        foreach ($notCheckedIn as $nc) {
+            fputcsv($out, [
+                $to,
+                $nc->employee_name,
+                $nc->team_name ?? '',
+                '',
+                '',
+                0,
+                0,
+                'No',
+                'No',
+                'N/A',
+                'NOT CHECKED IN',
+                'Pending',
             ]);
         }
         fclose($out);
