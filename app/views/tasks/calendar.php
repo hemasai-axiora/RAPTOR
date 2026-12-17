@@ -286,11 +286,8 @@ $dayPayloads = [];
         <div class="text-secondary small">Daily team task completion percentages &amp; employee breakdown. Click any active day to inspect tasks.</div>
     </div>
     <div class="d-flex gap-2">
-        <a href="index.php?route=tasks/index" class="btn btn-sm btn-outline-primary">
-            <i class="fa-solid fa-table-columns me-1"></i>Task Board
-        </a>
         <a href="index.php?route=board/index" class="btn btn-sm btn-primary">
-            <i class="fa-solid fa-kanban me-1"></i>Work Board
+            <i class="fa-solid fa-table-columns me-1"></i>Work Board
         </a>
     </div>
 </div>
@@ -568,7 +565,6 @@ $dayPayloads = [];
                 <div class="d-flex flex-column gap-2" id="tc-d-tasks"></div>
             </div>
             <div class="modal-footer border-secondary">
-                <a href="index.php?route=tasks/index" class="btn btn-sm btn-outline-primary">Open Task Board</a>
                 <a href="index.php?route=board/index" class="btn btn-sm btn-primary">Open Work Board</a>
                 <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Close</button>
             </div>
