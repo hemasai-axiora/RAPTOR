@@ -264,6 +264,18 @@ class Timesheet extends Model {
         return $ok;
     }
 
+    /** Timestamp of the latest approval action on a sheet, or null if never approved. */
+    public function lastApprovedAt(int $sheetId): ?string {
+        try {
+            $this->query("SELECT MAX(created_at) AS approved_at FROM timesheet_approvals WHERE timesheet_id = :id AND action = 'approved'");
+            $this->bind(':id', $sheetId);
+            $row = $this->single();
+            return !empty($row->approved_at) ? (string) $row->approved_at : null;
+        } catch (Throwable $e) {
+            return null;
+        }
+    }
+
     /** Approve or reject a submitted sheet. Guarded on status so double-clicks are harmless. */
     public function review(int $sheetId, int $reviewerId, string $decision, string $comments, ?string $ip): bool {
         $this->query('UPDATE timesheets

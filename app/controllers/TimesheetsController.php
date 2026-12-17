@@ -61,6 +61,8 @@ class TimesheetsController extends Controller {
             'recent'         => $this->ts->getRecentSheets($userId, 8),
             'user_tasks'     => $this->ts->getUserTasks($userId),
             'is_reviewer'    => in_array($_SESSION['user_role'] ?? '', self::REVIEWER_ROLES, true),
+            'is_admin'       => strtolower((string) ($_SESSION['user_role'] ?? '')) === 'admin',
+            'last_approved_at' => $sheet ? $this->ts->lastApprovedAt((int) $sheet->timesheet_id) : null,
         ];
         $this->viewWithLayout('timesheets/index', 'main', $data);
     }
@@ -121,6 +123,11 @@ class TimesheetsController extends Controller {
             }
             if (!TimesheetService::isEditable($existing->status)) {
                 $this->flash('error', 'This timesheet is locked because it has been submitted or approved.', $back);
+                return;
+            }
+            $lastApproved = $this->ts->lastApprovedAt((int) $existing->timesheet_id);
+            if ($lastApproved !== null && strtotime((string) ($existing->updated_at ?? $existing->created_at)) <= strtotime($lastApproved)) {
+                $this->flash('error', 'Approved entries cannot be edited.', $back);
                 return;
             }
             $sheetId = (int) $existing->timesheet_id;
@@ -225,12 +232,16 @@ class TimesheetsController extends Controller {
         }
     }
 
-    /** Delete an entry from an editable sheet. POST. */
+    /** Delete an entry from an editable sheet (admin only). POST. */
     public function deleteEntry($id = 0) {
         $userId = (int) $_SESSION['user_id'];
         $back = 'index.php?route=timesheets/index';
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             $this->redirect($back);
+            return;
+        }
+        if (strtolower((string) ($_SESSION['user_role'] ?? '')) !== 'admin') {
+            $this->flash('error', 'Only administrators can delete timesheet entries.', $back);
             return;
         }
         $existing = $this->ts->getEntry((int) $id);

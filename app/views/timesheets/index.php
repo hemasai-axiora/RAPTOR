@@ -209,7 +209,9 @@ $tsDefault = ($tsToday >= $week_start && $tsToday <= $week_end) ? $tsToday : $we
                             <i class="fa-regular fa-clock fa-2x d-block mb-2"></i>No work logged for this week yet.
                         </td></tr>
                     <?php else: ?>
-                        <?php foreach ($entries as $tsE): ?>
+                        <?php foreach ($entries as $tsE):
+                            $isLockedApproved = !empty($last_approved_at) && strtotime((string) ($tsE->updated_at ?? $tsE->created_at)) <= strtotime((string) $last_approved_at);
+                        ?>
                         <tr>
                             <td class="text-nowrap"><?php echo date('D, M d', strtotime($tsE->work_date)); ?></td>
                             <td><?php echo htmlspecialchars($tsE->project); ?></td>
@@ -221,20 +223,26 @@ $tsDefault = ($tsToday >= $week_start && $tsToday <= $week_end) ? $tsToday : $we
                             <td class="text-end fw-bold text-nowrap"><?php echo TimesheetService::formatMinutes((int) $tsE->minutes); ?></td>
                             <?php if ($editable): ?>
                             <td class="text-end text-nowrap">
-                                <button type="button" class="btn btn-sm btn-outline-primary ts-edit-btn"
-                                        data-id="<?php echo (int) $tsE->entry_id; ?>"
-                                        data-date="<?php echo htmlspecialchars($tsE->work_date); ?>"
-                                        data-project="<?php echo htmlspecialchars($tsE->project); ?>"
-                                        data-task="<?php echo htmlspecialchars($tsE->task); ?>"
-                                        data-desc="<?php echo htmlspecialchars($tsE->description ?? ''); ?>"
-                                        data-duration="<?php echo intdiv((int) $tsE->minutes, 60) . ':' . str_pad((string) ((int) $tsE->minutes % 60), 2, '0', STR_PAD_LEFT); ?>"
-                                        data-billable="<?php echo (int) $tsE->billable; ?>" title="Edit">
-                                    <i class="fa-solid fa-pen"></i>
-                                </button>
-                                <form method="POST" action="index.php?route=timesheets/deleteEntry/<?php echo (int) $tsE->entry_id; ?>" class="d-inline" onsubmit="return confirm('Delete this entry?');">
-                                    <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
-                                    <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete"><i class="fa-solid fa-trash"></i></button>
-                                </form>
+                                <?php if (!$isLockedApproved): ?>
+                                    <button type="button" class="btn btn-sm btn-outline-primary ts-edit-btn"
+                                            data-id="<?php echo (int) $tsE->entry_id; ?>"
+                                            data-date="<?php echo htmlspecialchars($tsE->work_date); ?>"
+                                            data-project="<?php echo htmlspecialchars($tsE->project); ?>"
+                                            data-task="<?php echo htmlspecialchars($tsE->task); ?>"
+                                            data-desc="<?php echo htmlspecialchars($tsE->description ?? ''); ?>"
+                                            data-duration="<?php echo intdiv((int) $tsE->minutes, 60) . ':' . str_pad((string) ((int) $tsE->minutes % 60), 2, '0', STR_PAD_LEFT); ?>"
+                                            data-billable="<?php echo (int) $tsE->billable; ?>" title="Edit">
+                                        <i class="fa-solid fa-pen"></i>
+                                    </button>
+                                <?php else: ?>
+                                    <span class="badge bg-success-subtle text-success" title="Already approved"><i class="fa-solid fa-lock me-1"></i>Approved</span>
+                                <?php endif; ?>
+                                <?php if (!empty($is_admin)): ?>
+                                    <form method="POST" action="index.php?route=timesheets/deleteEntry/<?php echo (int) $tsE->entry_id; ?>" class="d-inline" onsubmit="return confirm('Delete this entry?');">
+                                        <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete"><i class="fa-solid fa-trash"></i></button>
+                                    </form>
+                                <?php endif; ?>
                             </td>
                             <?php endif; ?>
                         </tr>
@@ -327,6 +335,7 @@ document.addEventListener('DOMContentLoaded', function () {
         'time'     => TimesheetService::formatMinutes((int) $e->minutes),
         'duration' => intdiv((int) $e->minutes, 60) . ':' . str_pad((string) ((int) $e->minutes % 60), 2, '0', STR_PAD_LEFT),
         'billable' => !empty($e->billable),
+        'locked'   => !empty($last_approved_at) && strtotime((string) ($e->updated_at ?? $e->created_at)) <= strtotime((string) $last_approved_at),
     ], $entries), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE); ?>;
 
     function renderDayEntries() {
@@ -355,18 +364,24 @@ document.addEventListener('DOMContentLoaded', function () {
             left.appendChild(ttl);
             left.appendChild(meta);
 
-            var editBtn = document.createElement('button');
-            editBtn.type = 'button';
-            editBtn.className = 'btn btn-xs btn-sm btn-outline-primary';
-            editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
-            editBtn.title = 'Edit entry';
-            editBtn.addEventListener('click', function () {
-                var tableBtn = document.querySelector('.ts-edit-btn[data-id="' + it.id + '"]');
-                if (tableBtn) { tableBtn.click(); }
-            });
-
             card.appendChild(left);
-            card.appendChild(editBtn);
+            if (!it.locked) {
+                var editBtn = document.createElement('button');
+                editBtn.type = 'button';
+                editBtn.className = 'btn btn-xs btn-sm btn-outline-primary';
+                editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>';
+                editBtn.title = 'Edit entry';
+                editBtn.addEventListener('click', function () {
+                    var tableBtn = document.querySelector('.ts-edit-btn[data-id="' + it.id + '"]');
+                    if (tableBtn) { tableBtn.click(); }
+                });
+                card.appendChild(editBtn);
+            } else {
+                var lockSpan = document.createElement('span');
+                lockSpan.className = 'badge bg-success-subtle text-success';
+                lockSpan.textContent = 'Approved';
+                card.appendChild(lockSpan);
+            }
             dayWrap.appendChild(card);
         });
     }
