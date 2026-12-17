@@ -1765,6 +1765,11 @@
                                 <i class="fa-solid fa-tower-observation"></i><span>Command Center</span>
                             </a>
                         </li>
+                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'work_board') ? 'active' : ''; ?>">
+                            <a href="index.php?route=board/index">
+                                <i class="fa-solid fa-table-columns"></i><span>Work Board</span>
+                            </a>
+                        </li>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'task_dashboard') ? 'active' : ''; ?>">
                             <a href="index.php?route=projects/dashboard">
                                 <i class="fa-solid fa-chart-pie"></i><span>Task Dashboard</span>

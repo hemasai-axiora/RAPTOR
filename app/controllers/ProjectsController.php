@@ -41,6 +41,7 @@ class ProjectsController extends Controller {
             'status'       => $status,
             'can_create'   => in_array($this->role(), Project::CREATOR_ROLES, true),
             'users'        => in_array($this->role(), Project::CREATOR_ROLES, true) ? $this->projects->getActiveUsers() : [],
+            'teams'        => in_array($this->role(), Project::CREATOR_ROLES, true) ? $this->model('Team')->getTeams() : [],
         ];
         $this->viewWithLayout('projects/index', 'main', $data);
     }
@@ -121,6 +122,7 @@ class ProjectsController extends Controller {
             'checkins'   => $this->projects->getRecentCheckins((int) $project->project_id, 30),
             'can_manage' => $this->projects->canManage($project, $this->role(), $this->uid()),
             'users'      => $this->projects->getActiveUsers(),
+            'teams'      => $this->model('Team')->getTeams(),
             'task_pct'   => CheckinService::percent($done, count($tasks)),
             'tasks_done' => $done,
             'logged_minutes' => $logged,
@@ -152,6 +154,9 @@ class ProjectsController extends Controller {
             $this->notificationModel->addNotification($d['manager_user_id'], 'Project Assigned',
                 "You were made project manager of \"{$d['name']}\".", 'project', 'index.php?route=projects/show/' . $id, 'info', 'projects');
         }
+        if ($d['team_id'] > 0) {
+            $this->notifyTeam($id, $d['name'], $d['manager_user_id']);
+        }
         $this->audit("Created project \"{$d['name']}\"", 'projects', $id);
         $this->flash('success', 'Project created. Add members and tasks below.', 'index.php?route=projects/show/' . $id);
     }
@@ -168,7 +173,11 @@ class ProjectsController extends Controller {
             $this->flash('error', $err, $this->back($project));
             return;
         }
+        $teamChanged = $d['team_id'] > 0 && $d['team_id'] !== (int) ($project->team_id ?? 0);
         if ($this->projects->updateProject((int) $project->project_id, $d)) {
+            if ($teamChanged) {
+                $this->notifyTeam((int) $project->project_id, $d['name'], $d['manager_user_id']);
+            }
             $this->audit("Updated project \"{$d['name']}\" (status: {$d['status']})", 'projects', (int) $project->project_id);
             $this->flash('success', 'Project updated.', $this->back($project));
         } else {
@@ -297,11 +306,25 @@ class ProjectsController extends Controller {
             'client_name'     => $s('client_name', 150),
             'description'     => $s('description', 5000),
             'manager_user_id' => (int) ($_POST['manager_user_id'] ?? 0),
+            'team_id'         => max(0, (int) ($_POST['team_id'] ?? 0)),
             'status'          => (string) ($_POST['status'] ?? 'active'),
             'start_date'      => trim((string) ($_POST['start_date'] ?? '')),
             'end_date'        => trim((string) ($_POST['end_date'] ?? '')),
             'budget_hours'    => trim((string) ($_POST['budget_hours'] ?? '')),
         ];
+    }
+
+    /** Tell every member of a newly assigned team that the project is now on their Work Board. */
+    private function notifyTeam(int $projectId, string $name, int $managerId): void {
+        foreach ($this->projects->getMembers($projectId) as $m) {
+            $memberId = (int) $m->user_id;
+            if ($memberId === $this->uid() || $memberId === $managerId) {
+                continue;
+            }
+            $this->notificationModel->addNotification($memberId, 'Project Assigned to Your Team',
+                "Your team is now working on \"{$name}\". Open the Work Board to see its tasks.",
+                'project', 'index.php?route=board/index&project=' . $projectId, 'info', 'projects');
+        }
     }
 
     private function back($project): string {
