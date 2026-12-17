@@ -461,6 +461,14 @@ $(function () {
         return `${pad(m)}m ${pad(s)}s`;
     }
 
+    // --- 10-Hour & Hourly Overtime Verification State (must be declared before tickTimers) ---
+    let overtimeModalInstance = null;
+    let overtimeCountdownInterval = null;
+    let isOvertimeModalShowing = false;
+    const currentUserId = <?php echo json_encode($_SESSION['user_id'] ?? 0); ?>;
+    const workDateStr = <?php echo json_encode($today->work_date ?? date('Y-m-d')); ?>;
+    const storageKeyConfirmedHour = 'raptor_ot_confirmed_hr_' + currentUserId + '_' + workDateStr;
+
     // --- Live worked clock & shift progress engine (1-second precision) ---
     const workedClock = document.getElementById('worked-clock');
     if (workedClock && workedClock.dataset.login && workedClock.dataset.login !== '0') {
@@ -625,13 +633,6 @@ $(function () {
     }
 
     // --- 10-Hour & Hourly Overtime Verification & Auto Clock-Out Engine ---
-    let overtimeModalInstance = null;
-    let overtimeCountdownInterval = null;
-    let isOvertimeModalShowing = false;
-    const currentUserId = <?php echo json_encode($_SESSION['user_id'] ?? 0); ?>;
-    const workDateStr = <?php echo json_encode($today->work_date ?? date('Y-m-d')); ?>;
-    const storageKeyConfirmedHour = 'raptor_ot_confirmed_hr_' + currentUserId + '_' + workDateStr;
-
     function executeAutoClockOut(reasonText) {
         if (overtimeCountdownInterval) clearInterval(overtimeCountdownInterval);
         if (overtimeModalInstance) {
