@@ -55,28 +55,34 @@ $totHrs = round($totMins / 60, 1);
     </form>
 </div>
 
-<!-- Summary Tiles (Theme-aware) -->
+<!-- Summary Tiles (Interactive / Clickable) -->
 <div class="row g-3 mb-4">
-    <div class="col-6 col-md-3">
-        <div class="pulse-card text-center" style="background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: 12px; padding: 1.25rem; box-shadow: var(--shadow-soft);">
+    <div class="col-6 col-md">
+        <div class="pulse-card text-center att-stat-tile" data-att-filter="all" style="cursor:pointer; background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: 12px; padding: 1.25rem; box-shadow: var(--shadow-soft); transition: border-color 0.15s, transform 0.15s;">
             <div class="card-title mb-1" style="font-size:0.75rem; font-weight:700; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px;">Total Records</div>
             <div class="fs-3 fw-bold" style="color: var(--text-primary); font-weight: 800;"><?php echo count($rows); ?></div>
         </div>
     </div>
-    <div class="col-6 col-md-3">
-        <div class="pulse-card text-center" style="background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: 12px; padding: 1.25rem; box-shadow: var(--shadow-soft);">
+    <div class="col-6 col-md">
+        <div class="pulse-card text-center att-stat-tile" data-att-filter="late" style="cursor:pointer; background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: 12px; padding: 1.25rem; box-shadow: var(--shadow-soft); transition: border-color 0.15s, transform 0.15s;">
             <div class="card-title mb-1" style="font-size:0.75rem; font-weight:700; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px;">Late Logins</div>
             <div class="fs-3 fw-bold text-danger" style="font-weight: 800;"><?php echo $totLate; ?></div>
         </div>
     </div>
-    <div class="col-6 col-md-3">
-        <div class="pulse-card text-center" style="background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: 12px; padding: 1.25rem; box-shadow: var(--shadow-soft);">
+    <div class="col-6 col-md">
+        <div class="pulse-card text-center att-stat-tile" data-att-filter="early" style="cursor:pointer; background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: 12px; padding: 1.25rem; box-shadow: var(--shadow-soft); transition: border-color 0.15s, transform 0.15s;">
             <div class="card-title mb-1" style="font-size:0.75rem; font-weight:700; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px;">Early Logouts</div>
             <div class="fs-3 fw-bold text-warning" style="font-weight: 800;"><?php echo $totEarly; ?></div>
         </div>
     </div>
-    <div class="col-6 col-md-3">
-        <div class="pulse-card text-center" style="background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: 12px; padding: 1.25rem; box-shadow: var(--shadow-soft);">
+    <div class="col-6 col-md">
+        <div class="pulse-card text-center att-stat-tile" data-att-filter="pending" style="cursor:pointer; background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: 12px; padding: 1.25rem; box-shadow: var(--shadow-soft); transition: border-color 0.15s, transform 0.15s;">
+            <div class="card-title mb-1" style="font-size:0.75rem; font-weight:700; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px;">Pending Attendance</div>
+            <div class="fs-3 fw-bold" style="color: #d97706; font-weight: 800;"><?php echo count($not_checked_in ?? []); ?></div>
+        </div>
+    </div>
+    <div class="col-6 col-md">
+        <div class="pulse-card text-center att-stat-tile" data-att-filter="all" style="cursor:pointer; background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: 12px; padding: 1.25rem; box-shadow: var(--shadow-soft); transition: border-color 0.15s, transform 0.15s;">
             <div class="card-title mb-1" style="font-size:0.75rem; font-weight:700; color: var(--text-secondary); text-transform:uppercase; letter-spacing:0.5px;">Total Hours</div>
             <div class="fs-3 fw-bold" style="color: var(--text-primary); font-weight: 800;"><?php echo $totHrs; ?></div>
         </div>
@@ -84,7 +90,7 @@ $totHrs = round($totMins / 60, 1);
 </div>
 
 <!-- Table Container -->
-<div class="pulse-card" style="background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: 14px; padding: 1.75rem; box-shadow: var(--shadow-soft);">
+<div class="pulse-card" id="attendance-logs-card" style="background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: 14px; padding: 1.75rem; box-shadow: var(--shadow-soft);">
     
     <!-- Table Header Section -->
     <div style="display:flex; align-items:center; gap:0.6rem; background: var(--primary-soft); padding:0.85rem 1.1rem; border-radius:10px; border-left:4px solid var(--primary); margin-bottom:1.5rem;">
@@ -122,7 +128,7 @@ $totHrs = round($totMins / 60, 1);
             <?php else: foreach ($rows as $i => $r):
                 $rowBg = ($i % 2 === 0) ? 'var(--panel-dark)' : 'var(--surface-soft)';
             ?>
-                <tr style="background: <?php echo $rowBg; ?>; border-bottom: 1px solid var(--border-color); transition: background 0.15s;"
+                <tr data-late="<?php echo !empty($r->is_late) ? '1' : '0'; ?>" data-early="<?php echo !empty($r->is_early_logout) ? '1' : '0'; ?>" style="background: <?php echo $rowBg; ?>; border-bottom: 1px solid var(--border-color); transition: background 0.15s;"
                     onmouseover="this.style.background='var(--primary-soft)'" onmouseout="this.style.background='<?php echo $rowBg; ?>'">
                     <td style="padding:0.85rem 1rem; color: var(--text-secondary); font-size:0.88rem;">
                         <?php echo date('M d, Y', strtotime($r->work_date)); ?>
@@ -231,7 +237,7 @@ $totHrs = round($totMins / 60, 1);
 </div>
 
 <!-- Pending Attendance (Not Checked In on To Date) -->
-<div class="pulse-card mt-4" style="background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: 14px; padding: 1.75rem; box-shadow: var(--shadow-soft);">
+<div class="pulse-card mt-4" id="attendance-pending-card" style="background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: 14px; padding: 1.75rem; box-shadow: var(--shadow-soft);">
     <div style="display:flex; align-items:center; justify-content:space-between; gap:0.6rem; background: rgba(245, 158, 11, 0.12); padding:0.85rem 1.1rem; border-radius:10px; border-left:4px solid #f59e0b; margin-bottom:1.25rem;">
         <div style="display:flex; align-items:center; gap:0.6rem;">
             <i class="fa-solid fa-user-clock" style="color: #d97706; font-size:1.05rem;"></i>
@@ -273,12 +279,46 @@ $totHrs = round($totMins / 60, 1);
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     var inp = document.getElementById('att-report-search');
-    if (!inp) return;
-    inp.addEventListener('input', function () {
-        var q = (inp.value || '').toLowerCase().trim();
-        document.querySelectorAll('#attendance-report-table tbody tr, #attendance-pending-table tbody tr').forEach(function (tr) {
+    var activeFilter = 'all';
+
+    function applyAttendanceFilters() {
+        var q = inp ? (inp.value || '').toLowerCase().trim() : '';
+        document.querySelectorAll('#attendance-report-table tbody tr').forEach(function (tr) {
+            if (tr.querySelector('td[colspan]')) return;
+            var matchSearch = (q === '' || (tr.textContent || '').toLowerCase().indexOf(q) !== -1);
+            var matchTile = true;
+            if (activeFilter === 'late') matchTile = tr.dataset.late === '1';
+            else if (activeFilter === 'early') matchTile = tr.dataset.early === '1';
+            tr.style.display = (matchSearch && matchTile) ? '' : 'none';
+        });
+        document.querySelectorAll('#attendance-pending-table tbody tr').forEach(function (tr) {
             if (tr.querySelector('td[colspan]')) return;
             tr.style.display = (q === '' || (tr.textContent || '').toLowerCase().indexOf(q) !== -1) ? '' : 'none';
+        });
+    }
+
+    if (inp) {
+        inp.addEventListener('input', applyAttendanceFilters);
+    }
+
+    document.querySelectorAll('.att-stat-tile').forEach(function (tile) {
+        tile.addEventListener('click', function () {
+            document.querySelectorAll('.att-stat-tile').forEach(function (t) {
+                t.style.borderColor = 'var(--border-color)';
+            });
+            tile.style.borderColor = 'var(--primary)';
+            var f = tile.dataset.attFilter || 'all';
+            if (f === 'pending') {
+                activeFilter = 'all';
+                applyAttendanceFilters();
+                var pendCard = document.getElementById('attendance-pending-card');
+                if (pendCard) pendCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } else {
+                activeFilter = f;
+                applyAttendanceFilters();
+                var logsCard = document.getElementById('attendance-logs-card');
+                if (logsCard) logsCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
         });
     });
 });
