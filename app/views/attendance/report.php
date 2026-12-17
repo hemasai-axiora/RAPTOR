@@ -229,13 +229,54 @@ $totHrs = round($totMins / 60, 1);
         <strong>Flags Guide:</strong> <span class="badge bg-danger-subtle text-danger me-1">L</span> Late Login &middot; <span class="badge bg-warning-subtle text-warning me-1">E</span> Early Logout &middot; <span class="badge bg-info-subtle text-info">G</span> Outside Geofence Boundary
     </div>
 </div>
+
+<!-- Pending Attendance (Not Checked In on To Date) -->
+<div class="pulse-card mt-4" style="background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: 14px; padding: 1.75rem; box-shadow: var(--shadow-soft);">
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:0.6rem; background: rgba(245, 158, 11, 0.12); padding:0.85rem 1.1rem; border-radius:10px; border-left:4px solid #f59e0b; margin-bottom:1.25rem;">
+        <div style="display:flex; align-items:center; gap:0.6rem;">
+            <i class="fa-solid fa-user-clock" style="color: #d97706; font-size:1.05rem;"></i>
+            <h5 style="margin:0; font-size:0.98rem; font-weight:700; color: #d97706;">
+                Pending Attendance — Not Checked In (<?php echo htmlspecialchars($to); ?>)
+            </h5>
+        </div>
+        <span class="badge bg-warning text-dark"><?php echo count($not_checked_in ?? []); ?> Pending</span>
+    </div>
+    <div class="table-responsive">
+        <table class="table align-middle mb-0" id="attendance-pending-table">
+            <thead>
+                <tr style="background: var(--primary-soft);">
+                    <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; padding:0.75rem 1rem;">Emp ID</th>
+                    <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; padding:0.75rem 1rem;">Employee</th>
+                    <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; padding:0.75rem 1rem;">Role</th>
+                    <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; padding:0.75rem 1rem;">Team</th>
+                    <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; padding:0.75rem 1rem;">Status</th>
+                </tr>
+            </thead>
+            <tbody>
+            <?php if (empty($not_checked_in)): ?>
+                <tr>
+                    <td colspan="5" class="text-center py-4 text-success fw-semibold">All active employees have checked in on <?php echo htmlspecialchars($to); ?>.</td>
+                </tr>
+            <?php else: foreach ($not_checked_in as $nc): ?>
+                <tr>
+                    <td class="font-monospace small" style="padding:0.75rem 1rem; color: var(--text-secondary);"><?php echo htmlspecialchars($nc->employee_code ?: '—'); ?></td>
+                    <td class="fw-semibold" style="padding:0.75rem 1rem; color: var(--text-primary);"><?php echo htmlspecialchars($nc->employee_name); ?></td>
+                    <td style="padding:0.75rem 1rem; color: var(--text-secondary);"><?php echo htmlspecialchars(strtoupper($nc->role_name ?? 'EMPLOYEE')); ?></td>
+                    <td style="padding:0.75rem 1rem; color: var(--text-secondary);"><?php echo htmlspecialchars($nc->team_name ?? '—'); ?></td>
+                    <td style="padding:0.75rem 1rem;"><span class="badge bg-warning-subtle text-warning border border-warning-subtle">NOT CHECKED IN</span></td>
+                </tr>
+            <?php endforeach; endif; ?>
+            </tbody>
+        </table>
+    </div>
+</div>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     var inp = document.getElementById('att-report-search');
     if (!inp) return;
     inp.addEventListener('input', function () {
         var q = (inp.value || '').toLowerCase().trim();
-        document.querySelectorAll('#attendance-report-table tbody tr').forEach(function (tr) {
+        document.querySelectorAll('#attendance-report-table tbody tr, #attendance-pending-table tbody tr').forEach(function (tr) {
             if (tr.querySelector('td[colspan]')) return;
             tr.style.display = (q === '' || (tr.textContent || '').toLowerCase().indexOf(q) !== -1) ? '' : 'none';
         });

@@ -296,14 +296,16 @@ class AttendanceController extends Controller {
             $role = strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? '')));
             $visibleIds = in_array($role, ['admin', 'hr', 'manager', 'ceo', 'employer'], true) ? null : $this->visibleUserIds();
             $rows = $this->att->getReport(['from' => $from, 'to' => $to, 'user_ids' => $visibleIds]);
+            $notCheckedIn = $this->att->getNotCheckedInUsers($to, $visibleIds);
         }
         $data = [
-            'title'      => 'Attendance Report | Raptor CRM',
-            'active_tab' => 'attendance_report',
-            'from'       => $from,
-            'to'         => $to,
-            'rows'       => $rows,
-            'error'      => $error,
+            'title'          => 'Attendance Report | Raptor CRM',
+            'active_tab'     => 'attendance_report',
+            'from'           => $from,
+            'to'             => $to,
+            'rows'           => $rows,
+            'not_checked_in' => $notCheckedIn ?? [],
+            'error'          => $error,
         ];
         $this->viewWithLayout('attendance/report', 'main', $data);
     }
