@@ -48,7 +48,8 @@ class ProjectsController extends Controller {
 
     /** Task management dashboard. ?days=7|14|30  ?project={id} */
     public function dashboard() {
-        $days = in_array((int) ($_GET['days'] ?? 14), [7, 14, 30], true) ? (int) $_GET['days'] : 14;
+        $daysReq = (int) ($_GET['days'] ?? 14);
+        $days = in_array($daysReq, [7, 14, 30], true) ? $daysReq : 14;
         $from = date('Y-m-d', strtotime('-' . ($days - 1) . ' days'));
 
         $visibleProjects = $this->projects->getProjects($this->role(), $this->uid());
