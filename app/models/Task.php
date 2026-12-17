@@ -118,8 +118,8 @@ class Task extends Model {
                           actual_hours = :actual_hours,
                           remarks = :remarks,
                           status = :status,
-                          completed_at = CASE WHEN :status2 = "completed" THEN COALESCE(completed_at, NOW()) ELSE completed_at END,
-                          review_status = CASE WHEN :status3 = "completed" THEN "pending_review" ELSE review_status END
+                          completed_at = CASE WHEN :status2 = "completed" THEN COALESCE(completed_at, NOW()) ELSE NULL END,
+                          review_status = CASE WHEN :status3 = "completed" THEN "pending_review" ELSE "not_submitted" END
                       WHERE task_id = :id');
         $this->bind(':progress', $progress);
         $this->bind(':actual_hours', $this->decimal($data['actual_hours'] ?? 0));
@@ -166,7 +166,7 @@ class Task extends Model {
                           review_remark = :remark,
                           status = CASE WHEN :is_app1 = 1 THEN "completed" WHEN :is_rej1 = 1 THEN "in_progress" ELSE status END,
                           progress_percent = CASE WHEN :is_app2 = 1 THEN 100 WHEN :is_rej2 = 1 THEN 90 ELSE progress_percent END,
-                          completed_at = CASE WHEN :is_app3 = 1 THEN COALESCE(completed_at, NOW()) ELSE completed_at END
+                          completed_at = CASE WHEN :is_app3 = 1 THEN COALESCE(completed_at, NOW()) ELSE NULL END
                       WHERE task_id = :id');
         $this->bind(':review_status', $reviewStatus);
         $this->bind(':is_app1', $isApproved ? 1 : 0);
@@ -209,6 +209,7 @@ class Task extends Model {
         $this->query('SELECT t.*
                       FROM tasks t
                       WHERE t.status <> "completed"
+                        AND COALESCE(t.is_archived, 0) = 0
                         AND DATE(t.deadline) < :date
                         AND NOT EXISTS (
                             SELECT 1 FROM tasks c
@@ -300,7 +301,7 @@ class Task extends Model {
     }
 
     private function buildWhere(?array $visibleUserIds, array $filters): array {
-        $where = [];
+        $where = ['COALESCE(t.is_archived, 0) = 0'];
         $params = [];
 
         if ($visibleUserIds !== null) {

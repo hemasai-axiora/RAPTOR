@@ -187,7 +187,7 @@ class Performance extends Model {
 
     private function activityScore(int $uid, string $start, string $end): float {
         $comms = $this->scalarDateTime('SELECT COUNT(*) FROM communications WHERE user_id = :uid AND happened_at BETWEEN :start AND :end', $uid, $start, $end);
-        $tasks = $this->scalarDateTime('SELECT COUNT(*) FROM tasks WHERE (assigned_to_user_id = :uid OR team_id IN (SELECT team_id FROM employees WHERE user_id = :uid)) AND (COALESCE(updated_at, start_date, deadline) BETWEEN :start AND :end OR status IN ("completed", "in_progress"))', $uid, $start, $end);
+        $tasks = $this->scalarDateTime('SELECT COUNT(*) FROM tasks WHERE (assigned_to_user_id = :uid OR team_id IN (SELECT team_id FROM employees WHERE user_id = :uid)) AND COALESCE(completed_at, updated_at, start_date, deadline) BETWEEN :start AND :end', $uid, $start, $end);
         $followups = $this->scalarDateTime('SELECT COUNT(*) FROM follow_ups WHERE assigned_to_user_id = :uid AND COALESCE(updated_at, due_at) BETWEEN :start AND :end', $uid, $start, $end);
         $leads = $this->scalarDateTime('SELECT COUNT(*) FROM leads WHERE (assigned_to_user_id = :uid OR created_by = :uid) AND COALESCE(updated_at, created_at) BETWEEN :start AND :end', $uid, $start, $end);
 
