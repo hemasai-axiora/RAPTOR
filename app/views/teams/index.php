@@ -57,9 +57,14 @@ if (!function_exists('renderOrgTree')) {
             echo '<div' . $dragAttributes . '>';
             echo $editButton;
 
+            $avatarCircleClass = $isLeafStack ? 'org-init-circle org-init-leaf' : ('org-init-circle ' . ($isExec ? 'org-init-exec' : 'org-init-mgr'));
+            $avatarHtml = !empty($node->profile_photo)
+                ? '<img src="index.php?route=file/show&key=' . urlencode($node->profile_photo) . '" alt="' . htmlspecialchars($node->name) . '" class="' . $avatarCircleClass . '" style="object-fit: cover; padding: 0;">'
+                : '<div class="' . $avatarCircleClass . '">' . $initials . '</div>';
+
             if ($isLeafStack) {
                 echo '  <div class="org-leaf-row">';
-                echo '    <div class="org-init-circle org-init-leaf">' . $initials . '</div>';
+                echo '    ' . $avatarHtml;
                 echo '    <div class="text-start overflow-hidden">';
                 echo '      <div class="org-node-name fw-bold text-truncate">' . htmlspecialchars($node->name) . '</div>';
                 echo '      <div class="org-node-sub text-truncate">' . $jobOrRole . ' &middot; ' . $empId . '</div>';
@@ -71,7 +76,7 @@ if (!function_exists('renderOrgTree')) {
                     ? ($reportCount . ' Direct ' . ($reportCount === 1 ? 'Division' : 'Divisions'))
                     : ($reportCount . ' ' . ($reportCount === 1 ? 'Report' : 'Reports'));
                 echo '  <div class="org-card-top">';
-                echo '    <div class="org-init-circle ' . ($isExec ? 'org-init-exec' : 'org-init-mgr') . '">' . $initials . '</div>';
+                echo '    ' . $avatarHtml;
                 echo '    <div class="text-start overflow-hidden flex-grow-1">';
                 echo '      <span class="org-badge ' . ($isExec ? 'org-badge-exec' : 'org-badge-mgr') . '">' . $badgeLabel . '</span>';
                 echo '      <div class="org-node-name fw-bold mt-1 text-truncate">' . htmlspecialchars($node->name) . '</div>';
