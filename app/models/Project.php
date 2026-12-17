@@ -29,7 +29,32 @@ class Project extends Model {
         if (!$project) { return false; }
         if (in_array($role, self::ALL_ACCESS_ROLES, true)) { return true; }
         if ((int) $project->manager_user_id === $uid || (int) $project->created_by_user_id === $uid) { return true; }
-        return $this->isMember((int) $project->project_id, $uid);
+        if ($this->isMember((int) $project->project_id, $uid)) { return true; }
+        return !empty($project->team_id) && $this->isInTeam((int) $project->team_id, $uid);
+    }
+
+    /** Is the user on this team (employees.team_id)? */
+    public function isInTeam(int $teamId, int $userId): bool {
+        $this->query('SELECT 1 FROM employees WHERE team_id = :t AND user_id = :u');
+        $this->bind(':t', $teamId);
+        $this->bind(':u', $userId);
+        return (bool) $this->single();
+    }
+
+    /**
+     * Add every active member of the project's team as a project member so they
+     * show up as assignees and in hour reports. Idempotent (INSERT IGNORE).
+     */
+    public function syncTeamMembers(int $projectId, int $teamId, ?int $addedBy): int {
+        if ($teamId <= 0) { return 0; }
+        $this->query("INSERT IGNORE INTO project_members (project_id, user_id, role_label, added_by_user_id)
+                      SELECT :p, e.user_id, 'Team member', :by
+                      FROM employees e JOIN users u ON u.user_id = e.user_id
+                      WHERE e.team_id = :t AND u.status = 'active'");
+        $this->bind(':p', $projectId);
+        $this->bind(':by', $addedBy);
+        $this->bind(':t', $teamId);
+        return $this->execute() ? $this->rowCount() : 0;
     }
 
     /** Edit project, manage members, create/assign tasks. */
@@ -42,19 +67,21 @@ class Project extends Model {
     // ---------------- Projects ----------------
 
     public function getProjects(string $role, int $uid, string $status = ''): array {
-        $sql = 'SELECT p.*, m.name AS manager_name,
+        $sql = 'SELECT p.*, m.name AS manager_name, tm.name AS team_name,
                        (SELECT COUNT(*) FROM project_members pm WHERE pm.project_id = p.project_id) AS member_count,
                        (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.project_id) AS task_total,
                        (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.project_id AND t.status = \'completed\') AS task_done,
                        (SELECT COALESCE(SUM(c.minutes), 0) FROM task_checkins c WHERE c.project_id = p.project_id) AS logged_minutes
                 FROM projects p
                 LEFT JOIN users m ON p.manager_user_id = m.user_id
+                LEFT JOIN teams tm ON p.team_id = tm.team_id
                 WHERE 1 = 1';
         $params = [];
         if (!in_array($role, self::ALL_ACCESS_ROLES, true)) {
             $sql .= ' AND (p.manager_user_id = :u1 OR p.created_by_user_id = :u2
-                           OR EXISTS (SELECT 1 FROM project_members pm2 WHERE pm2.project_id = p.project_id AND pm2.user_id = :u3))';
-            $params[':u1'] = $uid; $params[':u2'] = $uid; $params[':u3'] = $uid;
+                           OR EXISTS (SELECT 1 FROM project_members pm2 WHERE pm2.project_id = p.project_id AND pm2.user_id = :u3)
+                           OR (p.team_id IS NOT NULL AND EXISTS (SELECT 1 FROM employees e2 WHERE e2.team_id = p.team_id AND e2.user_id = :u4)))';
+            $params[':u1'] = $uid; $params[':u2'] = $uid; $params[':u3'] = $uid; $params[':u4'] = $uid;
         }
         if ($status !== '' && in_array($status, CheckinService::PROJECT_STATUSES, true)) {
             $sql .= ' AND p.status = :st';
@@ -67,18 +94,19 @@ class Project extends Model {
     }
 
     public function getProject(int $id) {
-        $this->query('SELECT p.*, m.name AS manager_name, c.name AS creator_name
+        $this->query('SELECT p.*, m.name AS manager_name, c.name AS creator_name, tm.name AS team_name
                       FROM projects p
                       LEFT JOIN users m ON p.manager_user_id = m.user_id
                       LEFT JOIN users c ON p.created_by_user_id = c.user_id
+                      LEFT JOIN teams tm ON p.team_id = tm.team_id
                       WHERE p.project_id = :id');
         $this->bind(':id', $id);
         return $this->single();
     }
 
     public function createProject(array $d, int $creatorId) {
-        $this->query('INSERT INTO projects (name, code, client_name, description, manager_user_id, status, start_date, end_date, budget_hours, created_by_user_id)
-                      VALUES (:n, :code, :client, :descr, :mgr, :st, :sd, :ed, :bh, :by)');
+        $this->query('INSERT INTO projects (name, code, client_name, description, manager_user_id, team_id, status, start_date, end_date, budget_hours, created_by_user_id)
+                      VALUES (:n, :code, :client, :descr, :mgr, :team, :st, :sd, :ed, :bh, :by)');
         $this->bindProject($d);
         $this->bind(':by', $creatorId);
         if (!$this->execute()) {
@@ -89,18 +117,24 @@ class Project extends Model {
         if (!empty($d['manager_user_id'])) {
             $this->addMember($id, (int) $d['manager_user_id'], 'Project Manager', $creatorId);
         }
+        if (!empty($d['team_id'])) {
+            $this->syncTeamMembers($id, (int) $d['team_id'], $creatorId);
+        }
         return $id;
     }
 
     public function updateProject(int $id, array $d): bool {
         $this->query('UPDATE projects SET name = :n, code = :code, client_name = :client, description = :descr,
-                             manager_user_id = :mgr, status = :st, start_date = :sd, end_date = :ed, budget_hours = :bh
+                             manager_user_id = :mgr, team_id = :team, status = :st, start_date = :sd, end_date = :ed, budget_hours = :bh
                       WHERE project_id = :id');
         $this->bindProject($d);
         $this->bind(':id', $id);
         $ok = $this->execute();
         if ($ok && !empty($d['manager_user_id'])) {
             $this->addMember($id, (int) $d['manager_user_id'], 'Project Manager', null);
+        }
+        if ($ok && !empty($d['team_id'])) {
+            $this->syncTeamMembers($id, (int) $d['team_id'], null);
         }
         return $ok;
     }
@@ -111,6 +145,7 @@ class Project extends Model {
         $this->bind(':client', $d['client_name'] !== '' ? $d['client_name'] : null);
         $this->bind(':descr', $d['description'] !== '' ? $d['description'] : null);
         $this->bind(':mgr', !empty($d['manager_user_id']) ? (int) $d['manager_user_id'] : null);
+        $this->bind(':team', !empty($d['team_id']) ? (int) $d['team_id'] : null);
         $this->bind(':st', $d['status']);
         $this->bind(':sd', $d['start_date'] !== '' ? $d['start_date'] : null);
         $this->bind(':ed', $d['end_date'] !== '' ? $d['end_date'] : null);

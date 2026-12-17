@@ -39,7 +39,8 @@ $suites = [
     'Regression: Payroll Calculations'   => 'bin/test_payroll_pipeline.php',
     'HRMS: Timesheet Rules'              => 'bin/test_timesheets.php',
     'HRMS: Leave & Attendance Fixes'     => 'bin/test_leave_fixes.php',
-    'HRMS: Projects & Hourly Check-ins'  => 'bin/test_task_checkins.php'
+    'HRMS: Projects & Hourly Check-ins'  => 'bin/test_task_checkins.php',
+    'Work Board: Kanban Rules'           => 'bin/test_task_board.php'
 ];
 
 echo "====================================================================\n";

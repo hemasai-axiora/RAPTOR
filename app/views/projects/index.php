@@ -10,6 +10,7 @@ $pjStatuses = ['' => 'All', 'active' => 'Active', 'planning' => 'Planning', 'on_
         <i class="fa-solid fa-diagram-project"></i>
         <h4>Projects</h4>
         <div class="ms-auto d-flex gap-2">
+            <a href="index.php?route=board/index" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-table-columns me-1"></i>Work Board</a>
             <a href="index.php?route=projects/dashboard" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-chart-pie me-1"></i>Dashboard</a>
             <a href="index.php?route=checkins/index" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-list-check me-1"></i>My Tasks</a>
             <?php if ($can_create): ?>
@@ -43,10 +44,19 @@ $pjStatuses = ['' => 'All', 'active' => 'Active', 'planning' => 'Planning', 'on_
                     <?php endforeach; ?>
                 </select>
             </div>
+            <div class="col-md-3">
+                <label class="ts-label" for="pj-team">Assign to team</label>
+                <select class="form-select form-select-sm" id="pj-team" name="team_id">
+                    <option value="0">No team (add members manually)</option>
+                    <?php foreach ($teams as $pjTm): ?>
+                        <option value="<?php echo (int) $pjTm->team_id; ?>"><?php echo htmlspecialchars($pjTm->name); ?> (<?php echo (int) $pjTm->member_count; ?>)</option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
             <div class="col-md-2"><label class="ts-label" for="pj-sd">Start</label><input type="date" class="form-control form-control-sm" id="pj-sd" name="start_date" value="<?php echo date('Y-m-d'); ?>"></div>
             <div class="col-md-2"><label class="ts-label" for="pj-ed">End</label><input type="date" class="form-control form-control-sm" id="pj-ed" name="end_date"></div>
             <div class="col-md-2"><label class="ts-label" for="pj-bh">Budget (hours)</label><input type="number" step="0.5" min="0" class="form-control form-control-sm" id="pj-bh" name="budget_hours"></div>
-            <div class="col-md-4"><label class="ts-label" for="pj-desc">Description</label><input class="form-control form-control-sm" id="pj-desc" name="description" maxlength="5000"></div>
+            <div class="col-md-12"><label class="ts-label" for="pj-desc">Description</label><input class="form-control form-control-sm" id="pj-desc" name="description" maxlength="5000"></div>
             <div class="col-12 text-end"><button class="btn btn-sm btn-success" type="submit"><i class="fa-solid fa-check me-1"></i>Create Project</button></div>
         </form>
     </div>
@@ -85,6 +95,7 @@ $pjStatuses = ['' => 'All', 'active' => 'Active', 'planning' => 'Planning', 'on_
                     <?php if ($pjP->client_name): ?><i class="fa-solid fa-building me-1"></i><?php echo htmlspecialchars($pjP->client_name); ?> · <?php endif; ?>
                     <i class="fa-solid fa-user-tie me-1"></i><?php echo htmlspecialchars($pjP->manager_name ?? 'No manager'); ?>
                     · <i class="fa-solid fa-users me-1"></i><?php echo (int) $pjP->member_count; ?>
+                    <?php if (!empty($pjP->team_name)): ?> · <i class="fa-solid fa-people-group me-1"></i><?php echo htmlspecialchars($pjP->team_name); ?><?php endif; ?>
                 </div>
                 <div class="pj-meta d-flex justify-content-between"><span>Tasks <?php echo (int) $pjP->task_done; ?>/<?php echo (int) $pjP->task_total; ?></span><span><?php echo $pjTaskPct; ?>%</span></div>
                 <div class="pj-bar"><span style="width: <?php echo $pjTaskPct; ?>%"></span></div>
@@ -95,6 +106,7 @@ $pjStatuses = ['' => 'All', 'active' => 'Active', 'planning' => 'Planning', 'on_
                 <?php if ($pjBudget > 0): ?>
                     <div class="pj-bar pj-bar-hours <?php echo $pjHours > $pjBudget ? 'pj-bar-over' : ''; ?>"><span style="width: <?php echo $pjHoursPct; ?>%"></span></div>
                 <?php endif; ?>
+                <a class="btn btn-sm btn-outline-primary mt-1 align-self-start" href="index.php?route=board/index&amp;project=<?php echo (int) $pjP->project_id; ?>"><i class="fa-solid fa-table-columns me-1"></i>Open board</a>
             </div>
         <?php endforeach; ?>
     </div>

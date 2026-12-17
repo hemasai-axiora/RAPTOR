@@ -17,6 +17,7 @@ $pjMemberIds = array_map(fn($m) => (int) $m->user_id, $members);
             <?php if ($can_manage): ?>
                 <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#pj-edit"><i class="fa-solid fa-pen me-1"></i>Edit</button>
             <?php endif; ?>
+            <a href="index.php?route=board/index&amp;project=<?php echo $pjId; ?>" class="btn btn-sm btn-primary"><i class="fa-solid fa-table-columns me-1"></i>Open Board</a>
             <a href="index.php?route=projects/index" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-arrow-left me-1"></i>All Projects</a>
         </div>
     </div>
@@ -24,6 +25,7 @@ $pjMemberIds = array_map(fn($m) => (int) $m->user_id, $members);
     <div class="pj-meta mb-3">
         <?php if ($project->client_name): ?><i class="fa-solid fa-building me-1"></i><?php echo htmlspecialchars($project->client_name); ?> · <?php endif; ?>
         <i class="fa-solid fa-user-tie me-1"></i>Manager: <?php echo htmlspecialchars($project->manager_name ?? '—'); ?>
+        <?php if (!empty($project->team_name)): ?> · <i class="fa-solid fa-people-group me-1"></i>Team: <?php echo htmlspecialchars($project->team_name); ?><?php endif; ?>
         <?php if ($project->start_date || $project->end_date): ?>
             · <i class="fa-regular fa-calendar me-1"></i><?php echo $project->start_date ? date('M d, Y', strtotime($project->start_date)) : '…'; ?> → <?php echo $project->end_date ? date('M d, Y', strtotime($project->end_date)) : '…'; ?>
         <?php endif; ?>
@@ -60,10 +62,18 @@ $pjMemberIds = array_map(fn($m) => (int) $m->user_id, $members);
                     <?php endforeach; ?>
                 </select>
             </div>
+            <div class="col-md-3"><label class="ts-label">Team</label>
+                <select class="form-select form-select-sm" name="team_id">
+                    <option value="0">No team</option>
+                    <?php foreach ($teams as $pjTm): ?>
+                        <option value="<?php echo (int) $pjTm->team_id; ?>" <?php echo (int) $pjTm->team_id === (int) ($project->team_id ?? 0) ? 'selected' : ''; ?>><?php echo htmlspecialchars($pjTm->name); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
             <div class="col-md-2"><label class="ts-label">Start</label><input type="date" class="form-control form-control-sm" name="start_date" value="<?php echo htmlspecialchars($project->start_date ?? ''); ?>"></div>
             <div class="col-md-2"><label class="ts-label">End</label><input type="date" class="form-control form-control-sm" name="end_date" value="<?php echo htmlspecialchars($project->end_date ?? ''); ?>"></div>
             <div class="col-md-2"><label class="ts-label">Budget (h)</label><input type="number" step="0.5" min="0" class="form-control form-control-sm" name="budget_hours" value="<?php echo htmlspecialchars((string) ($project->budget_hours ?? '')); ?>"></div>
-            <div class="col-md-4"><label class="ts-label">Description</label><input class="form-control form-control-sm" name="description" maxlength="5000" value="<?php echo htmlspecialchars($project->description ?? ''); ?>"></div>
+            <div class="col-md-9"><label class="ts-label">Description</label><input class="form-control form-control-sm" name="description" maxlength="5000" value="<?php echo htmlspecialchars($project->description ?? ''); ?>"></div>
             <div class="col-12 text-end"><button class="btn btn-sm btn-success" type="submit"><i class="fa-solid fa-floppy-disk me-1"></i>Save</button></div>
         </form>
     </div>
