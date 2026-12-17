@@ -8,41 +8,39 @@ $wbProjectId = $project ? (int) $project->project_id : 0;
 $wbTitle = $scope === 'project' ? $project->name : ($scope === 'all' ? 'All issues' : 'My issues');
 $wbJson = json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE);
 ?>
-<link href="<?php echo URLROOT; ?>/assets/css/raptor-workboard.css?v=1.0.0" rel="stylesheet">
+<link href="<?php echo URLROOT; ?>/assets/css/raptor-workboard.css?v=1.1.0" rel="stylesheet">
 
-<div class="wb" id="wb">
-    <!-- Secondary navigation: views + projects -->
+<div class="wb wb-hide-backlog" id="wb">
+    <!-- Horizontal secondary navigation: views + projects -->
     <nav class="wb-nav" aria-label="Work Board views">
-        <h6>Views</h6>
-        <a class="wb-nav-item <?php echo $scope === 'mine' ? 'active' : ''; ?>" href="index.php?route=board/index">
-            <i class="fa-regular fa-circle-user"></i><span>My issues</span>
-        </a>
-        <a class="wb-nav-item <?php echo $scope === 'all' ? 'active' : ''; ?>" href="index.php?route=board/index&amp;view=all">
-            <i class="fa-solid fa-layer-group"></i><span>All issues</span>
-        </a>
+        <div class="wb-nav-group">
+            <span class="wb-nav-label">Views</span>
+            <a class="wb-nav-item <?php echo $scope === 'mine' ? 'active' : ''; ?>" href="index.php?route=board/index">
+                <i class="fa-regular fa-circle-user"></i><span>My issues</span>
+            </a>
+            <a class="wb-nav-item <?php echo $scope === 'all' ? 'active' : ''; ?>" href="index.php?route=board/index&amp;view=all">
+                <i class="fa-solid fa-layer-group"></i><span>All issues</span>
+            </a>
+        </div>
 
-        <h6>
-            <span>Projects</span>
+        <span class="wb-nav-sep" aria-hidden="true"></span>
+
+        <div class="wb-nav-group wb-nav-projects">
+            <span class="wb-nav-label">Projects</span>
+            <?php foreach ($sidebar as $wbP): ?>
+                <?php $wbOpen = max(0, (int) $wbP->task_total - (int) $wbP->task_done); ?>
+                <a class="wb-nav-item <?php echo $wbProjectId === (int) $wbP->project_id ? 'active' : ''; ?>"
+                   href="index.php?route=board/index&amp;project=<?php echo (int) $wbP->project_id; ?>">
+                    <i class="fa-regular fa-folder"></i>
+                    <span class="wb-nav-text"><?php echo htmlspecialchars($wbP->name); ?></span>
+                    <span class="wb-count" title="Open tasks"><?php echo $wbOpen; ?></span>
+                </a>
+            <?php endforeach; ?>
+            <a class="wb-nav-item wb-nav-muted" href="index.php?route=projects/index"><i class="fa-solid fa-diagram-project"></i><span>All projects</span></a>
             <?php if ($can_create_project): ?>
                 <a href="index.php?route=projects/index" class="wb-nav-add" title="New project" aria-label="New project"><i class="fa-solid fa-plus"></i></a>
             <?php endif; ?>
-        </h6>
-        <?php if (empty($sidebar)): ?>
-            <div class="wb-nav-empty">No active projects yet.</div>
-        <?php endif; ?>
-        <?php foreach ($sidebar as $wbP): ?>
-            <?php $wbOpen = max(0, (int) $wbP->task_total - (int) $wbP->task_done); ?>
-            <a class="wb-nav-item <?php echo $wbProjectId === (int) $wbP->project_id ? 'active' : ''; ?>"
-               href="index.php?route=board/index&amp;project=<?php echo (int) $wbP->project_id; ?>">
-                <i class="fa-regular fa-folder"></i>
-                <span class="wb-nav-text">
-                    <?php echo htmlspecialchars($wbP->name); ?>
-                    <?php if (!empty($wbP->team_name)): ?><span class="wb-sub"><i class="fa-solid fa-people-group"></i> <?php echo htmlspecialchars($wbP->team_name); ?></span><?php endif; ?>
-                </span>
-                <span class="wb-count" title="Open tasks"><?php echo $wbOpen; ?></span>
-            </a>
-        <?php endforeach; ?>
-        <a class="wb-nav-item wb-nav-muted" href="index.php?route=projects/index"><i class="fa-solid fa-diagram-project"></i><span>All projects</span></a>
+        </div>
     </nav>
 
     <!-- Board -->
@@ -69,7 +67,15 @@ $wbJson = json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_
                         <i class="fa-solid fa-<?php echo $can_manage_project ? 'gear' : 'circle-info'; ?>"></i>
                     </a>
                 <?php endif; ?>
-                <button class="btn btn-sm btn-primary" type="button" id="wb-new"><i class="fa-solid fa-plus me-1"></i>New task</button>
+                <button class="btn btn-sm wb-backlog-toggle" type="button" id="wb-toggle-backlog" title="Show or hide Backlog column" aria-pressed="false">
+                    <i class="fa-regular fa-eye-slash"></i>
+                    <span>Backlog</span>
+                    <span class="wb-backlog-badge" id="wb-backlog-count">0</span>
+                </button>
+                <button class="wb-new-btn" type="button" id="wb-new" aria-label="New Task" title="New Task">
+                    <i class="fa-solid fa-plus wb-new-icon"></i>
+                    <span class="wb-new-label">New Task</span>
+                </button>
             </div>
         </header>
 

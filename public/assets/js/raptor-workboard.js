@@ -284,6 +284,10 @@
                     ref.cnt.classList.add('is-bump');
                 }
             }
+            if (k === 'backlog') {
+                var blCountEl = document.getElementById('wb-backlog-count');
+                if (blCountEl) { blCountEl.textContent = newCount; }
+            }
         });
 
         if (prevRects.size) {
@@ -737,6 +741,26 @@
     });
 
     document.getElementById('wb-new').addEventListener('click', function () { openCreate('todo'); });
+
+    var wbRoot = document.getElementById('wb');
+    var backlogBtn = document.getElementById('wb-toggle-backlog');
+    if (wbRoot && backlogBtn) {
+        var applyBacklogState = function (show) {
+            wbRoot.classList.toggle('wb-hide-backlog', !show);
+            backlogBtn.classList.toggle('is-shown', show);
+            backlogBtn.setAttribute('aria-pressed', show ? 'true' : 'false');
+            var ic = backlogBtn.querySelector('i');
+            if (ic) { ic.className = show ? 'fa-regular fa-eye' : 'fa-regular fa-eye-slash'; }
+        };
+        var initialShow = false;
+        try { initialShow = localStorage.getItem('raptor_wb_show_backlog') === '1'; } catch (e) {}
+        applyBacklogState(initialShow);
+        backlogBtn.addEventListener('click', function () {
+            var nextShow = wbRoot.classList.contains('wb-hide-backlog');
+            applyBacklogState(nextShow);
+            try { localStorage.setItem('raptor_wb_show_backlog', nextShow ? '1' : '0'); } catch (e) {}
+        });
+    }
 
     // ------------------------------------------------------------------ start
     setCards(boot.cards || []);
