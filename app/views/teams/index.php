@@ -128,6 +128,56 @@ if (!function_exists('renderOrgTree')) {
     width: 0; 
     height: 20px;
 }
+/* Auto-Grid mode: wraps large teams into responsive grids so all profiles fit on screen */
+.org-tree.org-auto-grid {
+    display: block;
+    width: 100%;
+    text-align: center;
+}
+.org-tree.org-auto-grid > ul {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 20px 16px;
+    padding: 0;
+    margin: 0;
+}
+.org-tree.org-auto-grid > ul > li {
+    float: none;
+    flex: 1 1 280px;
+    max-width: 100%;
+    padding: 8px;
+}
+.org-tree.org-auto-grid ul ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    padding: 18px 0 0 0;
+    margin: 0 auto;
+    width: 100%;
+}
+.org-tree.org-auto-grid ul ul > li {
+    float: none;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+.org-tree.org-auto-grid li::before,
+.org-tree.org-auto-grid li::after {
+    display: none;
+}
+.org-tree.org-auto-grid ul ul::before {
+    height: 16px;
+}
+.org-tree.org-auto-grid .org-node {
+    width: 100%;
+    min-width: 145px;
+    max-width: 210px;
+    padding: 10px 12px;
+}
+
 /* Node styling */
 .org-node {
     border: 1px solid var(--border-color);
@@ -239,13 +289,15 @@ if (!function_exists('renderOrgTree')) {
                         <button type="button" class="btn btn-outline-secondary" id="btn-tree-zoom-in" title="Zoom In"><i class="fa-solid fa-plus"></i></button>
                         <button type="button" class="btn btn-outline-secondary" id="btn-tree-zoom-reset" title="Reset Zoom"><i class="fa-solid fa-rotate-left"></i></button>
                     </div>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" id="btn-tree-fit" title="Fit All Profiles in One Screen"><i class="fa-solid fa-compress me-1"></i> Fit Screen</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm active" id="btn-tree-grid-toggle" title="Toggle Auto-Grid / Classic Tree"><i class="fa-solid fa-grip me-1"></i> Auto Grid</button>
                     <button type="button" class="btn btn-outline-secondary btn-sm" id="btn-tree-expand-all" title="Expand All Nodes"><i class="fa-solid fa-folder-open me-1"></i> Expand All</button>
                     <button type="button" class="btn btn-outline-secondary btn-sm" id="btn-tree-collapse-all" title="Minimize All Sub-nodes"><i class="fa-solid fa-folder me-1"></i> Minimize All</button>
                     <button type="button" class="btn btn-primary btn-sm" id="btn-tree-fullscreen" style="background: var(--primary); border: none;" title="Maximize / Minimize View"><i class="fa-solid fa-expand me-1"></i> Maximize</button>
                 </div>
             </div>
             <div class="org-tree-wrapper">
-                <div class="org-tree">
+                <div class="org-tree org-auto-grid">
                     <?php renderOrgTree($hierarchy_tree); ?>
                 </div>
             </div>
@@ -846,6 +898,25 @@ $(function () {
     $('#btn-tree-zoom-in').on('click', function() { applyTreeScale(treeScale + 0.15); });
     $('#btn-tree-zoom-out').on('click', function() { applyTreeScale(treeScale - 0.15); });
     $('#btn-tree-zoom-reset').on('click', function() { applyTreeScale(1.0); });
+
+    function fitTreeToScreen() {
+        var $wrap = $('.org-tree-wrapper');
+        var $tree = $('.org-tree');
+        if (!$wrap.length || !$tree.length) return;
+        $tree.css({ 'transform': 'scale(1)' });
+        var availW = Math.max(300, $wrap.innerWidth() - 24);
+        var treeW = Math.max(1, $tree[0].scrollWidth);
+        var scale = Math.min(1.0, Math.max(0.4, availW / treeW));
+        applyTreeScale(scale);
+    }
+
+    $('#btn-tree-fit').on('click', fitTreeToScreen);
+    $('#btn-tree-grid-toggle').on('click', function() {
+        var $tree = $('.org-tree');
+        $tree.toggleClass('org-auto-grid');
+        $(this).toggleClass('active', $tree.hasClass('org-auto-grid'));
+        applyTreeScale(1.0);
+    });
 
     $('#btn-tree-fullscreen').on('click', function() {
         var $card = $('#tree-card');
