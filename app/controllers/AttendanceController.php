@@ -370,10 +370,10 @@ class AttendanceController extends Controller {
         exit();
     }
 
-    /** Parse from/to GET params, defaulting to the last 30 days. */
+    /** Parse from/to GET params, defaulting to the present date only. */
     private function reportRange(): array {
         $to   = (!empty($_GET['to'])   && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['to']))   ? $_GET['to']   : date('Y-m-d');
-        $from = (!empty($_GET['from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['from'])) ? $_GET['from'] : date('Y-m-d', strtotime('-29 days'));
+        $from = (!empty($_GET['from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['from'])) ? $_GET['from'] : date('Y-m-d');
         return [$from, $to];
     }
 
