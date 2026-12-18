@@ -15,10 +15,47 @@
 #ci-prompt .ci-msg { font-size: .85rem; }
 #ci-toast { position: fixed; right: 1rem; bottom: 1rem; z-index: 2000; max-width: 360px; }
 #ci-toast .alert { animation: ci-slide-in 260ms cubic-bezier(.2, .8, .2, 1); }
+#ci-banner {
+    position: fixed;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2050;
+    width: min(760px, calc(100vw - 24px));
+    background: linear-gradient(135deg, #1d4ed8, #2563eb);
+    color: #ffffff;
+    border-radius: 14px;
+    padding: 12px 16px;
+    box-shadow: 0 14px 36px rgba(29, 78, 216, 0.38);
+    display: none;
+    align-items: center;
+    gap: 12px;
+    animation: ci-banner-drop 320ms cubic-bezier(.2, .9, .3, 1.15);
+}
+#ci-banner.is-visible { display: flex; flex-wrap: wrap; }
+#ci-banner .ci-bell { display: inline-block; animation: ci-ring 1.6s ease-in-out infinite; transform-origin: top center; font-size: 1.1rem; }
+#ci-banner .ci-b-text { flex: 1 1 260px; min-width: 0; }
+#ci-banner .ci-b-title { font-weight: 700; font-size: .92rem; line-height: 1.25; }
+#ci-banner .ci-b-sub { font-size: .78rem; opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#ci-banner .ci-b-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 @keyframes ci-pop { from { opacity: 0; transform: scale(.94) translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes ci-banner-drop { from { opacity: 0; transform: translate(-50%, -22px); } to { opacity: 1; transform: translate(-50%, 0); } }
 @keyframes ci-ring { 0%, 100% { transform: rotate(0deg); } 10%, 30% { transform: rotate(14deg); } 20%, 40% { transform: rotate(-14deg); } 50% { transform: rotate(0deg); } }
 @keyframes ci-slide-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
 </style>
+
+<div id="ci-banner" role="alert" aria-live="assertive">
+    <i class="fa-solid fa-bell ci-bell"></i>
+    <div class="ci-b-text">
+        <div class="ci-b-title">Hourly Task Update Due</div>
+        <div class="ci-b-sub" id="ci-banner-sub">Share what you worked on in the last hour.</div>
+    </div>
+    <div class="ci-b-actions">
+        <button type="button" class="btn btn-sm btn-warning fw-semibold d-none" id="ci-enable-desktop"><i class="fa-regular fa-bell me-1"></i>Enable Tab/Desktop Banner</button>
+        <button type="button" class="btn btn-sm btn-light text-primary fw-bold" id="ci-banner-open"><i class="fa-solid fa-pen-to-square me-1"></i>Update Now</button>
+        <button type="button" class="btn btn-sm btn-outline-light" id="ci-banner-snooze">Snooze 15m</button>
+    </div>
+</div>
 
 <div class="modal fade" id="ci-prompt" tabindex="-1" aria-labelledby="ci-prompt-title" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog modal-dialog-centered">
@@ -85,6 +122,11 @@
     var dismissedAt = 0;
     var baseTitle = document.title;
     var titleTimer = null;
+    var reNotifyTimer = null;
+    var bannerEl = document.getElementById('ci-banner');
+    var bannerSub = document.getElementById('ci-banner-sub');
+    var enableDesktopBtn = document.getElementById('ci-enable-desktop');
+    var bc = (typeof BroadcastChannel !== 'undefined') ? new BroadcastChannel('raptor_checkin') : null;
 
     function playChime() {
         try {
@@ -119,6 +161,40 @@
         document.title = baseTitle;
     }
 
+    function refreshDesktopBtn() {
+        if (!enableDesktopBtn) { return; }
+        if ('Notification' in window && Notification.permission === 'default') {
+            enableDesktopBtn.classList.remove('d-none');
+        } else {
+            enableDesktopBtn.classList.add('d-none');
+        }
+    }
+
+    function sendDesktopBanner() {
+        if (!('Notification' in window) || Notification.permission !== 'granted' || !tasks.length) { return; }
+        try {
+            var firstTask = tasks[0];
+            var n = new Notification('Hourly Task Update Due — RAPTOR', {
+                body: 'Update "' + firstTask.title + '" (' + firstTask.project + ') — managers & admins will be notified.',
+                tag: 'raptor-hourly-checkin',
+                renotify: true,
+                requireInteraction: true
+            });
+            n.onclick = function () {
+                window.focus();
+                if (bannerEl) { bannerEl.classList.add('is-visible'); }
+                modal.show();
+                n.close();
+            };
+        } catch (e) {}
+    }
+
+    function hideAlertState() {
+        if (bannerEl) { bannerEl.classList.remove('is-visible'); }
+        if (reNotifyTimer) { clearInterval(reNotifyTimer); reNotifyTimer = null; }
+        stopTitleFlash();
+    }
+
     function toast(msg, ok) {
         var box = document.getElementById('ci-toast');
         var el = document.createElement('div');
@@ -150,19 +226,21 @@
         document.getElementById('ci-duration').value = fmt(data.suggested_minutes || 60);
         document.getElementById('ci-note').value = '';
         errBox.classList.add('d-none');
+        if (bannerSub && tasks[0]) {
+            bannerSub.textContent = tasks[0].title + ' (' + tasks[0].project + ') — managers & admins will be notified.';
+        }
+        if (bannerEl) { bannerEl.classList.add('is-visible'); }
+        refreshDesktopBtn();
         modal.show();
         playChime();
         startTitleFlash();
-        if ('Notification' in window && Notification.permission === 'granted') {
-            try {
-                var firstTask = tasks[0];
-                var n = new Notification('Hourly Project & Task Update Due', {
-                    body: 'Update status for "' + firstTask.title + '" (' + firstTask.project + ') — managers & admins will be notified.',
-                    tag: 'raptor-hourly-checkin',
-                    requireInteraction: true
-                });
-                n.onclick = function () { window.focus(); n.close(); };
-            } catch (e) {}
+        sendDesktopBanner();
+        if (!reNotifyTimer) {
+            reNotifyTimer = setInterval(function () {
+                if (document.hidden && bannerEl && bannerEl.classList.contains('is-visible')) {
+                    sendDesktopBanner();
+                }
+            }, 2 * 60 * 1000);
         }
     }
 
@@ -188,6 +266,32 @@
     taskSel.addEventListener('change', fillProgress);
     status.addEventListener('change', function () { if (status.value === 'completed') { progress.value = 100; } });
     modalEl.addEventListener('hidden.bs.modal', function () { dismissedAt = Date.now(); stopTitleFlash(); });
+    if (document.getElementById('ci-banner-open')) {
+        document.getElementById('ci-banner-open').addEventListener('click', function () { modal.show(); });
+    }
+    if (document.getElementById('ci-banner-snooze')) {
+        document.getElementById('ci-banner-snooze').addEventListener('click', function () {
+            document.getElementById('ci-snooze').click();
+        });
+    }
+    if (enableDesktopBtn) {
+        enableDesktopBtn.addEventListener('click', function () {
+            if ('Notification' in window) {
+                Notification.requestPermission().then(function (perm) {
+                    refreshDesktopBtn();
+                    if (perm === 'granted') { sendDesktopBanner(); }
+                }).catch(function () {});
+            }
+        });
+    }
+    if (bc) {
+        bc.onmessage = function (ev) {
+            if (ev && ev.data === 'resolved') {
+                modal.hide();
+                hideAlertState();
+            }
+        };
+    }
 
     form.addEventListener('submit', function (e) {
         e.preventDefault();
@@ -198,6 +302,8 @@
             document.getElementById('ci-send').disabled = false;
             if (res.ok && res.body && res.body.success !== false) {
                 modal.hide();
+                hideAlertState();
+                if (bc) { bc.postMessage('resolved'); }
                 toast(res.body.message || 'Update saved.', true);
             } else {
                 errBox.textContent = (res.body && res.body.message) || 'Could not save your update.';
@@ -213,7 +319,12 @@
     document.getElementById('ci-snooze').addEventListener('click', function () {
         var fd = new FormData();
         fd.append('csrf_token', token);
-        post('index.php?route=checkins/snooze', fd).finally(function () { modal.hide(); toast('Okay — I\'ll ask again in 15 minutes.', true); });
+        post('index.php?route=checkins/snooze', fd).finally(function () {
+            modal.hide();
+            hideAlertState();
+            if (bc) { bc.postMessage('resolved'); }
+            toast('Okay — I\'ll ask again in 15 minutes.', true);
+        });
     });
 
     if ('Notification' in window && Notification.permission === 'default') {
