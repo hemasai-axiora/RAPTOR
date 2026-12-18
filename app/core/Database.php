@@ -14,10 +14,11 @@ class Database {
         // Set DSN
         $dsn = 'mysql:host=' . DB_HOST . ';dbname=' . DB_NAME . ';charset=utf8mb4';
         $options = [
-            PDO::ATTR_PERSISTENT => true,
+            PDO::ATTR_PERSISTENT => false,
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_OBJ,
-            PDO::ATTR_TIMEOUT => 5
+            PDO::ATTR_TIMEOUT => 5,
+            PDO::MYSQL_ATTR_USE_BUFFERED_QUERY => true,
         ];
 
         // Create PDO instance
@@ -26,7 +27,9 @@ class Database {
             $this->dbh->exec("SET time_zone = '+05:30'");
         } catch (PDOException $e) {
             $this->error = $e->getMessage();
-            die("Database Connection Error: " . $this->error);
+            error_log('Database Connection Error: ' . $this->error);
+            http_response_code(503);
+            die("Service temporarily unavailable. Please try again shortly.");
         }
     }
 

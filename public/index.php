@@ -65,9 +65,18 @@ register_shutdown_function(function() {
 });
 
 try {
-    ini_set('display_errors', '1');
+    $isDebug = defined('APP_DEBUG') ? (bool) APP_DEBUG : (strtolower((string) (getenv('APP_DEBUG') ?: 'false')) === 'true');
+    ini_set('display_errors', $isDebug ? '1' : '0');
+    ini_set('display_startup_errors', $isDebug ? '1' : '0');
     error_reporting(E_ALL);
     ini_set('log_errors', '1');
+    $phpLogDir = dirname(__DIR__) . '/storage/logs';
+    if (!is_dir($phpLogDir)) {
+        @mkdir($phpLogDir, 0755, true);
+    }
+    if (is_dir($phpLogDir) && is_writable($phpLogDir)) {
+        ini_set('error_log', $phpLogDir . '/php_errors.log');
+    }
 
     $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
         || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
