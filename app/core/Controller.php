@@ -108,9 +108,14 @@ class Controller {
             $dir = dirname($script_name);
             $dir = ($dir === '\\' || $dir === '/') ? '' : $dir;
             $base = $scheme . '://' . $host . $dir;
-            header('Location: ' . $base . '/' . ltrim($url, '/'));
+            $target = $base . '/' . ltrim($url, '/');
         } else {
-            header('Location: ' . URLROOT . '/' . ltrim($url, '/'));
+            $target = URLROOT . '/' . ltrim($url, '/');
+        }
+        if (!headers_sent($sentFile, $sentLine)) {
+            header('Location: ' . $target);
+        } else {
+            error_log("Redirect blocked; headers already sent in {$sentFile}:{$sentLine} (target={$target})");
         }
         exit();
     }
