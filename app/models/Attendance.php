@@ -509,11 +509,11 @@ class Attendance extends Model {
                 LEFT JOIN attendance a ON u.user_id = a.user_id AND a.work_date = :d2
                 LEFT JOIN leave_requests lr ON u.user_id = lr.user_id
                     AND lr.status = 'approved'
-                    AND :d3 BETWEEN lr.start_date AND lr.end_date
+                    AND :d3 BETWEEN lr.from_date AND lr.to_date
                 WHERE u.status = 'active'
                   AND LOWER(r.role_name) NOT IN ('admin', 'ceo')
                   AND a.attendance_id IS NULL
-                  AND lr.leave_id IS NULL";
+                  AND lr.leave_request_id IS NULL";
         $stmt = $db->prepare($sql);
         $stmt->execute([':d1' => $workDate, ':d2' => $workDate, ':d3' => $workDate]);
         return $stmt->rowCount();
