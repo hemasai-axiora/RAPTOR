@@ -1600,19 +1600,9 @@
                             </a>
                         </li>
                         <?php if (in_array($role, ['admin', 'ceo', 'hr', 'manager'], true)): ?>
-                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'leave_balances') ? 'active' : ''; ?>">
-                            <a href="index.php?route=leaves/balances">
-                                <i class="fa-solid fa-scale-balanced"></i><span>Leave Balances</span>
-                            </a>
-                        </li>
-                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'leave_approvals') ? 'active' : ''; ?>">
+                        <li class="menu-item <?php echo (isset($active_tab) && in_array($active_tab, ['leave_balances', 'leave_approvals', 'leaves_calendar'], true)) ? 'active' : ''; ?>">
                             <a href="index.php?route=leaves/approvals">
-                                <i class="fa-solid fa-file-signature"></i><span>Leave Approvals</span>
-                            </a>
-                        </li>
-                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'leaves_calendar') ? 'active' : ''; ?>">
-                            <a href="index.php?route=leaves/calendar">
-                                <i class="fa-solid fa-calendar-check"></i><span>Leave Calendar</span>
+                                <i class="fa-solid fa-calendar-check"></i><span>Leave Management</span>
                             </a>
                         </li>
                         <?php endif; ?>

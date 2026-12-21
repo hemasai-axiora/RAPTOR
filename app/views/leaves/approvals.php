@@ -1,3 +1,4 @@
+<?php include __DIR__ . '/_hr_tabs.php'; ?>
 <div class="pulse-card" style="background: #ffffff; border: 1px solid #E2E8F0; border-radius: 14px; padding: 1.75rem; box-shadow: 0 1px 4px rgba(0,0,0,0.05);">
 
     <!-- Page Header -->

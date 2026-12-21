@@ -1,5 +1,6 @@
 <div class="row justify-content-center">
     <div class="col-12 col-xl-11">
+        <?php include __DIR__ . '/_hr_tabs.php'; ?>
         <?php if (!empty($success_msg)): ?>
             <div class="alert alert-success alert-dismissible fade show bg-success bg-opacity-15 border-success border-opacity-25 text-success shadow-lg mb-4" role="alert" style="border-radius:12px;">
                 <i class="fa-solid fa-circle-check me-2"></i><?php echo htmlspecialchars($success_msg); ?>
