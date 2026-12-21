@@ -1622,6 +1622,16 @@
                                 <i class="fa-solid fa-user-clock"></i><span>Timesheet Approvals</span>
                             </a>
                         </li>
+                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'attendance_approvals') ? 'active' : ''; ?>">
+                            <a href="index.php?route=attendance/approvals">
+                                <i class="fa-solid fa-user-check"></i><span>Attendance Approvals</span>
+                            </a>
+                        </li>
+                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'attendance_report') ? 'active' : ''; ?>">
+                            <a href="index.php?route=attendance/report">
+                                <i class="fa-solid fa-clipboard-user"></i><span>Attendance Report</span>
+                            </a>
+                        </li>
                         <?php endif; ?>
                         <?php if (Policy::canApproveDataEdit() || Policy::canRequestDataEdit()): ?>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'edit_requests') ? 'active' : ''; ?>">
@@ -1778,16 +1788,6 @@
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'projects') ? 'active' : ''; ?>">
                             <a href="index.php?route=projects/index">
                                 <i class="fa-solid fa-diagram-project"></i><span>Projects</span>
-                            </a>
-                        </li>
-                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'attendance_approvals') ? 'active' : ''; ?>">
-                            <a href="index.php?route=attendance/approvals">
-                                <i class="fa-solid fa-user-check"></i><span>Attendance Approvals</span>
-                            </a>
-                        </li>
-                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'attendance_report') ? 'active' : ''; ?>">
-                            <a href="index.php?route=attendance/report">
-                                <i class="fa-solid fa-clipboard-user"></i><span>Attendance Report</span>
                             </a>
                         </li>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'task_calendar') ? 'active' : ''; ?>">
