@@ -38,6 +38,16 @@
 #ci-banner .ci-b-title { font-weight: 700; font-size: .92rem; line-height: 1.25; }
 #ci-banner .ci-b-sub { font-size: .78rem; opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #ci-banner .ci-b-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#ci-banner #ci-banner-snooze {
+    background: rgba(255, 255, 255, 0.16);
+    color: #ffffff !important;
+    border: 1px solid rgba(255, 255, 255, 0.65);
+    font-weight: 600;
+}
+#ci-banner #ci-banner-snooze:hover {
+    background: rgba(255, 255, 255, 0.28);
+    color: #ffffff !important;
+}
 @keyframes ci-pop { from { opacity: 0; transform: scale(.94) translateY(10px); } to { opacity: 1; transform: none; } }
 @keyframes ci-banner-drop { from { opacity: 0; transform: translate(-50%, -22px); } to { opacity: 1; transform: translate(-50%, 0); } }
 @keyframes ci-ring { 0%, 100% { transform: rotate(0deg); } 10%, 30% { transform: rotate(14deg); } 20%, 40% { transform: rotate(-14deg); } 50% { transform: rotate(0deg); } }
@@ -127,23 +137,38 @@
     var bannerSub = document.getElementById('ci-banner-sub');
     var enableDesktopBtn = document.getElementById('ci-enable-desktop');
     var bc = (typeof BroadcastChannel !== 'undefined') ? new BroadcastChannel('raptor_checkin') : null;
+    var audioCtx = null;
+
+    function unlockAudio() {
+        try {
+            var Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) { return; }
+            if (!audioCtx) { audioCtx = new Ctx(); }
+            if (audioCtx.state === 'suspended') { audioCtx.resume().catch(function () {}); }
+        } catch (e) {}
+    }
+    document.addEventListener('click', unlockAudio, { passive: true });
+    document.addEventListener('keydown', unlockAudio, { passive: true });
 
     function playChime() {
         try {
             var Ctx = window.AudioContext || window.webkitAudioContext;
             if (!Ctx) { return; }
-            var ctx = new Ctx();
-            var osc = ctx.createOscillator();
-            var gain = ctx.createGain();
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(660, ctx.currentTime);
-            osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.14);
-            gain.gain.setValueAtTime(0.08, ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start();
-            osc.stop(ctx.currentTime + 0.36);
+            if (!audioCtx) { audioCtx = new Ctx(); }
+            if (audioCtx.state === 'suspended') { audioCtx.resume().catch(function () {}); }
+            var now = audioCtx.currentTime;
+            [[587.33, 0, 0.16], [880, 0.14, 0.28]].forEach(function (n) {
+                var osc = audioCtx.createOscillator();
+                var gain = audioCtx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(n[0], now + n[1]);
+                gain.gain.setValueAtTime(0.18, now + n[1]);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + n[1] + n[2]);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(now + n[1]);
+                osc.stop(now + n[1] + n[2] + 0.02);
+            });
         } catch (e) {}
     }
 
@@ -162,9 +187,14 @@
     }
 
     function refreshDesktopBtn() {
-        if (!enableDesktopBtn) { return; }
-        if ('Notification' in window && Notification.permission === 'default') {
+        if (!enableDesktopBtn || !('Notification' in window)) { return; }
+        if (Notification.permission === 'default') {
             enableDesktopBtn.classList.remove('d-none');
+            enableDesktopBtn.textContent = 'Enable Tab/Desktop Banner';
+        } else if (Notification.permission === 'denied') {
+            enableDesktopBtn.classList.remove('d-none');
+            enableDesktopBtn.textContent = 'Unblock Browser Notifications';
+            enableDesktopBtn.title = 'Click the lock/settings icon in the address bar and allow Notifications to see banners on other tabs.';
         } else {
             enableDesktopBtn.classList.add('d-none');
         }
@@ -178,6 +208,7 @@
                 body: 'Update "' + firstTask.title + '" (' + firstTask.project + ') — managers & admins will be notified.',
                 tag: 'raptor-hourly-checkin',
                 renotify: true,
+                silent: false,
                 requireInteraction: true
             });
             n.onclick = function () {
@@ -335,7 +366,13 @@
         };
         document.addEventListener('click', askDesktopPerm, { once: true });
     }
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) { poll(); } });
+    document.addEventListener('visibilitychange', function () {
+        if (document.hidden && bannerEl && bannerEl.classList.contains('is-visible')) {
+            sendDesktopBanner();
+        } else if (!document.hidden) {
+            poll();
+        }
+    });
     window.addEventListener('focus', poll);
     setTimeout(poll, 4000);
     setInterval(poll, POLL_MS);
