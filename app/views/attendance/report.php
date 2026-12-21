@@ -49,7 +49,7 @@ $totHrs = round($totMins / 60, 1);
             <a class="btn btn-outline-success px-4" href="index.php?route=attendance/exportReport&from=<?php echo urlencode($from); ?>&to=<?php echo urlencode($to); ?>"
                style="border-color: var(--success); color: var(--success); border-radius: 8px; font-weight: 600;"
                onmouseover="this.style.background='var(--success)'; this.style.color='#fff';" onmouseout="this.style.background='transparent'; this.style.color='var(--success)';">
-                <i class="fa-solid fa-file-csv me-2"></i>Export CSV
+                <i class="fa-solid fa-file-excel me-2"></i>Export Excel
             </a>
         </div>
     </form>
