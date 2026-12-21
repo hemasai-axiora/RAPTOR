@@ -482,4 +482,70 @@ class Attendance extends Model {
         $this->bind(':d', $date);
         return $this->resultSet();
     }
+
+    /**
+     * Mark a pending (not-checked-in) user as Absent or LOP (Loss of Pay) for a given date.
+     * For LOP, records an approved absent row in `attendance` and adds 1.0 LOP day in `payroll_lops`.
+     */
+    public function markPendingStatus(int $targetUserId, string $workDate, string $mode, int $actorUserId, string $actorName): array {
+        $mode = strtolower(trim($mode));
+        if (!in_array($mode, ['absent', 'lop'], true)) {
+            return ['success' => false, 'error' => 'Invalid status action.'];
+        }
+        $db = Database::getInstance()->getConnection();
+        try {
+            $db->beginTransaction();
+
+            $chk = $db->prepare('SELECT attendance_id FROM attendance WHERE user_id = :uid AND work_date = :d LIMIT 1 FOR UPDATE');
+            $chk->execute([':uid' => $targetUserId, ':d' => $workDate]);
+            if ($chk->fetchColumn()) {
+                $db->rollBack();
+                return ['success' => false, 'error' => 'Attendance has already been recorded for this employee on ' . $workDate . '.'];
+            }
+
+            $label = $mode === 'lop' ? 'LOP' : 'Absent';
+            $remark = mb_substr($label . ' marked by ' . $actorName, 0, 255);
+            $ins = $db->prepare(
+                "INSERT INTO attendance (user_id, work_date, worked_minutes, break_minutes, is_late, is_early_logout, status, attendance_status, approved_by, approved_at, remarks)
+                 VALUES (:uid, :d, 0, 0, 0, 0, 'absent', 'Approved', :by, NOW(), :rem)"
+            );
+            $ins->execute([
+                ':uid' => $targetUserId,
+                ':d'   => $workDate,
+                ':by'  => $actorUserId,
+                ':rem' => $remark,
+            ]);
+
+            if ($mode === 'lop') {
+                $empStmt = $db->prepare('SELECT employee_id FROM employees WHERE user_id = :uid LIMIT 1');
+                $empStmt->execute([':uid' => $targetUserId]);
+                $employeeId = (int) $empStmt->fetchColumn();
+                if ($employeeId > 0) {
+                    $ym = substr($workDate, 0, 7);
+                    $lopReason = 'LOP marked on ' . $workDate . ' by ' . $actorName;
+                    $lopStmt = $db->prepare(
+                        "INSERT INTO payroll_lops (month_year, employee_id, lop_days, reason, created_by)
+                         VALUES (:ym, :eid, 1.0, :reason, :by)
+                         ON DUPLICATE KEY UPDATE
+                             lop_days = LEAST(31.0, lop_days + 1.0),
+                             reason = CONCAT(COALESCE(reason, ''), IF(COALESCE(reason, '') = '', '', '; '), VALUES(reason))"
+                    );
+                    $lopStmt->execute([
+                        ':ym'     => $ym,
+                        ':eid'    => $employeeId,
+                        ':reason' => $lopReason,
+                        ':by'     => $actorUserId,
+                    ]);
+                }
+            }
+
+            $db->commit();
+            return ['success' => true];
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            return ['success' => false, 'error' => 'Could not update attendance status.'];
+        }
+    }
 }

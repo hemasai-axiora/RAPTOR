@@ -298,16 +298,74 @@ class AttendanceController extends Controller {
             $rows = $this->att->getReport(['from' => $from, 'to' => $to, 'user_ids' => $visibleIds]);
             $notCheckedIn = $this->att->getNotCheckedInUsers($to, $visibleIds);
         }
+        $role = strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? '')));
+        $canMarkPending = in_array($role, ['admin', 'hr', 'manager', 'ceo', 'employer'], true);
         $data = [
-            'title'          => 'Attendance Report | Raptor CRM',
-            'active_tab'     => 'attendance_report',
-            'from'           => $from,
-            'to'             => $to,
-            'rows'           => $rows,
-            'not_checked_in' => $notCheckedIn ?? [],
-            'error'          => $error,
+            'title'            => 'Attendance Report | Raptor CRM',
+            'active_tab'       => 'attendance_report',
+            'from'             => $from,
+            'to'               => $to,
+            'rows'             => $rows,
+            'not_checked_in'   => $notCheckedIn ?? [],
+            'can_mark_pending' => $canMarkPending,
+            'error'            => $error,
         ];
         $this->viewWithLayout('attendance/report', 'main', $data);
+    }
+
+    /** HR / Admin / Manager: mark a pending (not-checked-in) employee as Absent or LOP. POST. */
+    public function markPending() {
+        $this->requireOversight();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect('index.php?route=attendance/report');
+            return;
+        }
+        $role = strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? '')));
+        $from = (!empty($_POST['from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_POST['from'])) ? $_POST['from'] : date('Y-m-d');
+        $to   = (!empty($_POST['to'])   && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_POST['to']))   ? $_POST['to']   : date('Y-m-d');
+        $back = 'index.php?route=attendance/report&from=' . urlencode($from) . '&to=' . urlencode($to);
+
+        if (!in_array($role, ['admin', 'hr', 'manager', 'ceo', 'employer'], true)) {
+            $_SESSION['report_error'] = 'Only HR, Admin, or Manager can mark Absent or LOP.';
+            $this->redirect($back);
+            return;
+        }
+
+        $targetUserId = (int) ($_POST['user_id'] ?? 0);
+        $workDate     = trim((string) ($_POST['work_date'] ?? ''));
+        $mode         = strtolower(trim((string) ($_POST['mode'] ?? '')));
+        $today        = date('Y-m-d');
+
+        if ($targetUserId <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $workDate) || $workDate > $today || !in_array($mode, ['absent', 'lop'], true)) {
+            $_SESSION['report_error'] = 'Invalid employee, date, or status selected.';
+            $this->redirect($back);
+            return;
+        }
+
+        $actorId   = (int) ($_SESSION['user_id'] ?? 0);
+        $actorName = (string) ($_SESSION['user_name'] ?? 'Manager');
+        $res = $this->att->markPendingStatus($targetUserId, $workDate, $mode, $actorId, $actorName);
+
+        if (!empty($res['success'])) {
+            $label = $mode === 'lop' ? 'LOP (Loss of Pay)' : 'Absent';
+            $this->audit("Marked user #{$targetUserId} as {$label} on {$workDate}", 'attendance', $targetUserId);
+            try {
+                $this->model('Notification')->addNotification(
+                    $targetUserId,
+                    'Attendance Marked ' . $label,
+                    "Your attendance for {$workDate} was marked as {$label} by {$actorName}.",
+                    'attendance',
+                    'index.php?route=attendance/index',
+                    'warning',
+                    'attendance'
+                );
+            } catch (Throwable $ignored) {}
+            $_SESSION['report_success'] = "Employee marked as {$label} for {$workDate}.";
+        } else {
+            $_SESSION['report_error'] = $res['error'] ?? 'Could not update attendance status.';
+        }
+
+        $this->redirect($back);
     }
 
     /** CSV export (native fputcsv, no external library). */
