@@ -11,11 +11,11 @@ class AttendanceExcelService {
      * @param array<int, object> $rows         Checked-in attendance rows
      * @param array<int, object> $notCheckedIn Pending / not-checked-in user rows
      */
-    public static function buildWorkbook(string $from, string $to, array $rows, array $notCheckedIn): string {
+    public static function buildWorkbook(string $from, string $to, array $rows, array $notCheckedIn, array $summary = [], array $teamSummary = []): string {
         $isSingleDay = ($from === $to);
         $sheetTitle = $isSingleDay
             ? 'Attendance ' . date('d-M-Y', strtotime($to))
-            : 'Attendance ' . date('d-M', strtotime($from)) . ' to ' . date('d-M');
+            : 'Attendance ' . date('d-M', strtotime($from)) . ' to ' . date('d-M', strtotime($to));
         $sheetTitle = mb_substr(preg_replace('/[\\\\\/\?\*\[\]:]/', '-', $sheetTitle), 0, 31);
 
         $bannerText = $isSingleDay
@@ -68,7 +68,7 @@ class AttendanceExcelService {
         foreach ($records as $rec) {
             if ($rec['status'] === 'Not Checked In') {
                 $notCheckedCount++;
-            } else {
+            } elseif (in_array($rec['status'], ['Present', 'Wfh', 'Half Day'], true)) {
                 $presentCount++;
             }
             if ($rec['late'] === 'Yes') {
@@ -89,7 +89,7 @@ class AttendanceExcelService {
         $sheetRows[] = '<row r="1" ht="30" customHeight="1">' . self::strCell('A1', $bannerText, 1) . str_repeat('', 0) . self::emptyRange('B', 'L', 1, 1) . '</row>';
         $sheetRows[] = '<row r="2" ht="24" customHeight="1">'
             . self::formulaCell('A2', '="Total: "&COUNTA(B5:B' . $lastRow . ')', 'Total: ' . $totalCount, 2) . self::emptyRange('B', 'C', 2, 2)
-            . self::formulaCell('D2', '="Present: "&COUNTIF(K5:K' . $lastRow . ',"Present")', 'Present: ' . $presentCount, 3) . self::emptyRange('E', 'F', 2, 3)
+            . self::formulaCell('D2', '="Present: "&(COUNTIF(K5:K' . $lastRow . ',"Present")+COUNTIF(K5:K' . $lastRow . ',"Wfh")+COUNTIF(K5:K' . $lastRow . ',"Half Day"))', 'Present: ' . $presentCount, 3) . self::emptyRange('E', 'F', 2, 3)
             . self::formulaCell('G2', '="Not checked in: "&COUNTIF(K5:K' . $lastRow . ',"Not Checked In")', 'Not checked in: ' . $notCheckedCount, 4) . self::emptyRange('H', 'I', 2, 4)
             . self::formulaCell('J2', '="Late: "&COUNTIF(H5:H' . $lastRow . ',"Yes")', 'Late: ' . $lateCount, 5) . self::emptyRange('K', 'L', 2, 5)
             . '</row>';
@@ -110,7 +110,7 @@ class AttendanceExcelService {
 
             $teamStyle = self::teamStyle($rec['team'], $baseStyle);
             $lateStyle = ($rec['late'] === 'Yes') ? 12 : $ctrStyle;
-            $statusStyle = $rec['status'] === 'Not Checked In' ? 10 : ($rec['status'] === 'Present' ? 9 : 11);
+            $statusStyle = in_array($rec['status'], ['Not Checked In', 'Absent'], true) ? 10 : (in_array($rec['status'], ['Present', 'Wfh'], true) ? 9 : 11);
             $appStyle = $rec['approval'] === 'Approved' ? 9 : ($rec['approval'] === 'Pending' ? 11 : 10);
 
             $cells = ''
@@ -155,13 +155,38 @@ class AttendanceExcelService {
             . '</mergeCells>'
             . '</worksheet>';
 
+        $sheets = [['title' => $sheetTitle, 'xml' => $sheetXml]];
+        if ($summary) {
+            $sheets[] = ['title' => 'Employee Summary', 'xml' => self::employeeSummarySheet($from, $to, $summary)];
+        }
+        if ($teamSummary) {
+            $sheets[] = ['title' => 'Team Summary', 'xml' => self::teamSummarySheet($from, $to, $teamSummary)];
+        }
+        return self::package($sheets);
+    }
+
+    /** Zip the sheets into an .xlsx package. @param array<int, array{title:string, xml:string}> $sheets */
+    private static function package(array $sheets): string {
+        $overrides = '';
+        $sheetEntries = '';
+        $rels = '';
+        $sheetFiles = [];
+        foreach ($sheets as $i => $sh) {
+            $n = $i + 1;
+            $overrides .= '<Override PartName="/xl/worksheets/sheet' . $n . '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
+            $sheetEntries .= '<sheet name="' . self::esc(mb_substr($sh['title'], 0, 31)) . '" sheetId="' . $n . '" r:id="rId' . $n . '"/>';
+            $rels .= '<Relationship Id="rId' . $n . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' . $n . '.xml"/>';
+            $sheetFiles['xl/worksheets/sheet' . $n . '.xml'] = $sh['xml'];
+        }
+        $stylesRel = 'rId' . (count($sheets) + 1);
+
         $files = [
             '[Content_Types].xml' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                 . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                 . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
                 . '<Default Extension="xml" ContentType="application/xml"/>'
                 . '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
-                . '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                . $overrides
                 . '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
                 . '</Types>',
             '_rels/.rels' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -170,27 +195,153 @@ class AttendanceExcelService {
                 . '</Relationships>',
             'xl/workbook.xml' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                 . '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-                . '<sheets><sheet name="' . self::esc($sheetTitle) . '" sheetId="1" r:id="rId1"/></sheets>'
+                . '<sheets>' . $sheetEntries . '</sheets>'
                 . '</workbook>',
             'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                 . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-                . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
-                . '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+                . $rels
+                . '<Relationship Id="' . $stylesRel . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
                 . '</Relationships>',
             'xl/styles.xml' => self::stylesXml(),
-            'xl/worksheets/sheet1.xml' => $sheetXml,
-        ];
+        ] + $sheetFiles;
 
         return self::buildZip($files);
     }
 
+    /** Sheet 2: one row per employee - working days, present, leaves, LOP, late, hours. */
+    private static function employeeSummarySheet(string $from, string $to, array $summary): string {
+        $headers = ['Emp ID', 'Employee', 'Team', 'Working Days', 'Present', 'WFH', 'Half Days', 'Paid Leave', 'Leave Types',
+                    'Unpaid Leave', 'Absent', 'LOP Days', 'Unmarked', 'Late', 'Early Logout', 'Missed Logout', 'Avg In', 'Avg Out', 'Worked (h)', 'Attendance %'];
+        $rows = [];
+        foreach ($summary as $s) {
+            $types = [];
+            foreach ($s['leave_by_type'] as $type => $days) { $types[] = $type . ': ' . self::days($days); }
+            $rows[] = [
+                $s['employee_code'] ?: '—', $s['employee_name'], $s['team_name'] ?: '—',
+                (float) $s['working_days'], (float) $s['present_days'], (float) $s['wfh_days'], (float) $s['half_days'],
+                (float) $s['paid_leave_days'], $types ? implode(', ', $types) : '—', (float) $s['unpaid_leave_days'],
+                (float) $s['absent_days'], (float) $s['lop_days'], (float) $s['unmarked_days'], (float) $s['late_count'],
+                (float) $s['early_logout_count'], (float) $s['missed_logout_count'], $s['avg_login'] ?? '—', $s['avg_logout'] ?? '—',
+                round($s['worked_minutes'] / 60, 1), (float) $s['attendance_percent'],
+            ];
+        }
+        $title = 'Employee Attendance, Leaves & LOP — ' . date('j M Y', strtotime($from)) . ' to ' . date('j M Y', strtotime($to));
+        return self::tableSheet($title, $headers, $rows, [10, 26, 18, 13, 10, 8, 10, 11, 26, 13, 9, 10, 11, 8, 13, 14, 9, 9, 11, 13], 11, 2);
+    }
+
+    /** Sheet 3: one row per team. */
+    private static function teamSummarySheet(string $from, string $to, array $teams): string {
+        $headers = ['Team', 'Members', 'Working Days', 'Present', 'WFH', 'Half Days', 'Paid Leave', 'Unpaid Leave', 'Absent', 'LOP Days', 'Late', 'Early Logout', 'Worked (h)', 'Attendance %'];
+        $rows = [];
+        foreach ($teams as $t) {
+            $rows[] = [
+                $t['team_name'], (float) $t['members'], (float) $t['working_days'], (float) $t['present_days'], (float) $t['wfh_days'],
+                (float) $t['half_days'], (float) $t['paid_leave_days'], (float) $t['unpaid_leave_days'], (float) $t['absent_days'],
+                (float) $t['lop_days'], (float) $t['late_count'], (float) $t['early_logout_count'], round($t['worked_minutes'] / 60, 1),
+                (float) $t['attendance_percent'],
+            ];
+        }
+        $title = 'Team Attendance, Leaves & LOP — ' . date('j M Y', strtotime($from)) . ' to ' . date('j M Y', strtotime($to));
+        return self::tableSheet($title, $headers, $rows, [24, 10, 13, 10, 8, 10, 11, 13, 9, 10, 8, 13, 11, 13], 9, 1);
+    }
+
+    /**
+     * Generic styled table sheet: banner row 1, header row 3, data from row 4, a SUM totals row,
+     * the LOP column highlighted red when > 0, frozen header + first $freezeCols columns, autofilter.
+     */
+    private static function tableSheet(string $title, array $headers, array $rows, array $widths, int $lopColIdx, int $freezeCols): string {
+        $colCount = count($headers);
+        $lastCol = self::colName($colCount - 1);
+        $xml = [];
+        $xml[] = '<row r="1" ht="30" customHeight="1">' . self::strCell('A1', $title, 1) . self::emptyCols(1, $colCount - 1, 1, 1) . '</row>';
+        $xml[] = '<row r="2" ht="8" customHeight="1"></row>';
+        $hdr = '';
+        foreach ($headers as $i => $h) { $hdr .= self::strCell(self::colName($i) . '3', $h, 6); }
+        $xml[] = '<row r="3" ht="22" customHeight="1">' . $hdr . '</row>';
+
+        $r = 4;
+        foreach ($rows as $idx => $row) {
+            $base = ($idx % 2 === 0) ? 7 : 8;
+            $ctr = ($idx % 2 === 0) ? 18 : 19;
+            $cells = '';
+            foreach ($row as $i => $v) {
+                $ref = self::colName($i) . $r;
+                if (is_float($v) || is_int($v)) {
+                    $style = ($i === $lopColIdx && $v > 0) ? 10 : $ctr;
+                    $cells .= '<c r="' . $ref . '" s="' . $style . '"><v>' . (0 + $v) . '</v></c>';
+                } else {
+                    $cells .= self::strCell($ref, (string) $v, $i <= $freezeCols ? $base : $ctr);
+                }
+            }
+            $xml[] = '<row r="' . $r . '" ht="20" customHeight="1">' . $cells . '</row>';
+            $r++;
+        }
+
+        if ($rows) {
+            // Totals row with live SUM formulas (not for percentages or text columns).
+            $first = 4;
+            $last = $r - 1;
+            $cells = self::strCell('A' . $r, 'Total', 6);
+            foreach ($rows[0] as $i => $v) {
+                if ($i === 0) { continue; }
+                $col = self::colName($i);
+                if ((is_float($v) || is_int($v)) && $headers[$i] !== 'Attendance %') {
+                    $sum = 0;
+                    foreach ($rows as $row) { $sum += is_numeric($row[$i]) ? $row[$i] : 0; }
+                    $cells .= '<c r="' . $col . $r . '" s="6"><f>SUM(' . $col . $first . ':' . $col . $last . ')</f><v>' . round($sum, 2) . '</v></c>';
+                } else {
+                    $cells .= '<c r="' . $col . $r . '" s="6"/>';
+                }
+            }
+            $xml[] = '<row r="' . $r . '" ht="22" customHeight="1">' . $cells . '</row>';
+        }
+
+        $cols = '<cols>';
+        foreach ($widths as $i => $w) {
+            $cols .= '<col min="' . ($i + 1) . '" max="' . ($i + 1) . '" width="' . $w . '" customWidth="1"/>';
+        }
+        $cols .= '</cols>';
+
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            . '<sheetViews><sheetView workbookViewId="0">'
+            . '<pane xSplit="' . $freezeCols . '" ySplit="3" topLeftCell="' . self::colName($freezeCols) . '4" activePane="bottomRight" state="frozen"/>'
+            . '</sheetView></sheetViews>'
+            . '<sheetFormatPr defaultRowHeight="20"/>'
+            . $cols
+            . '<sheetData>' . implode('', $xml) . '</sheetData>'
+            . '<autoFilter ref="A3:' . $lastCol . max(4, 3 + count($rows)) . '"/>'
+            . '<mergeCells count="1"><mergeCell ref="A1:' . $lastCol . '1"/></mergeCells>'
+            . '</worksheet>';
+    }
+
+    private static function colName(int $idx): string {
+        $name = '';
+        for ($n = $idx + 1; $n > 0; $n = intdiv($n - 1, 26)) {
+            $name = chr(65 + (($n - 1) % 26)) . $name;
+        }
+        return $name;
+    }
+
+    private static function emptyCols(int $startIdx, int $endIdx, int $row, int $style): string {
+        $out = '';
+        for ($i = $startIdx; $i <= $endIdx; $i++) {
+            $out .= '<c r="' . self::colName($i) . $row . '" s="' . $style . '"/>';
+        }
+        return $out;
+    }
+
+    private static function days($v): string {
+        return rtrim(rtrim(number_format((float) $v, 1), '0'), '.');
+    }
+
     private static function teamStyle(string $team, int $fallback): int {
         $t = strtolower($team);
-        if (str_contains($t, 'it')) { return 13; }
-        if (str_contains($t, 'hiring')) { return 14; }
+        if (str_contains($t, 'digital') || str_contains($t, 'marketing')) { return 17; }
+        if (str_contains($t, 'hiring') || str_contains($t, 'recruit')) { return 14; }
         if (str_contains($t, 'intern')) { return 15; }
         if (str_contains($t, 'manag')) { return 16; }
-        if (str_contains($t, 'digital') || str_contains($t, 'marketing')) { return 17; }
+        if (preg_match('/\bit\b/', $t)) { return 13; } // whole word "it" only (IT Team), never inside Digital
         return $fallback;
     }
 

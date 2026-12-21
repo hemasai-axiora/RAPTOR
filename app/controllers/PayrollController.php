@@ -3037,6 +3037,9 @@ class PayrollController extends Controller {
 
 
 
+        $attendanceModel = $this->model('Attendance'); // shared LOP rules with the Attendance Report
+        // Past no-login working days the nightly job missed become absent first (never today/future).
+        $attendanceModel->autoMarkAbsentRange($month . '-01', date('Y-m-t', strtotime($month . '-01')));
         foreach ($processList as $emp) {
 
             // Check if employee salary is on hold for this month
@@ -3279,37 +3282,12 @@ class PayrollController extends Controller {
 
             $manualLop = (float)($lopsByEmp[$emp->employee_id] ?? 0);
 
+            // Same LOP rules as the Attendance Report: absent = 1, half day = 0.5, approved
+            // Unpaid/LOP leave = its days; weekly offs, holidays and pre-joining days excluded.
             $attLop = 0.0;
-
             try {
-
-                $attStmt = $db->prepare("SELECT 
-
-                    SUM(CASE 
-
-                        WHEN status = 'absent' THEN 1.0 
-
-                        WHEN status = 'half_day' THEN 0.5 
-
-                        ELSE 0.0 
-
-                    END) AS att_lop
-
-                    FROM attendance 
-
-                    WHERE user_id = :uid AND work_date LIKE :month");
-
-                $attStmt->execute([':uid' => $emp->user_id, ':month' => $month . '-%']);
-
-                $val = $attStmt->fetchColumn();
-
-                if ($val !== false && $val !== null) {
-
-                    $attLop = (float)$val;
-
-                }
-
-            } catch (Exception $e) {}
+                $attLop = $attendanceModel->getLopDays((int) $emp->user_id, $month . '-01', date('Y-m-t', strtotime($month . '-01')), $dojVal ?: null);
+            } catch (Throwable $e) {}
 
 
 

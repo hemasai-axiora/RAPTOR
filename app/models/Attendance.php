@@ -4,6 +4,9 @@
 if (!class_exists('AttendanceService')) {
     require_once APPROOT . '/services/AttendanceService.php';
 }
+if (!class_exists('AttendanceReportService')) {
+    require_once APPROOT . '/services/AttendanceReportService.php';
+}
 
 class Attendance extends Model {
 
@@ -437,7 +440,7 @@ class Attendance extends Model {
             $db->exec("UPDATE attendance SET attendance_status = 'Approved', approved_at = COALESCE(login_at, NOW()), approved_by = COALESCE(approved_by, user_id) WHERE attendance_status = 'Pending'");
         } catch (Exception $e) {}
 
-        $sql = 'SELECT a.*, u.name AS employee_name, t.name AS team_name
+        $sql = 'SELECT a.*, u.name AS employee_name, e.employee_code, e.team_id, t.name AS team_name
                 FROM attendance a
                 JOIN users u ON a.user_id = u.user_id
                 LEFT JOIN employees e ON u.user_id = e.user_id
@@ -454,6 +457,10 @@ class Attendance extends Model {
             $sql .= ' AND a.user_id = :uid';
             $params[':uid'] = (int) $f['user_id'];
         }
+        if (!empty($f['team_id'])) {
+            $sql .= ' AND e.team_id = :team';
+            $params[':team'] = (int) $f['team_id'];
+        }
         $sql .= ' ORDER BY a.work_date DESC, employee_name ASC';
 
         $this->query($sql);
@@ -462,7 +469,11 @@ class Attendance extends Model {
     }
 
     /** Active non-admin/CEO employees with no attendance record on $date. */
-    public function getNotCheckedInUsers(string $date, ?array $userIds = null): array {
+    public function getNotCheckedInUsers(string $date, ?array $userIds = null, ?int $teamId = null): array {
+        // Nobody is expected to check in on a weekly off or a holiday.
+        if (in_array((int) date('N', strtotime($date)), $this->getWeeklyOff(), true) || $this->getHolidayDates($date, $date)) {
+            return [];
+        }
         $sql = "SELECT u.user_id, u.name AS employee_name, u.email, r.role_name, e.employee_code, t.name AS team_name
                 FROM users u
                 JOIN roles r ON u.role_id = r.role_id
@@ -471,27 +482,42 @@ class Attendance extends Model {
                 LEFT JOIN attendance a ON u.user_id = a.user_id AND a.work_date = :d
                 WHERE u.status = 'active'
                   AND LOWER(r.role_name) NOT IN ('admin', 'ceo')
-                  AND a.attendance_id IS NULL";
+                  AND a.attendance_id IS NULL
+                  AND (COALESCE(e.date_of_joining, e.hire_date) IS NULL OR COALESCE(e.date_of_joining, e.hire_date) <= :d2)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM leave_requests lr
+                      WHERE lr.user_id = u.user_id AND lr.status = 'approved'
+                        AND :d3 BETWEEN lr.from_date AND lr.to_date
+                  )";
         if (is_array($userIds)) {
             if (empty($userIds)) { return []; }
             $in = implode(',', array_map('intval', $userIds));
             $sql .= " AND u.user_id IN ($in)";
         }
+        if ($teamId) {
+            $sql .= ' AND e.team_id = :team';
+        }
         $sql .= ' ORDER BY u.name ASC';
         $this->query($sql);
         $this->bind(':d', $date);
+        $this->bind(':d2', $date);
+        $this->bind(':d3', $date);
+        if ($teamId) { $this->bind(':team', (int) $teamId); }
         return $this->resultSet();
     }
 
     /**
      * Automatically mark active employees (excluding admin/ceo) who did not log in
-     * on `$workDate` as `absent` (excluding holidays and approved leave days).
+     * on `$workDate` as `absent`. Skipped: weekly-off days, holidays, approved leave
+     * days and days before the employee's joining date.
      */
     public function autoMarkAbsent(string $workDate): int {
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $workDate)) {
             return 0;
         }
-        // Skip Sundays (0) if no holiday override is needed? No — only skip explicit holidays and approved leaves.
+        if (in_array((int) date('N', strtotime($workDate)), $this->getWeeklyOff(), true)) {
+            return 0; // weekly off (default Sat + Sun, same rule as leave day counting)
+        }
         $db = Database::getInstance()->getConnection();
 
         try {
@@ -506,16 +532,156 @@ class Attendance extends Model {
                 SELECT u.user_id, :d1, 0, 0, 0, 0, 'absent', 'Approved', 'Auto-marked Absent (no login)'
                 FROM users u
                 JOIN roles r ON u.role_id = r.role_id
+                LEFT JOIN employees e ON u.user_id = e.user_id
                 LEFT JOIN attendance a ON u.user_id = a.user_id AND a.work_date = :d2
-                LEFT JOIN leave_requests lr ON u.user_id = lr.user_id
-                    AND lr.status = 'approved'
-                    AND :d3 BETWEEN lr.from_date AND lr.to_date
                 WHERE u.status = 'active'
                   AND LOWER(r.role_name) NOT IN ('admin', 'ceo')
                   AND a.attendance_id IS NULL
-                  AND lr.leave_request_id IS NULL";
-        $stmt = $db->prepare($sql);
-        $stmt->execute([':d1' => $workDate, ':d2' => $workDate, ':d3' => $workDate]);
-        return $stmt->rowCount();
+                  AND (COALESCE(e.date_of_joining, e.hire_date) IS NULL OR COALESCE(e.date_of_joining, e.hire_date) <= :d3)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM leave_requests lr
+                      WHERE lr.user_id = u.user_id AND lr.status = 'approved'
+                        AND :d4 BETWEEN lr.from_date AND lr.to_date
+                  )";
+        try {
+            $stmt = $db->prepare($sql);
+            $stmt->execute([':d1' => $workDate, ':d2' => $workDate, ':d3' => $workDate, ':d4' => $workDate]);
+            return $stmt->rowCount();
+        } catch (Throwable $e) {
+            return 0;
+        }
+    }
+
+    /**
+     * Back-fill auto-absent for every past working day in a range (never today or later,
+     * so people who have not logged in yet today are not marked absent). Capped at 93 days.
+     */
+    public function autoMarkAbsentRange(string $from, string $to): int {
+        $yesterday = date('Y-m-d', strtotime('-1 day'));
+        $end = min($to, $yesterday);
+        if ($end < $from) {
+            return 0;
+        }
+        $start = max($from, date('Y-m-d', strtotime($end . ' -92 days')));
+        // Never back-fill before attendance was actually in use (first real login), otherwise
+        // viewing or re-running payroll for an old month would invent a month of absences.
+        $this->query('SELECT MIN(work_date) AS first_day FROM attendance WHERE login_at IS NOT NULL');
+        $first = $this->single();
+        if (!$first || empty($first->first_day)) {
+            return 0;
+        }
+        $start = max($start, substr((string) $first->first_day, 0, 10));
+        if ($end < $start) {
+            return 0;
+        }
+        $marked = 0;
+        foreach (AttendanceReportService::workingDates($start, $end, $this->getHolidayDates($start, $end), $this->getWeeklyOff()) as $d) {
+            $marked += $this->autoMarkAbsent($d);
+        }
+        return $marked;
+    }
+
+    /** ISO weekday numbers that are weekly offs (setting attendance.weekly_off, default "6,7"). */
+    public function getWeeklyOff(): array {
+        $this->query("SELECT setting_value FROM settings WHERE setting_key = 'attendance.weekly_off' LIMIT 1");
+        $row = $this->single();
+        return AttendanceReportService::parseWeeklyOff($row ? $row->setting_value : null);
+    }
+
+    /** @return string[] holiday dates (Y-m-d) in the range */
+    public function getHolidayDates(string $from, string $to): array {
+        $this->query('SELECT holiday_date FROM holidays WHERE holiday_date BETWEEN :f AND :t');
+        $this->bind(':f', $from);
+        $this->bind(':t', $to);
+        return array_map(fn($r) => substr((string) $r->holiday_date, 0, 10), $this->resultSet());
+    }
+
+    /** Active employees (and anyone with attendance in the range) for the summary report. */
+    public function getReportUsers(string $from, string $to, ?array $userIds, ?int $teamId = null, ?int $userId = null): array {
+        $sql = "SELECT u.user_id, u.name AS employee_name, e.employee_code, e.team_id, t.name AS team_name,
+                       COALESCE(e.date_of_joining, e.hire_date) AS date_of_joining
+                FROM users u
+                JOIN roles r ON u.role_id = r.role_id
+                LEFT JOIN employees e ON u.user_id = e.user_id
+                LEFT JOIN teams t ON e.team_id = t.team_id
+                WHERE LOWER(r.role_name) NOT IN ('admin', 'ceo')
+                  AND (u.status = 'active'
+                       OR EXISTS (SELECT 1 FROM attendance a WHERE a.user_id = u.user_id AND a.work_date BETWEEN :f AND :t))";
+        if (is_array($userIds)) {
+            if (empty($userIds)) { return []; }
+            $sql .= ' AND u.user_id IN (' . implode(',', array_map('intval', $userIds)) . ')';
+        }
+        if ($teamId) {
+            $sql .= ' AND e.team_id = :team';
+        }
+        if ($userId) {
+            $sql .= ' AND u.user_id = :uid';
+        }
+        $sql .= ' ORDER BY t.name IS NULL, t.name ASC, u.name ASC';
+        $this->query($sql);
+        $this->bind(':f', $from);
+        $this->bind(':t', $to);
+        if ($teamId) { $this->bind(':team', $teamId); }
+        if ($userId) { $this->bind(':uid', $userId); }
+        return $this->resultSet();
+    }
+
+    /** Approved leave requests overlapping the range. */
+    public function getApprovedLeaves(string $from, string $to, ?array $userIds = null): array {
+        $sql = "SELECT user_id, leave_type, from_date, to_date, half_day
+                FROM leave_requests
+                WHERE status = 'approved' AND from_date <= :t AND to_date >= :f";
+        if (is_array($userIds)) {
+            if (empty($userIds)) { return []; }
+            $sql .= ' AND user_id IN (' . implode(',', array_map('intval', $userIds)) . ')';
+        }
+        $this->query($sql);
+        $this->bind(':f', $from);
+        $this->bind(':t', $to);
+        return $this->resultSet();
+    }
+
+    /** Monthly/range summary per employee: present, leaves, LOP, late, early logout, hours. */
+    public function getSummary(string $from, string $to, ?array $userIds, ?int $teamId = null, ?int $userId = null): array {
+        $users = $this->getReportUsers($from, $to, $userIds, $teamId, $userId);
+        if (!$users) {
+            return [];
+        }
+        $ids = array_map(fn($u) => (int) $u->user_id, $users);
+        $rows = $this->getReport(['from' => $from, 'to' => $to, 'user_ids' => $ids]);
+        return AttendanceReportService::summarize(
+            $users,
+            $rows,
+            $this->getApprovedLeaves($from, $to, $ids),
+            $this->getHolidayDates($from, $to),
+            $this->getWeeklyOff(),
+            $from,
+            $to
+        );
+    }
+
+    /**
+     * LOP days for one employee in a date range, using exactly the same rules as the
+     * Attendance Report: absent = 1, half day = 0.5 (unless covered by a half-day paid leave),
+     * approved Unpaid/LOP leave = its days. Weekly offs, holidays and days before joining
+     * are never LOP (payroll adds pre-joining days itself).
+     */
+    public function getLopDays(int $userId, string $from, string $to, ?string $dateOfJoining = null): float {
+        $user = (object) ['user_id' => $userId, 'employee_name' => '', 'team_name' => '', 'date_of_joining' => $dateOfJoining];
+        $summary = AttendanceReportService::summarize(
+            [$user],
+            $this->getReport(['from' => $from, 'to' => $to, 'user_ids' => [$userId]]),
+            $this->getApprovedLeaves($from, $to, [$userId]),
+            $this->getHolidayDates($from, $to),
+            $this->getWeeklyOff(),
+            $from,
+            $to
+        );
+        return (float) ($summary[$userId]['lop_days'] ?? 0.0);
+    }
+
+    public function getTeams(): array {
+        $this->query('SELECT team_id, name FROM teams ORDER BY name ASC');
+        return $this->resultSet();
     }
 }

@@ -40,7 +40,8 @@ $suites = [
     'HRMS: Timesheet Rules'              => 'bin/test_timesheets.php',
     'HRMS: Leave & Attendance Fixes'     => 'bin/test_leave_fixes.php',
     'HRMS: Projects & Hourly Check-ins'  => 'bin/test_task_checkins.php',
-    'Work Board: Kanban Rules'           => 'bin/test_task_board.php'
+    'Work Board: Kanban Rules'           => 'bin/test_task_board.php',
+    'HRMS: Attendance Report & LOP'      => 'bin/test_attendance_report.php'
 ];
 
 echo "====================================================================\n";
