@@ -330,43 +330,19 @@ class AttendanceController extends Controller {
         $rows = $this->att->getReport(['from' => $from, 'to' => $to, 'user_ids' => $visibleIds]);
         $notCheckedIn = $this->att->getNotCheckedInUsers($to, $visibleIds);
 
-        header('Content-Type: text/csv; charset=utf-8');
-        header('Content-Disposition: attachment; filename="attendance_' . $from . '_to_' . $to . '.csv"');
-        $out = fopen('php://output', 'w');
-        fputcsv($out, ['Date', 'Employee', 'Team', 'Check-in', 'Check-out', 'Worked (min)', 'Break (min)', 'Late', 'Early Logout', 'Geofence', 'Status', 'Approval']);
-        foreach ($rows as $r) {
-            fputcsv($out, [
-                $r->work_date,
-                $r->employee_name,
-                $r->team_name ?? '',
-                $r->login_at ?? '',
-                $r->logout_at ?? '',
-                (int) $r->worked_minutes,
-                (int) $r->break_minutes,
-                $r->is_late ? 'Yes' : 'No',
-                $r->is_early_logout ? 'Yes' : 'No',
-                $r->geofence_ok === null ? 'N/A' : ($r->geofence_ok ? 'In' : 'Out'),
-                $r->status,
-                $r->attendance_status ?? '',
-            ]);
+        if (!class_exists('AttendanceExcelService')) {
+            require_once APPROOT . '/services/AttendanceExcelService.php';
         }
-        foreach ($notCheckedIn as $nc) {
-            fputcsv($out, [
-                $to,
-                $nc->employee_name,
-                $nc->team_name ?? '',
-                '',
-                '',
-                0,
-                0,
-                'No',
-                'No',
-                'N/A',
-                'NOT CHECKED IN',
-                'Pending',
-            ]);
-        }
-        fclose($out);
+        $xlsx = AttendanceExcelService::buildWorkbook($from, $to, $rows, $notCheckedIn);
+        $fname = ($from === $to)
+            ? 'attendance_' . $to . '.xlsx'
+            : 'attendance_' . $from . '_to_' . $to . '.xlsx';
+
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment; filename="' . $fname . '"');
+        header('Content-Length: ' . strlen($xlsx));
+        header('Cache-Control: max-age=0');
+        echo $xlsx;
         exit();
     }
 
