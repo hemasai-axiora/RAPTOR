@@ -1,3 +1,4 @@
+<?php include __DIR__ . '/_hr_tabs.php'; ?>
 <div class="pulse-card">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h4 class="text-white mb-0"><i class="fa-solid fa-calendar-check text-primary me-2"></i>Holiday & Leave Calendar</h4>
