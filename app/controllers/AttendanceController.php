@@ -291,7 +291,7 @@ class AttendanceController extends Controller {
             'from'           => $d['from'],
             'to'             => $d['to'],
             'month'          => $d['month'],
-            'view'           => $d['view'],
+            'report_view'    => $d['view'],
             'team_id'        => $d['team_id'],
             'user_id'        => $d['user_id'],
             'teams'          => $this->att->getTeams(),
