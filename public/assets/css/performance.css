@@ -1,0 +1,50 @@
+/* Performance module — role-based scoring. Built on raptor-tokens.css variables. */
+
+.perf-card {
+    background: var(--raptor-surface, #ffffff);
+    border: 1px solid var(--raptor-border-subtle, #e2e8f0);
+    border-radius: var(--raptor-radius-lg, 16px);
+    padding: 1rem;
+}
+.perf-title { color: var(--raptor-text-primary, #0f172a); font-weight: 700; }
+.perf-muted { color: var(--raptor-text-secondary, #64748b); font-size: 0.8rem; }
+.perf-mono { font-family: var(--bs-font-monospace); font-weight: 700; color: var(--raptor-text-primary, #0f172a); }
+.perf-score-lg { font-size: 1.9rem; }
+
+.perf-tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.perf-tab {
+    padding: 0.35rem 0.85rem;
+    border-radius: var(--raptor-radius-full, 999px);
+    border: 1px solid var(--raptor-border-medium, #cbd5e1);
+    color: var(--raptor-text-secondary, #64748b);
+    font-size: 0.8rem; font-weight: 600; text-decoration: none;
+    transition: var(--raptor-transition-fast, all .15s ease);
+}
+.perf-tab:hover { background: var(--raptor-surface-hover, #f1f5f9); color: var(--raptor-text-primary, #0f172a); }
+.perf-tab.active { background: var(--raptor-brand-blue, #2563eb); border-color: var(--raptor-brand-blue, #2563eb); color: #ffffff; }
+.perf-tab-lock { font-size: 0.7rem; margin-left: 0.25rem; }
+
+.perf-badge { display: inline-block; padding: 0.25rem 0.55rem; border-radius: var(--raptor-radius-sm, 6px); font-size: 0.72rem; font-weight: 700; color: #ffffff; }
+.perf-badge-team { background: var(--raptor-brand-blue, #2563eb); }
+.perf-badge-profile { background: var(--raptor-brand-indigo, #4f46e5); }
+.perf-band-excellent { background: var(--raptor-brand-emerald, #10b981); }
+.perf-band-good { background: var(--raptor-brand-cyan, #06b6d4); }
+.perf-band-average { background: var(--raptor-brand-amber, #f59e0b); }
+.perf-band-needs_attention { background: var(--raptor-brand-rose, #ef4444); }
+
+.perf-bar { height: 8px; border-radius: 4px; background: var(--raptor-bg-subtle, #e2e8f0); overflow: hidden; }
+.perf-bar > span { display: block; height: 100%; background: var(--raptor-brand-blue, #2563eb); }
+.perf-bar.excellent > span { background: var(--raptor-brand-emerald, #10b981); }
+.perf-bar.good > span { background: var(--raptor-brand-cyan, #06b6d4); }
+.perf-bar.average > span { background: var(--raptor-brand-amber, #f59e0b); }
+.perf-bar.needs_attention > span { background: var(--raptor-brand-rose, #ef4444); }
+
+.perf-podium-1 { border: 2px solid var(--raptor-brand-amber, #f59e0b); }
+.perf-podium-2 { border: 2px solid var(--raptor-border-medium, #94a3b8); }
+.perf-podium-3 { border: 2px solid #b45309; }
+.perf-me-row { background: rgba(37, 99, 235, 0.07); }
+.perf-breakdown { display: flex; flex-wrap: wrap; gap: 0.6rem; font-size: 0.76rem; color: var(--raptor-text-secondary, #64748b); }
+
+.perf-weight-total { font-weight: 700; }
+.perf-weight-total.ok { color: var(--raptor-brand-emerald, #10b981); }
+.perf-weight-total.off { color: var(--raptor-brand-rose, #ef4444); }

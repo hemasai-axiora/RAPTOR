@@ -23,18 +23,22 @@
     </div>
 <?php else: ?>
 <?php
-$components = [
-    'Attendance' => ['score' => $score->attendance_score, 'icon' => '📅', 'desc' => 'Days Present vs Total Workdays'],
-    'Punctuality' => ['score' => $score->punctuality_score, 'icon' => '⏰', 'desc' => 'On-Time Check-ins vs Days Present'],
-    'Activity Volume' => ['score' => $score->activity_score, 'icon' => '⚡', 'desc' => 'Logged Comms, Tasks, Follow-ups & Lead Actions'],
-    'Target Achievement' => ['score' => $score->target_score, 'icon' => '🎯', 'desc' => 'Average Target Completion Progress'],
-    'Lead Generation' => ['score' => $score->lead_score, 'icon' => '🧲', 'desc' => 'New Leads Acquired in Period'],
-    'Follow-up Discipline' => ['score' => $score->followup_score, 'icon' => '📞', 'desc' => 'Completed/Scheduled Follow-ups Ratio'],
-    'Conversions' => ['score' => $score->conversion_score, 'icon' => '🚀', 'desc' => 'Converted Leads Count'],
-    'Revenue' => ['score' => $score->revenue_score, 'icon' => '💰', 'desc' => 'Converted Lead Value Generated'],
-    'Meetings' => ['score' => $score->meeting_score, 'icon' => '🤝', 'desc' => 'Completed Client Meetings'],
-    'Demos' => ['score' => $score->demo_score, 'icon' => '💻', 'desc' => 'Completed Product Demos'],
-];
+// Only the metrics that count for this person's scoring profile, heaviest first.
+$components = [];
+$activeWeights = array_filter($weights ?? [], fn($w) => $w > 0);
+arsort($activeWeights);
+if (!$activeWeights) {
+    // Legacy score without a profile: show the original sales metrics.
+    $activeWeights = array_fill_keys(['attendance','punctuality','activity','target','lead','followup','conversion','revenue','meeting','demo'], 0);
+}
+foreach ($activeWeights as $key => $w) {
+    [$label, $icon, $desc] = $component_meta[$key] ?? [$key, '📊', ''];
+    $components[$label] = [
+        'score' => $score->{$key . '_score'} ?? 0,
+        'icon' => $icon,
+        'desc' => $desc . ($w > 0 ? ' · weight ' . rtrim(rtrim(number_format($w, 2), '0'), '.') . '%' : ''),
+    ];
+}
 
 $bandStyle = match($score->performance_band) {
     'excellent' => 'background: #10b981; color: #ffffff !important;',
@@ -57,6 +61,9 @@ $bandStyle = match($score->performance_band) {
                             👥 <?php echo htmlspecialchars($score->team_name ?? 'Unassigned'); ?>
                         </span>
                     </div>
+                    <?php if (!empty($score->profile_name)): ?>
+                        <div class="small mb-1"><span class="badge bg-primary">Scored as: <?php echo htmlspecialchars($score->profile_name); ?></span></div>
+                    <?php endif; ?>
                     <div class="text-secondary small">
                         Evaluation Window: <span class="font-monospace fw-semibold" style="color: var(--text-primary, #0f172a);"><?php echo htmlspecialchars($score->start_date . ' to ' . $score->end_date); ?></span>
                     </div>
@@ -71,6 +78,9 @@ $bandStyle = match($score->performance_band) {
                     </span>
                     <div class="text-secondary small mt-2">
                         🏆 Team Rank <strong style="color: var(--text-primary, #0f172a);">#<?php echo htmlspecialchars($score->team_rank ?: '-'); ?></strong>
+                        <?php if (!empty($score->profile_name)): ?>
+                            · <?php echo htmlspecialchars($score->profile_name); ?> Rank <strong style="color: var(--text-primary, #0f172a);">#<?php echo htmlspecialchars($score->profile_rank ?: '-'); ?></strong>
+                        <?php endif; ?>
                     </div>
                 </div>
             </div>
