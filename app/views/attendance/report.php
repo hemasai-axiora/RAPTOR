@@ -18,6 +18,12 @@ $totHrs = round($totMins / 60, 1);
         <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
     </div>
 <?php endif; ?>
+<?php if (!empty($_SESSION['report_success'])): ?>
+    <div class="alert alert-success alert-dismissible fade show border-0 shadow-sm mb-3" role="alert" style="background: rgba(16, 185, 129, 0.12); color: #047857;">
+        <i class="fa-solid fa-circle-check me-2"></i> <?php echo htmlspecialchars($_SESSION['report_success']); unset($_SESSION['report_success']); ?>
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+<?php endif; ?>
 <?php if (!empty($_SESSION['report_error'])): ?>
     <div class="alert alert-danger alert-dismissible fade show border-0 shadow-sm mb-3" role="alert" style="background: rgba(239, 68, 68, 0.1); color: var(--danger);">
         <i class="fa-solid fa-triangle-exclamation me-2"></i> <?php echo htmlspecialchars($_SESSION['report_error']); unset($_SESSION['report_error']); ?>
@@ -256,12 +262,15 @@ $totHrs = round($totMins / 60, 1);
                     <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; padding:0.75rem 1rem;">Role</th>
                     <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; padding:0.75rem 1rem;">Team</th>
                     <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; padding:0.75rem 1rem;">Status</th>
+                    <?php if (!empty($can_mark_pending)): ?>
+                        <th style="background: var(--primary-soft); color: var(--text-secondary); font-size:0.77rem; font-weight:700; text-transform:uppercase; padding:0.75rem 1rem; text-align:right;">Action</th>
+                    <?php endif; ?>
                 </tr>
             </thead>
             <tbody>
             <?php if (empty($not_checked_in)): ?>
                 <tr>
-                    <td colspan="5" class="text-center py-4 text-success fw-semibold">All active employees have checked in on <?php echo htmlspecialchars($to); ?>.</td>
+                    <td colspan="<?php echo !empty($can_mark_pending) ? 6 : 5; ?>" class="text-center py-4 text-success fw-semibold">All active employees have checked in on <?php echo htmlspecialchars($to); ?>.</td>
                 </tr>
             <?php else: foreach ($not_checked_in as $nc): ?>
                 <tr>
@@ -270,6 +279,28 @@ $totHrs = round($totMins / 60, 1);
                     <td style="padding:0.75rem 1rem; color: var(--text-secondary);"><?php echo htmlspecialchars(strtoupper($nc->role_name ?? 'EMPLOYEE')); ?></td>
                     <td style="padding:0.75rem 1rem; color: var(--text-secondary);"><?php echo htmlspecialchars($nc->team_name ?? '—'); ?></td>
                     <td style="padding:0.75rem 1rem;"><span class="badge bg-warning-subtle text-warning border border-warning-subtle">NOT CHECKED IN</span></td>
+                    <?php if (!empty($can_mark_pending)): ?>
+                        <td style="padding:0.75rem 1rem; text-align:right; white-space:nowrap;">
+                            <form method="POST" action="index.php?route=attendance/markPending" class="d-inline" onsubmit="return confirm('Mark <?php echo htmlspecialchars(addslashes($nc->employee_name)); ?> as Absent on <?php echo htmlspecialchars($to); ?>?');">
+                                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
+                                <input type="hidden" name="user_id" value="<?php echo (int) $nc->user_id; ?>">
+                                <input type="hidden" name="work_date" value="<?php echo htmlspecialchars($to); ?>">
+                                <input type="hidden" name="from" value="<?php echo htmlspecialchars($from); ?>">
+                                <input type="hidden" name="to" value="<?php echo htmlspecialchars($to); ?>">
+                                <input type="hidden" name="mode" value="absent">
+                                <button type="submit" class="btn btn-sm btn-outline-danger me-1">Mark Absent</button>
+                            </form>
+                            <form method="POST" action="index.php?route=attendance/markPending" class="d-inline" onsubmit="return confirm('Mark <?php echo htmlspecialchars(addslashes($nc->employee_name)); ?> as LOP (Loss of Pay) on <?php echo htmlspecialchars($to); ?>?');">
+                                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
+                                <input type="hidden" name="user_id" value="<?php echo (int) $nc->user_id; ?>">
+                                <input type="hidden" name="work_date" value="<?php echo htmlspecialchars($to); ?>">
+                                <input type="hidden" name="from" value="<?php echo htmlspecialchars($from); ?>">
+                                <input type="hidden" name="to" value="<?php echo htmlspecialchars($to); ?>">
+                                <input type="hidden" name="mode" value="lop">
+                                <button type="submit" class="btn btn-sm btn-danger">Mark LOP</button>
+                            </form>
+                        </td>
+                    <?php endif; ?>
                 </tr>
             <?php endforeach; endif; ?>
             </tbody>
