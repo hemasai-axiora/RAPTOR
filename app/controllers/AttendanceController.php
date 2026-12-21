@@ -284,65 +284,44 @@ class AttendanceController extends Controller {
 
     public function report() {
         $this->requireOversight();
-        [$from, $to] = $this->reportRange();
-        $error = '';
-        $rows = [];
-        $today = date('Y-m-d');
-        if ($to < $from) {
-            $error = 'To Date cannot be earlier than From Date.';
-        } elseif ($from > $today || $to > $today) {
-            $error = 'From Date and To Date cannot be in the future.';
-        } else {
-            if ($to < date('Y-m-d')) {
-                $this->att->autoMarkAbsent($to);
-            }
-            $role = strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? '')));
-            $visibleIds = in_array($role, ['admin', 'hr', 'manager', 'ceo', 'employer'], true) ? null : $this->visibleUserIds();
-            $rows = $this->att->getReport(['from' => $from, 'to' => $to, 'user_ids' => $visibleIds]);
-            $notCheckedIn = $this->att->getNotCheckedInUsers($to, $visibleIds);
-        }
+        $d = $this->buildReportData();
         $data = [
             'title'          => 'Attendance Report | Raptor CRM',
             'active_tab'     => 'attendance_report',
-            'from'           => $from,
-            'to'             => $to,
-            'rows'           => $rows,
-            'not_checked_in' => $notCheckedIn ?? [],
-            'error'          => $error,
+            'from'           => $d['from'],
+            'to'             => $d['to'],
+            'month'          => $d['month'],
+            'view'           => $d['view'],
+            'team_id'        => $d['team_id'],
+            'user_id'        => $d['user_id'],
+            'teams'          => $this->att->getTeams(),
+            'employees'      => $d['employees'],
+            'rows'           => $d['rows'],
+            'summary'        => $d['summary'],
+            'team_summary'   => $d['team_summary'],
+            'not_checked_in' => $d['not_checked_in'],
+            'error'          => $d['error'],
         ];
         $this->viewWithLayout('attendance/report', 'main', $data);
     }
 
-    /** CSV export (native fputcsv, no external library). */
+    /** Native .xlsx export: Daily Log, Employee Summary and Team Summary sheets. */
     public function exportReport() {
         $this->requireOversight();
-        [$from, $to] = $this->reportRange();
-        $today = date('Y-m-d');
-        if ($to < $from) {
-            $_SESSION['report_error'] = 'To Date cannot be earlier than From Date.';
-            $this->redirect('index.php?route=attendance/report&from=' . urlencode($from) . '&to=' . urlencode($to));
+        $d = $this->buildReportData();
+        if ($d['error'] !== '') {
+            $_SESSION['report_error'] = $d['error'];
+            $this->redirect('index.php?route=attendance/report&' . $this->reportQuery($d));
             return;
         }
-        if ($from > $today || $to > $today) {
-            $_SESSION['report_error'] = 'From Date and To Date cannot be in the future.';
-            $this->redirect('index.php?route=attendance/report&from=' . urlencode($from) . '&to=' . urlencode($to));
-            return;
-        }
-        $role = strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? '')));
-        $visibleIds = in_array($role, ['admin', 'hr', 'manager', 'ceo', 'employer'], true) ? null : $this->visibleUserIds();
-        if ($to < $today) {
-            $this->att->autoMarkAbsent($to);
-        }
-        $rows = $this->att->getReport(['from' => $from, 'to' => $to, 'user_ids' => $visibleIds]);
-        $notCheckedIn = $this->att->getNotCheckedInUsers($to, $visibleIds);
 
         if (!class_exists('AttendanceExcelService')) {
             require_once APPROOT . '/services/AttendanceExcelService.php';
         }
-        $xlsx = AttendanceExcelService::buildWorkbook($from, $to, $rows, $notCheckedIn);
-        $fname = ($from === $to)
-            ? 'attendance_' . $to . '.xlsx'
-            : 'attendance_' . $from . '_to_' . $to . '.xlsx';
+        $xlsx = AttendanceExcelService::buildWorkbook($d['from'], $d['to'], $d['rows'], $d['not_checked_in'], $d['summary'], $d['team_summary']);
+        $fname = $d['month']
+            ? 'attendance_' . $d['month'] . '.xlsx'
+            : (($d['from'] === $d['to']) ? 'attendance_' . $d['to'] . '.xlsx' : 'attendance_' . $d['from'] . '_to_' . $d['to'] . '.xlsx');
 
         header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         header('Content-Disposition: attachment; filename="' . $fname . '"');
@@ -352,11 +331,77 @@ class AttendanceController extends Controller {
         exit();
     }
 
-    /** Parse from/to GET params, defaulting to the present date only. */
+    /**
+     * Shared by the page and the export: validate filters, back-fill auto-absent for
+     * past working days, then load logs + employee summary + team summary.
+     */
+    private function buildReportData(): array {
+        [$from, $to, $month] = $this->reportRange();
+        $view = in_array($_GET['view'] ?? '', ['logs', 'employees', 'teams'], true) ? $_GET['view'] : 'logs';
+        $teamId = (int) ($_GET['team_id'] ?? 0) ?: null;
+        $userId = (int) ($_GET['user_id'] ?? 0) ?: null;
+        $today = date('Y-m-d');
+
+        $out = [
+            'from' => $from, 'to' => $to, 'month' => $month, 'view' => $view,
+            'team_id' => $teamId, 'user_id' => $userId, 'error' => '',
+            'rows' => [], 'summary' => [], 'team_summary' => [], 'not_checked_in' => [], 'employees' => [],
+        ];
+        if ($to < $from) {
+            $out['error'] = 'To Date cannot be earlier than From Date.';
+            return $out;
+        }
+        if ($from > $today || $to > $today) {
+            $out['error'] = 'From Date and To Date cannot be in the future.';
+            return $out;
+        }
+        if ((strtotime($to) - strtotime($from)) / 86400 > 92) {
+            $out['error'] = 'Please choose a range of at most 3 months.';
+            return $out;
+        }
+
+        // Every past working day in the range gets its auto-absent rows (not just the To date).
+        $this->att->autoMarkAbsentRange($from, $to);
+
+        $role = strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? '')));
+        $visibleIds = in_array($role, ['admin', 'hr', 'manager', 'ceo', 'employer'], true) ? null : $this->visibleUserIds();
+
+        $out['employees'] = $this->att->getReportUsers($from, $to, $visibleIds, $teamId);
+        $out['rows'] = $this->att->getReport(['from' => $from, 'to' => $to, 'user_ids' => $visibleIds, 'team_id' => $teamId, 'user_id' => $userId]);
+        $out['summary'] = $this->att->getSummary($from, $to, $visibleIds, $teamId, $userId);
+        $out['team_summary'] = AttendanceReportService::teamRollup($out['summary']);
+        $notChecked = $this->att->getNotCheckedInUsers($to, $visibleIds, $teamId);
+        if ($userId) {
+            $notChecked = array_values(array_filter($notChecked, fn($n) => (int) $n->user_id === $userId));
+        }
+        $out['not_checked_in'] = $notChecked;
+        return $out;
+    }
+
+    private function reportQuery(array $d): string {
+        return http_build_query(array_filter([
+            'from' => $d['from'], 'to' => $d['to'], 'month' => $d['month'], 'view' => $d['view'],
+            'team_id' => $d['team_id'], 'user_id' => $d['user_id'],
+        ]));
+    }
+
+    /**
+     * Parse filters. `month=YYYY-MM` selects that calendar month (capped at today);
+     * otherwise from/to, defaulting to the present date only.
+     */
     private function reportRange(): array {
+        $month = (!empty($_GET['month']) && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $_GET['month'])) ? $_GET['month'] : '';
+        if ($month !== '') {
+            $from = $month . '-01';
+            $to = min(date('Y-m-t', strtotime($from)), date('Y-m-d'));
+            if ($from > date('Y-m-d')) {
+                $to = $from; // future month → validation error downstream
+            }
+            return [$from, $to, $month];
+        }
         $to   = (!empty($_GET['to'])   && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['to']))   ? $_GET['to']   : date('Y-m-d');
         $from = (!empty($_GET['from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['from'])) ? $_GET['from'] : date('Y-m-d');
-        return [$from, $to];
+        return [$from, $to, ''];
     }
 
     /**
