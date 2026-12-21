@@ -10,7 +10,7 @@ $baseParams = array_filter([
     'team_id' => $team_id, 'user_id' => $user_id,
 ]);
 $tabUrl = fn($v) => 'index.php?' . http_build_query($baseParams + ['view' => $v]);
-$exportUrl = 'index.php?' . http_build_query(array_merge($baseParams, ['route' => 'attendance/exportReport', 'view' => $view]));
+$exportUrl = 'index.php?' . http_build_query(array_merge($baseParams, ['route' => 'attendance/exportReport', 'view' => $report_view]));
 
 // Range totals (from the employee summary, so they match the Employee / Team tabs and the export)
 $tot = ['working' => 0, 'present' => 0.0, 'leave' => 0.0, 'lop' => 0.0, 'late' => 0, 'early' => 0, 'minutes' => 0, 'unmarked' => 0];
@@ -39,7 +39,7 @@ $rangeLabel = $month ? date('F Y', strtotime($month . '-01')) . ($to < date('Y-m
 <div class="att-card mb-4">
     <form method="GET" class="row g-3 align-items-end" id="att-report-form">
         <input type="hidden" name="route" value="attendance/report">
-        <input type="hidden" name="view" value="<?php echo $h($view); ?>">
+        <input type="hidden" name="view" value="<?php echo $h($report_view); ?>">
         <div class="col-6 col-md-2">
             <label class="att-label" for="att-month">Month</label>
             <input type="month" name="month" id="att-month" value="<?php echo $h($month); ?>" max="<?php echo date('Y-m'); ?>" class="form-control">
@@ -94,12 +94,12 @@ $rangeLabel = $month ? date('F Y', strtotime($month . '-01')) . ($to < date('Y-m
 
 <!-- Tabs -->
 <div class="att-tabs">
-    <a class="att-tab <?php echo $view === 'logs' ? 'active' : ''; ?>" href="<?php echo $h($tabUrl('logs')); ?>"><i class="fa-solid fa-list-check me-1"></i>Daily Log (In / Out)</a>
-    <a class="att-tab <?php echo $view === 'employees' ? 'active' : ''; ?>" href="<?php echo $h($tabUrl('employees')); ?>"><i class="fa-solid fa-user me-1"></i>Employee Summary (Leaves &amp; LOP)</a>
-    <a class="att-tab <?php echo $view === 'teams' ? 'active' : ''; ?>" href="<?php echo $h($tabUrl('teams')); ?>"><i class="fa-solid fa-users me-1"></i>Team Summary</a>
+    <a class="att-tab <?php echo $report_view === 'logs' ? 'active' : ''; ?>" href="<?php echo $h($tabUrl('logs')); ?>"><i class="fa-solid fa-list-check me-1"></i>Daily Log (In / Out)</a>
+    <a class="att-tab <?php echo $report_view === 'employees' ? 'active' : ''; ?>" href="<?php echo $h($tabUrl('employees')); ?>"><i class="fa-solid fa-user me-1"></i>Employee Summary (Leaves &amp; LOP)</a>
+    <a class="att-tab <?php echo $report_view === 'teams' ? 'active' : ''; ?>" href="<?php echo $h($tabUrl('teams')); ?>"><i class="fa-solid fa-users me-1"></i>Team Summary</a>
 </div>
 
-<?php if ($view === 'employees'): ?>
+<?php if ($report_view === 'employees'): ?>
 <!-- Employee summary -->
 <div class="att-card" id="attendance-logs-card">
     <div class="att-section-head"><h5><i class="fa-solid fa-user me-2"></i>Employee Attendance, Leaves &amp; LOP — <?php echo $h($rangeLabel); ?></h5><span class="badge bg-secondary"><?php echo count($summary); ?> employees</span></div>
@@ -149,7 +149,7 @@ $rangeLabel = $month ? date('F Y', strtotime($month . '-01')) . ($to < date('Y-m
     </div>
 </div>
 
-<?php elseif ($view === 'teams'): ?>
+<?php elseif ($report_view === 'teams'): ?>
 <!-- Team summary -->
 <div class="att-card" id="attendance-logs-card">
     <div class="att-section-head"><h5><i class="fa-solid fa-users me-2"></i>Team Attendance, Leaves &amp; LOP — <?php echo $h($rangeLabel); ?></h5><span class="badge bg-secondary"><?php echo count($team_summary); ?> teams</span></div>
