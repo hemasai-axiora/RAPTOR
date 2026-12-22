@@ -7,9 +7,7 @@ $order = array_merge($policy['deduct_order'], array_diff($leave_types, $policy['
 ?>
 <form method="POST" action="index.php?route=attendance/policy" class="att-card">
     <input type="hidden" name="csrf_token" value="<?php echo $h($_SESSION['csrf_token'] ?? ''); ?>">
-    <div class="att-section-head"><h5>When deductions apply</h5></div>
-    <div class="row g-3 mb-4"><div class="col-md-4"><label class="att-label" for="p-from">First month with deductions</label><input type="month" name="effective_from" id="p-from" value="<?php echo $h($policy['effective_from']); ?>" class="form-control"></div>
-        <div class="col-md-8 attm-help align-self-end">Leave this empty to count late logins and early logouts without deducting anything. Saving recalculates every month from here whose payroll is not approved.</div></div>
+    <input type="hidden" name="effective_from" value="<?php echo $h($policy['effective_from']); ?>">
 
     <div class="att-section-head"><h5>Late login</h5></div>
     <p class="attm-help">Each row is the <strong>total</strong> deduction for the month once that count is reached, not an extra one. With 2 = half day and 4 = full day, two or three late logins cost half a day and four cost one day in total. Regularized late logins are not counted.</p>

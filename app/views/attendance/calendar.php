@@ -32,8 +32,22 @@ $time = fn($c) => ($c['row'] && $c['row']->login_at ? date('H:i', strtotime($c['
             <a class="btn btn-outline-secondary btn-sm" href="<?php echo $url(['date' => $next]); ?>" aria-label="Next <?php echo $unit; ?>"><i class="fa-solid fa-chevron-right"></i></a>
             <a class="btn btn-outline-secondary btn-sm" href="<?php echo $url(['date' => date('Y-m-d')]); ?>">Today</a>
         </div>
-        <div class="att-tabs mb-0"><?php foreach (['month' => 'Month', 'week' => 'Week', 'day' => 'Day'] as $v => $l): ?><a class="att-tab <?php echo $cal_view === $v ? 'active' : ''; ?>" href="<?php echo $url(['view' => $v]); ?>"><?php echo $l; ?></a><?php endforeach; ?></div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <?php if (!empty($can_copy_roster) && $cal_view === 'month'): ?>
+            <form method="POST" action="index.php?route=roster/copyPreviousMonth" class="d-inline" data-confirm="Copy previous month's shift &amp; week-off roster into <?php echo $h($label); ?>?">
+                <input type="hidden" name="csrf_token" value="<?php echo $h($_SESSION['csrf_token'] ?? ''); ?>">
+                <input type="hidden" name="month" value="<?php echo $h(substr($from, 0, 7)); ?>">
+                <input type="hidden" name="back" value="<?php echo $h(http_build_query($_GET)); ?>">
+                <button type="submit" class="btn btn-outline-primary btn-sm fw-semibold"><i class="fa-solid fa-copy me-1"></i>Take from Previous Month Roster</button>
+            </form>
+            <?php endif; ?>
+            <?php if (!empty($can_bulk_upload)): ?>
+            <button type="button" class="btn btn-outline-success btn-sm fw-semibold" data-bs-toggle="modal" data-bs-target="#attm-bulk-modal"><i class="fa-solid fa-file-excel me-1"></i>Bulk Upload (Excel)</button>
+            <?php endif; ?>
+            <div class="att-tabs mb-0"><?php foreach (['month' => 'Month', 'week' => 'Week', 'day' => 'Day'] as $v => $l): ?><a class="att-tab <?php echo $cal_view === $v ? 'active' : ''; ?>" href="<?php echo $url(['view' => $v]); ?>"><?php echo $l; ?></a><?php endforeach; ?></div>
+        </div>
     </div>
+    <?php if (!$own_only && !$locked): ?><div class="attm-help mt-2 mb-0">Click any cell to edit attendance, shift, or week-off manually.</div><?php endif; ?>
 </div>
 
 <div class="att-card">
@@ -76,5 +90,45 @@ $time = fn($c) => ($c['row'] && $c['row']->login_at ? date('H:i', strtotime($c['
         <?php endforeach; ?></tbody></table></div>
 <?php endif; ?>
 </div>
+<?php if (!empty($can_bulk_upload)):
+    $tplUrl = 'index.php?' . $h(http_build_query(array_filter($filters) + ['route' => 'attendance/exportCalendarTemplate', 'date' => $date]));
+    $sysCodes = array_merge(array_keys(AttendanceManagement::STATUS_CODES), array_values($leave_codes));
+    $sysShifts = array_map(fn($s) => $s->name, $shifts);
+?>
+<div class="modal fade" id="attm-bulk-modal" tabindex="-1" aria-labelledby="attm-bulk-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <form method="POST" action="index.php?route=attendance/bulkUploadCalendar" enctype="multipart/form-data" class="modal-content">
+            <input type="hidden" name="csrf_token" value="<?php echo $h($_SESSION['csrf_token'] ?? ''); ?>">
+            <input type="hidden" name="back" value="<?php echo $h(http_build_query($_GET)); ?>">
+            <div class="modal-header">
+                <h5 class="modal-title" id="attm-bulk-title"><i class="fa-solid fa-file-excel text-success me-2"></i>Bulk Upload Calendar (Excel / CSV)</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 p-3 rounded border bg-light">
+                    <div>
+                        <div class="fw-semibold">Step 1: Download Excel Template</div>
+                        <div class="small text-secondary">Pre-filled with your team for <?php echo $h(date('d M Y', strtotime($date))); ?>.</div>
+                    </div>
+                    <a href="<?php echo $tplUrl; ?>" class="btn btn-outline-success btn-sm fw-semibold"><i class="fa-solid fa-download me-1"></i>Download Template (.xlsx)</a>
+                </div>
+                <div class="mb-3">
+                    <label class="att-label" for="attm-bulk-file">Step 2: Upload Filled Excel (.xlsx) or CSV (.csv)</label>
+                    <input type="file" name="calendar_file" id="attm-bulk-file" accept=".xlsx,.csv" class="form-control" required>
+                </div>
+                <div class="small text-secondary p-3 rounded border">
+                    <div class="fw-semibold text-dark mb-1">Allowed System Options Only (no new codes or shifts):</div>
+                    <div><strong>Status Codes:</strong> <?php echo $h(implode(', ', $sysCodes)); ?></div>
+                    <div><strong>Shifts:</strong> <?php echo $h(implode(', ', $sysShifts) ?: 'Default'); ?></div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-primary fw-semibold"><i class="fa-solid fa-upload me-1"></i>Upload &amp; Apply</button>
+            </div>
+        </form>
+    </div>
+</div>
+<?php endif; ?>
 <?php include __DIR__ . '/_day_modal.php'; ?>
 <script src="<?php echo URLROOT; ?>/assets/js/attendance-management.js?v=1.0.0"></script>

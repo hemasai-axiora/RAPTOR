@@ -243,6 +243,49 @@ class Roster extends Model {
                            ORDER BY w.week_off_id DESC LIMIT ' . (int) $limit)->fetchAll(PDO::FETCH_OBJ);
     }
 
+    /** Copy each scoped employee's previous-month shift & week-off roster into targetMonth (Y-m). */
+    public function copyMonthRoster(string $targetMonth, ?array $userIds, int $by): array {
+        $targetFrom = $targetMonth . '-01';
+        $targetTo = date('Y-m-t', strtotime($targetFrom));
+        $prevFrom = date('Y-m-01', strtotime($targetFrom . ' -1 month'));
+        $prevTo = date('Y-m-t', strtotime($prevFrom));
+
+        if ($userIds === null) {
+            $ids = array_map('intval', $this->run("SELECT user_id FROM users WHERE status = 'active'")->fetchAll(PDO::FETCH_COLUMN));
+        } else {
+            $ids = array_values(array_unique(array_filter(array_map('intval', $userIds))));
+        }
+        $ids = array_values(array_filter($ids, fn($id) => $id > 0 && $id !== $by));
+        if (!$ids) {
+            return ['count' => 0, 'user_ids' => [], 'from' => $targetFrom, 'to' => $targetTo];
+        }
+
+        $prevMap = $this->map($ids, $prevFrom, $prevTo);
+        $reason = 'Copied from ' . date('M Y', strtotime($prevFrom));
+        $updated = [];
+        foreach ($ids as $uid) {
+            $shift = $prevMap->shift($uid, $prevTo);
+            if (!empty($shift->shift_id)) {
+                $this->assign([$uid], (int) $shift->shift_id, $targetFrom, $targetTo, 'roster', $reason, $by);
+                $updated[$uid] = true;
+            }
+        }
+        $in = implode(',', array_fill(0, count($ids), '?'));
+        $woRows = $this->run(
+            "SELECT user_id, days FROM employee_week_offs
+             WHERE user_id IN ({$in}) AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
+             ORDER BY week_off_id ASC",
+            array_merge($ids, [$prevTo, $prevFrom])
+        )->fetchAll(PDO::FETCH_OBJ);
+        $latestWo = [];
+        foreach ($woRows as $w) { $latestWo[(int) $w->user_id] = RosterMap::parseDays((string) $w->days); }
+        foreach ($latestWo as $uid => $days) {
+            $this->setWeekOff([$uid], $days, $targetFrom, $targetTo, $reason, $by);
+            $updated[$uid] = true;
+        }
+        return ['count' => count($updated), 'user_ids' => array_keys($updated), 'from' => $targetFrom, 'to' => $targetTo];
+    }
+
     // ---------------- Holidays ----------------
 
     public function holidays(int $year): array {
