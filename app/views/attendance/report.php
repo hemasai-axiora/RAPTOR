@@ -27,6 +27,7 @@ foreach ($summary as $s) {
 $rangeLabel = $month ? date('F Y', strtotime($month . '-01')) . ($to < date('Y-m-t', strtotime($month . '-01')) ? ' (to ' . date('j M', strtotime($to)) . ')' : '') : ($from === $to ? date('j M Y', strtotime($from)) : date('j M Y', strtotime($from)) . ' → ' . date('j M Y', strtotime($to)));
 ?>
 <link href="<?php echo URLROOT; ?>/assets/css/attendance-report.css?v=1.0.0" rel="stylesheet">
+<?php include __DIR__ . '/_hr_tabs.php'; ?>
 
 <?php foreach (['error' => $error, 'report_error' => $_SESSION['report_error'] ?? '', 'report_success' => $_SESSION['report_success'] ?? ''] as $kind => $msg): if (!$msg) { continue; } ?>
     <div class="alert <?php echo $kind === 'report_success' ? 'alert-success' : 'alert-danger'; ?> alert-dismissible fade show border-0 shadow-sm mb-3" role="alert">

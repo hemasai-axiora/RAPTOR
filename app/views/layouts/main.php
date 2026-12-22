@@ -1612,14 +1612,9 @@
                                 <i class="fa-solid fa-user-clock"></i><span>Timesheet Approvals</span>
                             </a>
                         </li>
-                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'attendance_approvals') ? 'active' : ''; ?>">
+                        <li class="menu-item <?php echo (isset($active_tab) && in_array($active_tab, ['attendance_approvals', 'attendance_report'], true)) ? 'active' : ''; ?>">
                             <a href="index.php?route=attendance/approvals">
-                                <i class="fa-solid fa-user-check"></i><span>Attendance Approvals</span>
-                            </a>
-                        </li>
-                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'attendance_report') ? 'active' : ''; ?>">
-                            <a href="index.php?route=attendance/report">
-                                <i class="fa-solid fa-clipboard-user"></i><span>Attendance Report</span>
+                                <i class="fa-solid fa-user-check"></i><span>Attendance Management</span>
                             </a>
                         </li>
                         <?php endif; ?>
