@@ -3,6 +3,7 @@ $csrf = $_SESSION['csrf_token'];
 $fileUrl = function ($key) { return 'index.php?route=file/show&key=' . urlencode($key); };
 ?>
 
+<?php include __DIR__ . '/_hr_tabs.php'; ?>
 <div class="pulse-card" style="background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: 14px; padding: 1.75rem; box-shadow: var(--shadow-soft);">
 
     <!-- Header Section -->
