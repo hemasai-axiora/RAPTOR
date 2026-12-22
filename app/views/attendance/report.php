@@ -13,9 +13,10 @@ $tabUrl = fn($v) => 'index.php?' . http_build_query($baseParams + ['view' => $v]
 $exportUrl = 'index.php?' . http_build_query(array_merge($baseParams, ['route' => 'attendance/exportReport', 'view' => $report_view]));
 
 // Range totals (from the employee summary, so they match the Employee / Team tabs and the export)
+$isSingleDay = ($from === $to);
 $tot = ['working' => 0, 'present' => 0.0, 'leave' => 0.0, 'lop' => 0.0, 'late' => 0, 'early' => 0, 'minutes' => 0, 'unmarked' => 0];
 foreach ($summary as $s) {
-    $tot['working'] += $s['working_days'];
+    $tot['working'] = max($tot['working'], (int) $s['working_days']);
     $tot['present'] += $s['present_days'];
     $tot['leave'] += $s['paid_leave_days'];
     $tot['lop'] += $s['lop_days'];
@@ -84,9 +85,9 @@ $rangeLabel = $month ? date('F Y', strtotime($month . '-01')) . ($to < date('Y-m
 <!-- Summary tiles -->
 <div class="row g-3 mb-4">
     <div class="col-6 col-md"><div class="att-tile" data-att-filter="all"><div class="att-tile-label">Working Days</div><div class="att-tile-value"><?php echo (int) $tot['working']; ?></div></div></div>
-    <div class="col-6 col-md"><div class="att-tile" data-att-filter="all"><div class="att-tile-label">Present Days</div><div class="att-tile-value is-success"><?php echo $fmtDays($tot['present']); ?></div></div></div>
-    <div class="col-6 col-md"><div class="att-tile" data-att-filter="all"><div class="att-tile-label">Leave Days</div><div class="att-tile-value"><?php echo $fmtDays($tot['leave']); ?></div></div></div>
-    <div class="col-6 col-md"><div class="att-tile" data-att-filter="lop"><div class="att-tile-label">LOP Days</div><div class="att-tile-value is-danger"><?php echo $fmtDays($tot['lop']); ?></div></div></div>
+    <div class="col-6 col-md"><div class="att-tile" data-att-filter="all"><div class="att-tile-label"><?php echo $isSingleDay ? 'Present' : 'Present Days'; ?></div><div class="att-tile-value is-success"><?php echo $fmtDays($tot['present']); ?></div></div></div>
+    <div class="col-6 col-md"><div class="att-tile" data-att-filter="all"><div class="att-tile-label"><?php echo $isSingleDay ? 'On Leave' : 'Leave Days'; ?></div><div class="att-tile-value"><?php echo $fmtDays($tot['leave']); ?></div></div></div>
+    <div class="col-6 col-md"><div class="att-tile" data-att-filter="lop"><div class="att-tile-label"><?php echo $isSingleDay ? 'LOP' : 'LOP Days'; ?></div><div class="att-tile-value is-danger"><?php echo $fmtDays($tot['lop']); ?></div></div></div>
     <div class="col-6 col-md"><div class="att-tile" data-att-filter="late"><div class="att-tile-label">Late Logins</div><div class="att-tile-value is-danger"><?php echo (int) $tot['late']; ?></div></div></div>
     <div class="col-6 col-md"><div class="att-tile" data-att-filter="early"><div class="att-tile-label">Early Logouts</div><div class="att-tile-value is-warning"><?php echo (int) $tot['early']; ?></div></div></div>
     <div class="col-6 col-md"><div class="att-tile" data-att-filter="pending"><div class="att-tile-label">Not Checked In</div><div class="att-tile-value is-warning"><?php echo count($not_checked_in); ?></div></div></div>
