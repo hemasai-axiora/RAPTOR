@@ -33,6 +33,19 @@ class FileController extends Controller {
             }
         }
 
+        if (strpos($key, 'regularization/') === 0) {
+            // Supporting documents: the person who uploaded them, and whoever may review their requests.
+            require_once APPROOT . '/models/Roster.php';
+            require_once APPROOT . '/services/AttendanceAccess.php';
+            $stmt = Database::getInstance()->getConnection()->prepare('SELECT user_id FROM attendance_requests WHERE supporting_document = :key LIMIT 1');
+            $stmt->execute([':key' => $key]);
+            $owner = (int) $stmt->fetchColumn();
+            if ($owner <= 0 || ($owner !== (int) $_SESSION['user_id'] && !AttendanceAccess::canActOn('regularization.approve', $owner))) {
+                http_response_code(403);
+                die('Forbidden.');
+            }
+        }
+
         if (defined('STORAGE_PROVIDER') && STORAGE_PROVIDER === 's3') {
             if (!Storage::exists($key)) {
                 http_response_code(404);

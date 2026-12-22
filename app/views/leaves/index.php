@@ -3,6 +3,15 @@
 $sick   = number_format((float)($data['balances']->sick_leave   ?? 12.00), 1);
 $casual = number_format((float)($data['balances']->casual_leave ?? 12.00), 1);
 $earned = number_format((float)($data['balances']->earned_leave ?? 15.00), 1);
+// Show the ledger balance that requests are checked against; the old table is only a fallback.
+$otherBalances = [];
+foreach ($data['detailed_balances'] ?? [] as $b) {
+    $left = number_format((float) $b->available_days, 1);
+    if ($b->leave_type_name === 'Sick Leave') { $sick = $left; }
+    elseif ($b->leave_type_name === 'Casual Leave') { $casual = $left; }
+    elseif ($b->leave_type_name === 'Earned Leave') { $earned = $left; }
+    else { $otherBalances[] = htmlspecialchars($b->leave_type_name) . ': ' . $left; }
+}
 ?>
 
 <style>
@@ -97,6 +106,8 @@ $earned = number_format((float)($data['balances']->earned_leave ?? 15.00), 1);
         </div>
     </div>
 
+    <?php if ($otherBalances): ?><p class="text-secondary small"><?php echo implode(' · ', $otherBalances); ?> days available</p><?php endif; ?>
+
     <!-- ── Flash Alerts ── -->
     <?php if (isset($_SESSION['leaves_success'])): ?>
         <div class="alert alert-success alert-dismissible fade show border-0 shadow-sm mb-4" role="alert">
@@ -126,10 +137,7 @@ $earned = number_format((float)($data['balances']->earned_leave ?? 15.00), 1);
                         <label for="leave_type" class="leave-label">Leave Type</label>
                         <select class="form-select" id="leave_type" name="leave_type" required
                                 style="border-color: #CBD5E1; border-radius: 8px;">
-                            <option value="Sick Leave">Sick Leave</option>
-                            <option value="Casual Leave">Casual Leave</option>
-                            <option value="Earned Leave">Earned Leave</option>
-                            <option value="Comp-Off">Comp-Off</option>
+                            <?php foreach ($leave_types as $lt): ?><option value="<?php echo htmlspecialchars($lt); ?>"><?php echo htmlspecialchars($lt); ?></option><?php endforeach; ?>
                         </select>
                     </div>
 

@@ -336,7 +336,10 @@
                 <!-- 3. Week Off Configuration (NEW) -->
                 <h5 class="mb-3 fw-bold" style="color: var(--text-primary); font-size:1.05rem;"><i class="fa-solid fa-calendar-minus text-info me-2"></i>Week Off Configuration</h5>
                 <?php 
-                    $selectedDays = array_map('trim', explode(',', $settings['attendance.week_off_days'] ?? 'Sunday,Saturday'));
+                    // Show the weekdays attendance really uses, so saving this page never changes them by accident.
+                    $isoNames = [1 => 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+                    $selectedDays = array_map(fn($d) => $isoNames[(int) $d] ?? '', explode(',', $settings['attendance.weekly_off'] ?? '6,7'));
+                    $settings['attendance.alt_saturday_off'] = ['1,3' => '1st_3rd', '2,4' => '2nd_4th'][$settings['attendance.weekly_off_saturdays'] ?? ''] ?? 'none';
                     $daysList = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
                 ?>
                 <div class="row g-3 mb-3">
@@ -367,7 +370,7 @@
                         <div class="p-3 border rounded d-flex justify-content-between align-items-center" style="background: var(--surface-soft); border-color: var(--border-color) !important;">
                             <div>
                                 <div class="small fw-semibold" style="color: var(--text-primary);">Allow Department &amp; Employee Level Week Off Overrides</div>
-                                <div class="text-secondary small">If enabled, team managers can configure dedicated week-off days per shift/department under HR &amp; Payroll.</div>
+                                <div class="text-secondary small">If enabled, HR can set week-offs for individual employees in Shift Roster.</div>
                             </div>
                             <div class="form-check form-switch mb-0">
                                 <input class="form-check-input" type="checkbox" name="attendance.allow_week_off_override" id="allow_week_off_override" <?php echo (($settings['attendance.allow_week_off_override'] ?? '1') === '1') ? 'checked' : ''; ?>>
@@ -403,102 +406,13 @@
                     </div>
                 </div>
 
-                <!-- Manageable Leave Types Table -->
-                <div class="mb-4">
-                    <div class="d-flex justify-content-between align-items-center mb-2">
-                        <label class="form-label text-secondary mb-0">Leave Types &amp; Annual Quota Policy</label>
-                        <button type="button" class="btn btn-outline-success btn-sm" id="btn-add-leave-type"><i class="fa-solid fa-plus me-1"></i>Add Leave Type</button>
-                    </div>
-                    
-                    <?php 
-                        $defaultLeaveTypes = [
-                            ['name' => 'Casual Leave (CL)', 'quota' => 12, 'carry_forward' => 'No', 'max_carry' => 0, 'encashable' => 'No'],
-                            ['name' => 'Sick Leave (SL)', 'quota' => 10, 'carry_forward' => 'Yes', 'max_carry' => 5, 'encashable' => 'No'],
-                            ['name' => 'Earned Leave (EL)', 'quota' => 15, 'carry_forward' => 'Yes', 'max_carry' => 30, 'encashable' => 'Yes'],
-                            ['name' => 'Comp-Off (CO)', 'quota' => 6, 'carry_forward' => 'No', 'max_carry' => 0, 'encashable' => 'No']
-                        ];
-                        $leaveTypesJson = $settings['leave.types_json'] ?? json_encode($defaultLeaveTypes);
-                    ?>
-                    <input type="hidden" name="leave.types_json" id="leave_types_json" value="<?php echo htmlspecialchars($leaveTypesJson); ?>">
-
-                    <div class="table-responsive">
-                        <table class="table table-hover border align-middle mb-0" id="leave-types-table" style="font-size:0.88rem;">
-                            <thead>
-                                <tr class="text-secondary">
-                                    <th>Leave Type Name</th>
-                                    <th>Annual Quota (Days)</th>
-                                    <th>Carry Forward</th>
-                                    <th>Max Carry Days</th>
-                                    <th>Encashable</th>
-                                    <th class="text-end">Action</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <!-- Rendered dynamically by JS -->
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
+                <p class="text-secondary small">Leave types, entitlements and credits are managed in <a href="index.php?route=leave_setup/index">Leave Setup</a>.</p>
 
                 <hr class="border-secondary border-opacity-15 my-4">
 
-                <!-- 5. Shift Roster Configuration (NEW) -->
-                <h5 class="mb-3 fw-bold" style="color: var(--text-primary); font-size:1.05rem;"><i class="fa-solid fa-clock text-primary me-2"></i>Shift Roster Configuration</h5>
-                <div class="row g-3 mb-3">
-                    <div class="col-md-6">
-                        <label for="roster_mode_select" class="form-label text-secondary">Roster Assignment Mode</label>
-                        <select name="attendance.roster_mode" id="roster_mode_select" class="form-select">
-                            <option value="fixed" <?php echo (($settings['attendance.roster_mode'] ?? 'fixed') === 'fixed') ? 'selected' : ''; ?>>Fixed (Same Shift for All Employees)</option>
-                            <option value="rotational" <?php echo (($settings['attendance.roster_mode'] ?? '') === 'rotational') ? 'selected' : ''; ?>>Rotational (Scheduled Roster)</option>
-                            <option value="per_employee" <?php echo (($settings['attendance.roster_mode'] ?? '') === 'per_employee') ? 'selected' : ''; ?>>Per-Employee Assignment</option>
-                        </select>
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label text-secondary">Roster Publish Lead Time (Days)</label>
-                        <input type="number" min="1" name="attendance.roster_publish_lead_days" class="form-control"
-                               value="<?php echo htmlspecialchars($settings['attendance.roster_publish_lead_days'] ?? '7'); ?>">
-                    </div>
-                </div>
-
-                <!-- Rotational Roster Notice Banner -->
-                <div id="rotational_notice_banner" class="alert alert-info border-0 shadow mb-3 <?php echo (($settings['attendance.roster_mode'] ?? 'fixed') === 'fixed') ? 'd-none' : ''; ?>" style="background: rgba(13, 202, 240, 0.15); color: #0dcaf0;">
-                    <i class="fa-solid fa-circle-info me-2"></i> <strong>Rotational &amp; Custom Rostering Notice</strong>: Rotational and employee-level shift assignments require the interactive Shift Roster Builder UI (managed under <strong>HR &amp; Payroll &gt; Shift Roster</strong>). Global settings define shift templates and lead time.
-                </div>
-
-                <!-- Manageable Shift Templates Table -->
-                <div class="mb-4">
-                    <div class="d-flex justify-content-between align-items-center mb-2">
-                        <label class="form-label text-secondary mb-0">Shift Templates Directory</label>
-                        <button type="button" class="btn btn-outline-primary btn-sm" id="btn-add-shift-template"><i class="fa-solid fa-plus me-1"></i>Add Shift Template</button>
-                    </div>
-
-                    <?php 
-                        $defaultShifts = [
-                            ['name' => 'General Shift', 'start_time' => '09:30', 'end_time' => '18:30', 'grace_minutes' => 15],
-                            ['name' => 'Morning Shift', 'start_time' => '06:00', 'end_time' => '15:00', 'grace_minutes' => 10],
-                            ['name' => 'Night Shift', 'start_time' => '22:00', 'end_time' => '07:00', 'grace_minutes' => 15]
-                        ];
-                        $shiftTemplatesJson = $settings['attendance.shift_templates_json'] ?? json_encode($defaultShifts);
-                    ?>
-                    <input type="hidden" name="attendance.shift_templates_json" id="shift_templates_json" value="<?php echo htmlspecialchars($shiftTemplatesJson); ?>">
-
-                    <div class="table-responsive">
-                        <table class="table table-hover border align-middle mb-0" id="shift-templates-table" style="font-size:0.88rem;">
-                            <thead>
-                                <tr class="text-secondary">
-                                    <th>Shift Name</th>
-                                    <th>Start Time</th>
-                                    <th>End Time</th>
-                                    <th>Grace Minutes</th>
-                                    <th class="text-end">Action</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <!-- Rendered dynamically by JS -->
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
+                <!-- 5. Shift Roster -->
+                <h5 class="mb-3 fw-bold"><i class="fa-solid fa-clock text-primary me-2"></i>Shift Roster</h5>
+                <p class="text-secondary small">Shifts, rotations and assignments are managed in <a href="index.php?route=roster/index&amp;tab=shifts">Shift Roster</a>. The shift times above are the default shift.</p>
 
                 <hr class="border-secondary border-opacity-15 my-4">
 
@@ -1285,138 +1199,6 @@ $(document).ready(function() {
                 alertBox.removeClass('d-none alert-success').addClass('alert-danger').html('<i class="fa-solid fa-triangle-exclamation me-1"></i> ' + errText);
             }
         });
-    });
-
-    // 1. Leave Types JSON Table Management
-    let leaveTypes = [];
-    try {
-        leaveTypes = JSON.parse($('#leave_types_json').val() || '[]');
-    } catch(e) { leaveTypes = []; }
-
-    function renderLeaveTypes() {
-        const tbody = $('#leave-types-table tbody');
-        tbody.empty();
-        if (leaveTypes.length === 0) {
-            tbody.append('<tr><td colspan="6" class="text-center text-secondary py-2">No leave types defined. Click "Add Leave Type" above.</td></tr>');
-            return;
-        }
-
-        leaveTypes.forEach((lt, idx) => {
-            const tr = $('<tr>');
-            tr.append(`<td><input type="text" class="form-control form-control-sm lt-name" data-idx="${idx}" value="${lt.name || ''}"></td>`);
-            tr.append(`<td><input type="number" min="0" class="form-control form-control-sm lt-quota" data-idx="${idx}" value="${lt.quota || 0}"></td>`);
-            tr.append(`<td>
-                <select class="form-select form-select-sm lt-carry" data-idx="${idx}">
-                    <option value="No" ${lt.carry_forward === 'No' ? 'selected' : ''}>No</option>
-                    <option value="Yes" ${lt.carry_forward === 'Yes' ? 'selected' : ''}>Yes</option>
-                </select>
-            </td>`);
-            tr.append(`<td><input type="number" min="0" class="form-control form-control-sm lt-maxcarry" data-idx="${idx}" value="${lt.max_carry || 0}"></td>`);
-            tr.append(`<td>
-                <select class="form-select form-select-sm lt-encash" data-idx="${idx}">
-                    <option value="No" ${lt.encashable === 'No' ? 'selected' : ''}>No</option>
-                    <option value="Yes" ${lt.encashable === 'Yes' ? 'selected' : ''}>Yes</option>
-                </select>
-            </td>`);
-            tr.append(`<td class="text-end"><button type="button" class="btn btn-sm btn-outline-danger btn-del-lt" data-idx="${idx}"><i class="fa-solid fa-trash"></i></button></td>`);
-            tbody.append(tr);
-        });
-    }
-
-    function syncLeaveTypesJson() {
-        $('#leave_types_json').val(JSON.stringify(leaveTypes));
-    }
-
-    $('#btn-add-leave-type').on('click', function() {
-        leaveTypes.push({ name: 'New Leave Type', quota: 10, carry_forward: 'No', max_carry: 0, encashable: 'No' });
-        renderLeaveTypes();
-        syncLeaveTypesJson();
-    });
-
-    $(document).on('change input', '.lt-name, .lt-quota, .lt-carry, .lt-maxcarry, .lt-encash', function() {
-        const idx = $(this).data('idx');
-        if (leaveTypes[idx]) {
-            leaveTypes[idx].name = $(`input.lt-name[data-idx="${idx}"]`).val();
-            leaveTypes[idx].quota = parseInt($(`input.lt-quota[data-idx="${idx}"]`).val() || 0);
-            leaveTypes[idx].carry_forward = $(`select.lt-carry[data-idx="${idx}"]`).val();
-            leaveTypes[idx].max_carry = parseInt($(`input.lt-maxcarry[data-idx="${idx}"]`).val() || 0);
-            leaveTypes[idx].encashable = $(`select.lt-encash[data-idx="${idx}"]`).val();
-            syncLeaveTypesJson();
-        }
-    });
-
-    $(document).on('click', '.btn-del-lt', function() {
-        const idx = $(this).data('idx');
-        leaveTypes.splice(idx, 1);
-        renderLeaveTypes();
-        syncLeaveTypesJson();
-    });
-
-    renderLeaveTypes();
-
-    // 2. Shift Templates JSON Table Management
-    let shiftTemplates = [];
-    try {
-        shiftTemplates = JSON.parse($('#shift_templates_json').val() || '[]');
-    } catch(e) { shiftTemplates = []; }
-
-    function renderShiftTemplates() {
-        const tbody = $('#shift-templates-table tbody');
-        tbody.empty();
-        if (shiftTemplates.length === 0) {
-            tbody.append('<tr><td colspan="5" class="text-center text-secondary py-2">No shift templates defined. Click "Add Shift Template" above.</td></tr>');
-            return;
-        }
-
-        shiftTemplates.forEach((st, idx) => {
-            const tr = $('<tr>');
-            tr.append(`<td><input type="text" class="form-control form-control-sm st-name" data-idx="${idx}" value="${st.name || ''}"></td>`);
-            tr.append(`<td><input type="time" class="form-control form-control-sm st-start" data-idx="${idx}" value="${st.start_time || '09:30'}"></td>`);
-            tr.append(`<td><input type="time" class="form-control form-control-sm st-end" data-idx="${idx}" value="${st.end_time || '18:30'}"></td>`);
-            tr.append(`<td><input type="number" min="0" class="form-control form-control-sm st-grace" data-idx="${idx}" value="${st.grace_minutes || 15}"></td>`);
-            tr.append(`<td class="text-end"><button type="button" class="btn btn-sm btn-outline-danger btn-del-st" data-idx="${idx}"><i class="fa-solid fa-trash"></i></button></td>`);
-            tbody.append(tr);
-        });
-    }
-
-    function syncShiftTemplatesJson() {
-        $('#shift_templates_json').val(JSON.stringify(shiftTemplates));
-    }
-
-    $('#btn-add-shift-template').on('click', function() {
-        shiftTemplates.push({ name: 'Custom Shift', start_time: '09:00', end_time: '18:00', grace_minutes: 15 });
-        renderShiftTemplates();
-        syncShiftTemplatesJson();
-    });
-
-    $(document).on('change input', '.st-name, .st-start, .st-end, .st-grace', function() {
-        const idx = $(this).data('idx');
-        if (shiftTemplates[idx]) {
-            shiftTemplates[idx].name = $(`input.st-name[data-idx="${idx}"]`).val();
-            shiftTemplates[idx].start_time = $(`input.st-start[data-idx="${idx}"]`).val();
-            shiftTemplates[idx].end_time = $(`input.st-end[data-idx="${idx}"]`).val();
-            shiftTemplates[idx].grace_minutes = parseInt($(`input.st-grace[data-idx="${idx}"]`).val() || 0);
-            syncShiftTemplatesJson();
-        }
-    });
-
-    $(document).on('click', '.btn-del-st', function() {
-        const idx = $(this).data('idx');
-        shiftTemplates.splice(idx, 1);
-        renderShiftTemplates();
-        syncShiftTemplatesJson();
-    });
-
-    renderShiftTemplates();
-
-    // 3. Rotational Notice Banner Toggle
-    $('#roster_mode_select').on('change', function() {
-        const val = $(this).val();
-        if (val === 'rotational' || val === 'per_employee') {
-            $('#rotational_notice_banner').removeClass('d-none');
-        } else {
-            $('#rotational_notice_banner').addClass('d-none');
-        }
     });
 
     // 4. Universal AI Key Visibility Toggle

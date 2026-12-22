@@ -31,6 +31,11 @@ $jobs = [
         'file' => 'cron_task_checkin_reminders.php',
         'desc' => 'Hourly task status update reminders'
     ],
+    'cron_attendance_daily' => [
+        'schedule' => '10 1 * * *',
+        'file' => 'cron_attendance_daily.php',
+        'desc' => 'Mark absences, credit leave and expire carried-forward leave'
+    ],
     'cron_travel_rollup' => [
         'schedule' => '30 0 * * *',
         'file' => 'cron_travel_rollup.php',

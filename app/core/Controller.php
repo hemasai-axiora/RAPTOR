@@ -251,6 +251,14 @@ class Controller {
                         $stmt = $db->prepare("SELECT COUNT(*) FROM attendance WHERE user_id = :uid AND work_date = :d AND login_at IS NOT NULL");
                         $stmt->execute([':uid' => (int)$_SESSION['user_id'], ':d' => $todayStr]);
                         $hasClockedIn = (int)$stmt->fetchColumn() > 0;
+                        if (!$hasClockedIn) {
+                            // After midnight an overnight shift still belongs to the previous work date.
+                            $workDate = $this->model('Attendance')->currentWorkDate((int)$_SESSION['user_id']);
+                            if ($workDate !== $todayStr) {
+                                $stmt->execute([':uid' => (int)$_SESSION['user_id'], ':d' => $workDate]);
+                                $hasClockedIn = (int)$stmt->fetchColumn() > 0;
+                            }
+                        }
 
                         if (!$hasClockedIn) {
                             $_SESSION['attendance_notice'] = 'Please check in first to unlock portal features.';

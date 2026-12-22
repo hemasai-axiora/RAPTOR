@@ -164,13 +164,32 @@ class SettingsController extends Controller {
                         $value = is_string($raw) ? trim($raw) : (string)$raw;
                     }
 
+                    if ($value === '' && in_array($key, ['leave.types_json', 'attendance.shift_templates_json', 'attendance.roster_mode', 'attendance.roster_publish_lead_days'], true)) {
+                        continue; // edited on the Shift Roster and Leave Setup pages now
+                    }
+
                     $stmt->execute([
                         ':key' => $key,
                         ':val' => $value
                     ]);
+                    if ($key === 'attendance.week_off_days') { $weekOffNames = $value; }
+                    if ($key === 'attendance.alt_saturday_off') { $altSaturday = $value; }
+                }
+
+                // Attendance reads ISO weekday numbers, so keep them equal to the names chosen here.
+                $names = array_flip([1 => 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']);
+                $isoDays = array_values(array_intersect_key($names, array_flip(explode(',', $weekOffNames ?? ''))));
+                $saturdays = ['1st_3rd' => '1,3', '2nd_4th' => '2,4'][$altSaturday ?? 'none'] ?? '';
+                if (($altSaturday ?? '') === 'all' || $saturdays !== '') { $isoDays[] = 6; }
+                $isoDays = array_unique($isoDays);
+                sort($isoDays);
+                if ($isoDays) {
+                    $stmt->execute([':key' => 'attendance.weekly_off', ':val' => implode(',', $isoDays)]);
+                    $stmt->execute([':key' => 'attendance.weekly_off_saturdays', ':val' => $saturdays]);
                 }
 
                 $this->db->commit();
+                $this->model('Roster')->syncDefaultFromSettings();
                 $_SESSION['settings_success'] = 'Settings saved successfully!';
                 
             } catch (Exception $e) {

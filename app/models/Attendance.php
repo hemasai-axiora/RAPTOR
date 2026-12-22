@@ -8,7 +8,45 @@ if (!class_exists('AttendanceReportService')) {
     require_once APPROOT . '/services/AttendanceReportService.php';
 }
 
+require_once APPROOT . '/models/Roster.php';
+
 class Attendance extends Model {
+
+    /** Shift for one employee on one date, in the shape of getShiftConfig() plus working-hour limits. */
+    public function getShiftForUser(int $userId, string $date): array {
+        return (new Roster())->map([$userId], $date, $date)->shift($userId, $date) + $this->getShiftConfig();
+    }
+
+    /** Attendance rules set by HR (deduction tiers, overtime basis, ...). */
+    public function getPolicy(): array {
+        $this->query("SELECT setting_value FROM settings WHERE setting_key = 'attendance.deduction_policy_json'");
+        $row = $this->single();
+        return ShiftService::normalizePolicy($row ? $row->setting_value : []);
+    }
+
+    /**
+     * The work date a check-in or check-out belongs to right now. After midnight, an overnight
+     * shift that has not ended still belongs to the previous day.
+     */
+    public function currentWorkDate(int $userId): string {
+        $today = date('Y-m-d');
+        $yesterday = date('Y-m-d', strtotime('-1 day'));
+        $roster = (new Roster())->map([$userId], $yesterday, $yesterday);
+        $shift = $roster->shift($userId, $yesterday);
+        if (!ShiftService::isOvernight($shift)) {
+            return $today;
+        }
+        $this->query('SELECT login_at, logout_at FROM attendance WHERE user_id = :uid AND work_date = :d');
+        $this->bind(':uid', $userId);
+        $this->bind(':d', $yesterday);
+        $row = $this->single();
+        $end = ShiftService::window($shift, $yesterday)[1];
+        if ($row && $row->login_at) {
+            // An open overnight shift may run past its end (overtime) for up to 6 hours.
+            return !$row->logout_at && time() < $end + 6 * 3600 ? $yesterday : $today;
+        }
+        return time() < $end && $roster->off($userId, $yesterday) === null ? $yesterday : $today;
+    }
 
     /** Shift config read from settings with safe defaults. */
     public function getShiftConfig(): array {
@@ -48,7 +86,7 @@ class Attendance extends Model {
     // ---------------- Today's record ----------------
 
     public function getToday($userId, $date = null) {
-        $date = $date ?: date('Y-m-d');
+        $date = $date ?: $this->currentWorkDate((int) $userId);
         $this->query('SELECT * FROM attendance WHERE user_id = :uid AND work_date = :d');
         $this->bind(':uid', (int) $userId);
         $this->bind(':d', $date);
@@ -87,18 +125,19 @@ class Attendance extends Model {
      * @return array    ['ok'=>bool, 'message'=>string, 'is_late'=>bool]
      */
     public function checkIn($userId, array $d): array {
-        $existing = $this->getToday($userId);
+        $date = $this->currentWorkDate((int) $userId);
+        $existing = $this->getToday($userId, $date);
         if ($existing && $existing->login_at) {
             return ['ok' => false, 'message' => 'You have already checked in today.'];
         }
 
-        $cfg       = $this->getShiftConfig();
-        $date      = date('Y-m-d');
+        $roster    = (new Roster())->map([(int) $userId], $date, $date);
+        $cfg       = $roster->shift((int) $userId, $date);
         $now       = date('Y-m-d H:i:s');
         
-        // Delegate lateness evaluation to AttendanceService
-        $lateEvaluation = AttendanceService::evaluateLateness($now, $cfg);
-        $isLate    = !empty($lateEvaluation['is_late']);
+        // Late is measured against the employee's own shift; a week off or holiday is never late.
+        $eval      = ShiftService::evaluateDay($cfg, $date, $now, null, 0, ShiftService::DEFAULT_POLICY, $roster->off((int) $userId, $date) !== null);
+        $isLate    = $eval['is_late'];
 
         // Geofence: null = not evaluated, 1 = inside a fence, 0 = outside all fences.
         $geoOk = $this->evalGeofence($d['lat'], $d['lng']);
@@ -106,13 +145,20 @@ class Attendance extends Model {
         // All attendance check-ins are 100% automatically Approved upon check-in
         $approval = 'Approved';
 
+        // The day may already have a row without a login (auto-marked absent, or set by HR).
+        $statusSql = Roster::ready() ? 'IF(is_manual = 1, status, VALUES(status))' : 'VALUES(status)';
         $this->query('INSERT INTO attendance
             (user_id, work_date, login_at, login_lat, login_lng, login_accuracy_m,
              login_selfie_url, login_device, login_ip, is_late, geofence_ok, status, 
              attendance_status, requested_at, approved_at, approved_by)
             VALUES
             (:uid, :d, :now, :lat, :lng, :acc, :selfie, :device, :ip, :late, :geo, \'present\', 
-             :appr, :req_at, :appr_at, :appr_by)');
+             :appr, :req_at, :appr_at, :appr_by)
+            ON DUPLICATE KEY UPDATE login_at = VALUES(login_at), login_lat = VALUES(login_lat), login_lng = VALUES(login_lng),
+             login_accuracy_m = VALUES(login_accuracy_m), login_selfie_url = VALUES(login_selfie_url), login_device = VALUES(login_device),
+             login_ip = VALUES(login_ip), is_late = VALUES(is_late), geofence_ok = VALUES(geofence_ok), status = ' . $statusSql . ',
+             attendance_status = VALUES(attendance_status), requested_at = VALUES(requested_at), approved_at = VALUES(approved_at),
+             approved_by = VALUES(approved_by), remarks = NULL');
         $this->bind(':uid', (int) $userId);
         $this->bind(':d', $date);
         $this->bind(':now', $now);
@@ -130,7 +176,14 @@ class Attendance extends Model {
         $this->bind(':appr_by', (int) $userId, PDO::PARAM_INT);
 
         $ok = $this->execute();
-
+        if ($ok && Roster::ready()) {
+            $this->query('UPDATE attendance SET shift_id = :sid, late_minutes = :lm WHERE user_id = :uid AND work_date = :d');
+            $this->bind(':sid', $cfg['shift_id']);
+            $this->bind(':lm', $eval['late_minutes']);
+            $this->bind(':uid', (int) $userId);
+            $this->bind(':d', $date);
+            $this->execute();
+        }
 
         if ($ok && $approval === 'Pending') {
             // Find approver(s) based on hierarchy
@@ -182,6 +235,8 @@ class Attendance extends Model {
 
         return [
             'ok'         => $ok,
+            'work_date'  => $date,
+            'late_minutes' => $eval['late_minutes'],
             'is_late'    => $isLate,
             'geofence_ok'=> $geoOk,
             'message'    => $ok
@@ -232,17 +287,15 @@ class Attendance extends Model {
         $this->autoCloseBreak((int) $rec->attendance_id);
         $rec = $this->getToday($userId);
 
-        $cfg   = $this->getShiftConfig();
-        $now   = date('Y-m-d H:i:s');
-        $date  = $rec->work_date;
-
-        $worked = (int) round((time() - strtotime($rec->login_at)) / 60) - (int) $rec->break_minutes;
-        if ($worked < 0) { $worked = 0; }
-
-        $localNow = formatToLocalTime($now, 'Y-m-d H:i:s');
-        $localTime = date('H:i:s', strtotime($localNow));
-        $isEarly = $localTime < $cfg['shift_end'];
-        $status  = ($worked < $cfg['halfday_minutes']) ? 'half_day' : 'present';
+        $now     = date('Y-m-d H:i:s');
+        $date    = $rec->work_date;
+        $policy  = $this->getPolicy();
+        $roster  = (new Roster())->map([(int) $userId], $date, $date);
+        $eval    = ShiftService::evaluateDay($roster->shift((int) $userId, $date), $date, $rec->login_at, $now,
+            (int) $rec->break_minutes, $policy, $roster->off((int) $userId, $date) !== null);
+        $worked  = $eval['net_minutes'];
+        $isEarly = $eval['is_early'];
+        $status  = !empty($rec->is_manual) ? $rec->status : $eval['status'];
 
         $this->query('UPDATE attendance SET
                         logout_at = :now, logout_lat = :lat, logout_lng = :lng,
@@ -262,9 +315,21 @@ class Attendance extends Model {
         $this->bind(':status', $status);
         $this->bind(':aid', (int) $rec->attendance_id);
         $ok = $this->execute();
+        if ($ok && Roster::ready()) {
+            $this->query('UPDATE attendance SET elapsed_minutes = :el, early_minutes = :em, overtime_minutes = :ot, ot_status = :os WHERE attendance_id = :aid');
+            $this->bind(':el', $eval['elapsed_minutes']);
+            $this->bind(':em', $eval['early_minutes']);
+            $this->bind(':ot', $eval['overtime_minutes']);
+            $this->bind(':os', $eval['overtime_minutes'] > 0 ? ($policy['ot_approval'] ? 'pending' : 'approved') : 'none');
+            $this->bind(':aid', (int) $rec->attendance_id);
+            $this->execute();
+        }
 
         return [
             'ok'             => $ok,
+            'work_date'      => $date,
+            'early_minutes'  => $eval['early_minutes'],
+            'overtime_minutes' => $eval['overtime_minutes'],
             'worked_minutes' => $worked,
             'is_early'       => $isEarly,
             'message'        => $ok ? 'Checked out. Worked ' . floor($worked / 60) . 'h ' . ($worked % 60) . 'm.' : 'Check-out failed.',
@@ -470,8 +535,8 @@ class Attendance extends Model {
 
     /** Active non-admin/CEO employees with no attendance record on $date. */
     public function getNotCheckedInUsers(string $date, ?array $userIds = null, ?int $teamId = null): array {
-        // Nobody is expected to check in on a weekly off or a holiday.
-        if (in_array((int) date('N', strtotime($date)), $this->getWeeklyOff(), true) || $this->getHolidayDates($date, $date)) {
+        // Nobody is expected to check in on a weekly off or a holiday (resolved per employee below).
+        if (!Roster::ready() && (in_array((int) date('N', strtotime($date)), $this->getWeeklyOff(), true) || $this->getHolidayDates($date, $date))) {
             return [];
         }
         $sql = "SELECT u.user_id, u.name AS employee_name, u.email, r.role_name, e.employee_code, t.name AS team_name
@@ -503,7 +568,9 @@ class Attendance extends Model {
         $this->bind(':d2', $date);
         $this->bind(':d3', $date);
         if ($teamId) { $this->bind(':team', (int) $teamId); }
-        return $this->resultSet();
+        $rows = $this->resultSet();
+        $roster = (new Roster())->map(array_map(fn($r) => (int) $r->user_id, $rows), $date, $date);
+        return array_values(array_filter($rows, fn($r) => $roster->off((int) $r->user_id, $date) === null));
     }
 
     /**
@@ -514,6 +581,9 @@ class Attendance extends Model {
     public function autoMarkAbsent(string $workDate): int {
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $workDate)) {
             return 0;
+        }
+        if (Roster::ready()) {
+            return $this->markAbsentFromRoster($workDate, $workDate);
         }
         if (in_array((int) date('N', strtotime($workDate)), $this->getWeeklyOff(), true)) {
             return 0; // weekly off (default Sat + Sun, same rule as leave day counting)
@@ -574,9 +644,45 @@ class Attendance extends Model {
         if ($end < $start) {
             return 0;
         }
+        if (Roster::ready()) {
+            return $this->markAbsentFromRoster($start, $end);
+        }
         $marked = 0;
         foreach (AttendanceReportService::workingDates($start, $end, $this->getHolidayDates($start, $end), $this->getWeeklyOff()) as $d) {
             $marked += $this->autoMarkAbsent($d);
+        }
+        return $marked;
+    }
+
+    /** Auto-absent using each employee's own shift, week-offs and holidays. */
+    private function markAbsentFromRoster(string $from, string $to): int {
+        $db = Database::getInstance()->getConnection();
+        $users = $db->query("SELECT u.user_id, COALESCE(e.date_of_joining, e.hire_date) AS joined
+                             FROM users u JOIN roles r ON u.role_id = r.role_id LEFT JOIN employees e ON u.user_id = e.user_id
+                             WHERE u.status = 'active' AND LOWER(r.role_name) NOT IN ('admin', 'ceo')")->fetchAll(PDO::FETCH_OBJ);
+        $stmt = $db->prepare('SELECT user_id, work_date FROM attendance WHERE work_date BETWEEN ? AND ?');
+        $stmt->execute([$from, $to]);
+        $skip = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_OBJ) as $a) { $skip[$a->user_id . '|' . $a->work_date] = true; }
+        foreach ($this->getApprovedLeaves($from, $to) as $l) {
+            for ($ts = strtotime(max($l->from_date, $from)); $ts <= strtotime(min($l->to_date, $to)); $ts = strtotime('+1 day', $ts)) {
+                $skip[$l->user_id . '|' . date('Y-m-d', $ts)] = true;
+            }
+        }
+        $roster = (new Roster())->map(null, $from, $to);
+        $insert = $db->prepare("INSERT IGNORE INTO attendance (user_id, work_date, worked_minutes, break_minutes, is_late, is_early_logout, status, attendance_status, remarks)
+                                VALUES (?, ?, 0, 0, 0, 0, 'absent', 'Approved', 'Auto-marked Absent (no login)')");
+        $marked = 0;
+        foreach ($users as $u) {
+            $uid = (int) $u->user_id;
+            foreach ($roster->workingDays($uid, $from, $to) as $d => $working) {
+                if (!$working || isset($skip["{$uid}|{$d}"]) || ($u->joined && $d < substr($u->joined, 0, 10))) { continue; }
+                $shift = $roster->shift($uid, $d);
+                // Last night's overnight shift may still be running this morning.
+                if (ShiftService::isOvernight($shift) && ShiftService::window($shift, $d)[1] > time()) { continue; }
+                $insert->execute([$uid, $d]);
+                $marked += $insert->rowCount();
+            }
         }
         return $marked;
     }
@@ -628,7 +734,8 @@ class Attendance extends Model {
 
     /** Approved leave requests overlapping the range. */
     public function getApprovedLeaves(string $from, string $to, ?array $userIds = null): array {
-        $sql = "SELECT user_id, leave_type, from_date, to_date, half_day
+        $paid = Roster::ready() ? ', (SELECT lt.is_paid FROM leave_types lt WHERE lt.name COLLATE utf8mb4_unicode_ci = leave_requests.leave_type LIMIT 1) AS is_paid' : '';
+        $sql = "SELECT user_id, leave_type, from_date, to_date, half_day{$paid}
                 FROM leave_requests
                 WHERE status = 'approved' AND from_date <= :t AND to_date >= :f";
         if (is_array($userIds)) {
@@ -656,7 +763,10 @@ class Attendance extends Model {
             $this->getHolidayDates($from, $to),
             $this->getWeeklyOff(),
             $from,
-            $to
+            $to,
+            null,
+            $this->workingDayMap($ids, $from, $to),
+            $this->getDeductionTotals($ids, $from, $to)
         );
     }
 
@@ -675,9 +785,48 @@ class Attendance extends Model {
             $this->getHolidayDates($from, $to),
             $this->getWeeklyOff(),
             $from,
-            $to
+            $to,
+            null,
+            $this->workingDayMap([$userId], $from, $to),
+            $this->getDeductionTotals([$userId], $from, $to)
         );
+        $this->lastSummary = $summary[$userId] ?? [];
         return (float) ($summary[$userId]['lop_days'] ?? 0.0);
+    }
+
+    /** Summary behind the last getLopDays() call, so payroll can store late marks, leave and overtime. */
+    public array $lastSummary = [];
+
+    /** @return array<int, array<string, bool>> user => date => working day */
+    private function workingDayMap(array $userIds, string $from, string $to): array {
+        $roster = (new Roster())->map($userIds, $from, $to);
+        $out = [];
+        foreach ($userIds as $uid) { $out[$uid] = $roster->workingDays($uid, $from, $to); }
+        return $out;
+    }
+
+    /**
+     * Late / early deductions for every month the range covers in full (or up to today), so a
+     * one-day report never shows a whole month's deduction.
+     * @return array<int, array{leave: float, lop: float}>
+     */
+    public function getDeductionTotals(array $userIds, string $from, string $to): array {
+        if (!$userIds || !Roster::ready()) { return []; }
+        $this->query('SELECT user_id, month_year, days, lop_days FROM attendance_deductions
+                      WHERE month_year BETWEEN :f AND :t AND user_id IN (' . implode(',', array_map('intval', $userIds)) . ')');
+        $this->bind(':f', substr($from, 0, 7));
+        $this->bind(':t', substr($to, 0, 7));
+        $out = [];
+        foreach ($this->resultSet() as $r) {
+            $first = $r->month_year . '-01';
+            if ($from > $first || $to < min(date('Y-m-t', strtotime($first)), date('Y-m-d'))) { continue; }
+            $uid = (int) $r->user_id;
+            $out[$uid] = [
+                'lop' => ($out[$uid]['lop'] ?? 0.0) + (float) $r->lop_days,
+                'leave' => ($out[$uid]['leave'] ?? 0.0) + (float) $r->days - (float) $r->lop_days,
+            ];
+        }
+        return $out;
     }
 
     public function getTeams(): array {

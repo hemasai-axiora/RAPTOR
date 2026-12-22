@@ -1411,6 +1411,11 @@
                                 <i class="fa-solid fa-fingerprint"></i><span>My Attendance</span>
                             </a>
                         </li>
+                        <?php require_once APPROOT . '/models/Roster.php'; foreach ([['my_attendance_calendar', 'attendance/calendar', 'fa-calendar-days', 'My Calendar', $role !== 'admin'], ['regularization', 'regularization/index', 'fa-clock-rotate-left', 'Late & Early Requests', true]] as [$mTab, $mRoute, $mIcon, $mLabel, $mShow]): if (!$mShow || !Roster::ready() || ($mTab === 'my_attendance_calendar' && !Policy::isEmployee())) { continue; } ?>
+                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === $mTab) ? 'active' : ''; ?>">
+                            <a href="index.php?route=<?php echo $mRoute; ?>"><i class="fa-solid <?php echo $mIcon; ?>"></i><span><?php echo htmlspecialchars($mLabel); ?></span></a>
+                        </li>
+                        <?php endforeach; ?>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'leaves') ? 'active' : ''; ?>">
                             <a href="index.php?route=leaves/index">
                                 <i class="fa-solid fa-calendar-day"></i><span>My Leaves</span>
@@ -1600,7 +1605,7 @@
                             </a>
                         </li>
                         <?php if (in_array($role, ['admin', 'ceo', 'hr', 'manager'], true)): ?>
-                        <li class="menu-item <?php echo (isset($active_tab) && in_array($active_tab, ['leave_balances', 'leave_approvals', 'leaves_calendar'], true)) ? 'active' : ''; ?>">
+                        <li class="menu-item <?php echo (isset($active_tab) && in_array($active_tab, ['leave_balances', 'leave_approvals', 'leaves_calendar', 'leave_setup'], true)) ? 'active' : ''; ?>">
                             <a href="index.php?route=leaves/approvals">
                                 <i class="fa-solid fa-calendar-check"></i><span>Leave Management</span>
                             </a>
@@ -1612,7 +1617,7 @@
                                 <i class="fa-solid fa-user-clock"></i><span>Timesheet Approvals</span>
                             </a>
                         </li>
-                        <li class="menu-item <?php echo (isset($active_tab) && in_array($active_tab, ['attendance_approvals', 'attendance_report'], true)) ? 'active' : ''; ?>">
+                        <li class="menu-item <?php echo (isset($active_tab) && in_array($active_tab, ['attendance_approvals', 'attendance_report', 'attendance_dashboard', 'attendance_muster', 'attendance_calendar', 'regularization_approvals', 'shift_roster', 'attendance_overtime', 'attendance_policy'], true)) ? 'active' : ''; ?>">
                             <a href="index.php?route=attendance/approvals">
                                 <i class="fa-solid fa-user-check"></i><span>Attendance Management</span>
                             </a>
