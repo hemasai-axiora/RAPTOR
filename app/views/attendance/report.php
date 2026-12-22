@@ -14,6 +14,8 @@ $exportUrl = 'index.php?' . http_build_query(array_merge($baseParams, ['route' =
 
 // Range totals (from the employee summary, so they match the Employee / Team tabs and the export)
 $isSingleDay = ($from === $to);
+$staffCount = count($summary);
+$isMultiStaffRange = (!$isSingleDay && $staffCount > 1);
 $tot = ['working' => 0, 'present' => 0.0, 'leave' => 0.0, 'lop' => 0.0, 'late' => 0, 'early' => 0, 'minutes' => 0, 'unmarked' => 0];
 foreach ($summary as $s) {
     $tot['working'] = max($tot['working'], (int) $s['working_days']);
@@ -27,7 +29,7 @@ foreach ($summary as $s) {
 }
 $rangeLabel = $month ? date('F Y', strtotime($month . '-01')) . ($to < date('Y-m-t', strtotime($month . '-01')) ? ' (to ' . date('j M', strtotime($to)) . ')' : '') : ($from === $to ? date('j M Y', strtotime($from)) : date('j M Y', strtotime($from)) . ' → ' . date('j M Y', strtotime($to)));
 ?>
-<link href="<?php echo URLROOT; ?>/assets/css/attendance-report.css?v=1.0.0" rel="stylesheet">
+<link href="<?php echo URLROOT; ?>/assets/css/attendance-report.css?v=1.0.1" rel="stylesheet">
 <?php include __DIR__ . '/_hr_tabs.php'; ?>
 
 <?php foreach (['error' => $error, 'report_error' => $_SESSION['report_error'] ?? '', 'report_success' => $_SESSION['report_success'] ?? ''] as $kind => $msg): if (!$msg) { continue; } ?>
@@ -84,14 +86,14 @@ $rangeLabel = $month ? date('F Y', strtotime($month . '-01')) . ($to < date('Y-m
 
 <!-- Summary tiles -->
 <div class="row g-3 mb-4">
-    <div class="col-6 col-md"><div class="att-tile" data-att-filter="all"><div class="att-tile-label">Working Days</div><div class="att-tile-value"><?php echo (int) $tot['working']; ?></div></div></div>
-    <div class="col-6 col-md"><div class="att-tile" data-att-filter="all"><div class="att-tile-label"><?php echo $isSingleDay ? 'Present' : 'Present Days'; ?></div><div class="att-tile-value is-success"><?php echo $fmtDays($tot['present']); ?></div></div></div>
-    <div class="col-6 col-md"><div class="att-tile" data-att-filter="all"><div class="att-tile-label"><?php echo $isSingleDay ? 'On Leave' : 'Leave Days'; ?></div><div class="att-tile-value"><?php echo $fmtDays($tot['leave']); ?></div></div></div>
-    <div class="col-6 col-md"><div class="att-tile" data-att-filter="lop"><div class="att-tile-label"><?php echo $isSingleDay ? 'LOP' : 'LOP Days'; ?></div><div class="att-tile-value is-danger"><?php echo $fmtDays($tot['lop']); ?></div></div></div>
+    <div class="col-6 col-md"><div class="att-tile" data-att-filter="all"><div class="att-tile-label">Working Days</div><div class="att-tile-value"><?php echo (int) $tot['working']; ?></div><?php if ($isMultiStaffRange): ?><div class="att-tile-sub"><?php echo $staffCount; ?> Staff</div><?php endif; ?></div></div>
+    <div class="col-6 col-md"><div class="att-tile" data-att-filter="all"><div class="att-tile-label"><?php echo $isSingleDay ? 'Present' : ($isMultiStaffRange ? 'Present (Emp-Days)' : 'Present Days'); ?></div><div class="att-tile-value is-success"><?php echo $fmtDays($tot['present']); ?></div></div></div>
+    <div class="col-6 col-md"><div class="att-tile" data-att-filter="all"><div class="att-tile-label"><?php echo $isSingleDay ? 'On Leave' : ($isMultiStaffRange ? 'Leave (Emp-Days)' : 'Leave Days'); ?></div><div class="att-tile-value"><?php echo $fmtDays($tot['leave']); ?></div></div></div>
+    <div class="col-6 col-md"><div class="att-tile" data-att-filter="lop"><div class="att-tile-label"><?php echo $isSingleDay ? 'LOP' : ($isMultiStaffRange ? 'LOP (Emp-Days)' : 'LOP Days'); ?></div><div class="att-tile-value is-danger"><?php echo $fmtDays($tot['lop']); ?></div></div></div>
     <div class="col-6 col-md"><div class="att-tile" data-att-filter="late"><div class="att-tile-label">Late Logins</div><div class="att-tile-value is-danger"><?php echo (int) $tot['late']; ?></div></div></div>
     <div class="col-6 col-md"><div class="att-tile" data-att-filter="early"><div class="att-tile-label">Early Logouts</div><div class="att-tile-value is-warning"><?php echo (int) $tot['early']; ?></div></div></div>
     <div class="col-6 col-md"><div class="att-tile" data-att-filter="pending"><div class="att-tile-label">Not Checked In</div><div class="att-tile-value is-warning"><?php echo count($not_checked_in); ?></div></div></div>
-    <div class="col-6 col-md"><div class="att-tile" data-att-filter="all"><div class="att-tile-label">Total Hours</div><div class="att-tile-value"><?php echo round($tot['minutes'] / 60, 1); ?></div></div></div>
+    <div class="col-6 col-md"><div class="att-tile" data-att-filter="all"><div class="att-tile-label">Total Hours</div><div class="att-tile-value"><?php echo round($tot['minutes'] / 60, 1); ?>h</div></div></div>
 </div>
 
 <!-- Tabs -->
