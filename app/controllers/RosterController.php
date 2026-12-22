@@ -170,4 +170,24 @@ class RosterController extends Controller {
         $this->flash($error, 'Holiday deleted.');
         $this->redirect('index.php?route=roster/index&tab=holidays&year=' . substr($date ?: date('Y'), 0, 4));
     }
+
+    /** Copy previous month's shift & week-off roster into the viewed month. */
+    public function copyPreviousMonth() {
+        $this->requirePost('index.php?route=attendance/calendar');
+        $this->requireAccess('shift_roster.assign');
+        $month = preg_match('/^20\d{2}-(0[1-9]|1[0-2])$/', (string) ($_POST['month'] ?? '')) ? (string) $_POST['month'] : date('Y-m');
+        $from = $month . '-01';
+        if ($this->mgmt->isLocked($from)) {
+            $this->flash('Payroll for ' . date('F Y', strtotime($from)) . ' is locked.');
+            $this->goBack('index.php?route=attendance/calendar&date=' . $from);
+        }
+        $scope = AttendanceAccess::scope('shift_roster.assign');
+        $res = $this->roster->copyMonthRoster($month, $scope, $this->me);
+        if (!empty($res['user_ids'])) {
+            $this->mgmt->reevaluate($res['user_ids'], $res['from'], $res['to'], $this->me);
+            $this->audit("Copied previous month roster into {$month} for {$res['count']} employee(s)", 'employee_shift_assignments', null, null, ['month' => $month, 'count' => $res['count']]);
+        }
+        $this->flash(null, $res['count'] > 0 ? "Copied previous month roster for {$res['count']} employee(s)." : 'No previous month roster entries found to copy.');
+        $this->goBack('index.php?route=attendance/calendar&date=' . $from);
+    }
 }

@@ -16,7 +16,7 @@ $picker = function (string $id) use ($options, $h) { ?>
         <div class="attm-check-list" id="<?php echo $id; ?>-list"><?php foreach ($options['employees'] as $e): if ((int) $e->user_id === (int) $_SESSION['user_id']) { continue; } ?>
             <label class="d-block"><input type="checkbox" class="form-check-input me-2" name="user_ids[]" value="<?php echo (int) $e->user_id; ?>"><?php echo $h($e->employee_name); ?> <span class="attm-help"><?php echo $h($e->team_name ?: $e->department); ?></span></label><?php endforeach; ?></div></div>
 <?php };
-$tabs = ['assign' => 'Assign shifts', 'shifts' => 'Shifts'] + ($is_hr ? ['weekoffs' => 'Week-offs', 'holidays' => 'Holidays'] : []);
+$tabs = ['assign' => 'Assign shifts', 'shifts' => 'Shifts'] + ($is_hr ? ['holidays' => 'Holidays'] : []);
 ?>
 <div class="att-tabs"><?php foreach ($tabs as $k => $l): ?><a class="att-tab <?php echo $tab === $k ? 'active' : ''; ?>" href="index.php?route=roster/index&amp;tab=<?php echo $k; ?>"><?php echo $l; ?></a><?php endforeach; ?></div>
 

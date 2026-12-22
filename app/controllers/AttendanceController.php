@@ -508,7 +508,7 @@ class AttendanceController extends Controller {
         $mgmt = $this->management();
         $me = (int) $_SESSION['user_id'];
         $scope = AttendanceAccess::scope('attendance_muster.view');
-        $ownOnly = $scope === [];
+        $ownOnly = ($scope === [] || $scope === [$me]);
         if ($ownOnly) { $scope = [$me]; }
         $view = in_array($_GET['view'] ?? '', ['week', 'day'], true) ? $_GET['view'] : 'month';
         $date = $this->dateParam($_GET, 'date', isset($_GET['month']) ? $this->monthParam() . '-01' : date('Y-m-d'));
@@ -527,6 +527,8 @@ class AttendanceController extends Controller {
             'shifts' => $this->model('Roster')->shifts(true), 'leave_codes' => $mgmt->leaveCodes(), 'paid_codes' => $mgmt->leaveCodes(true),
             'correct_scope' => AttendanceAccess::scope('attendance_muster.correct'), 'shift_scope' => AttendanceAccess::scope('shift_roster.assign'),
             'weekoff_scope' => AttendanceAccess::scope('week_offs.manage'), 'locked' => $mgmt->isLocked($from),
+            'can_copy_roster' => !$ownOnly && !$mgmt->isLocked($from) && AttendanceAccess::can('shift_roster.assign'),
+            'can_bulk_upload' => !$ownOnly && !$mgmt->isLocked($from) && (AttendanceAccess::can('attendance_muster.correct') || AttendanceAccess::can('shift_roster.assign')),
         ]);
     }
 
@@ -664,5 +666,159 @@ class AttendanceController extends Controller {
         TableExportService::send($format, "attendance_muster_{$month}", 'Attendance Muster ' . date('F Y', strtotime($from)),
             ['Emp ID', 'Employee', ...array_map(fn($d) => date('j', strtotime($d)), $m['dates']), 'Present', 'Leave', 'LOP', 'Late', 'OT (h)'],
             $rows, [10, 24, ...array_fill(0, count($m['dates']), 5), 9, 8, 7, 7, 8], $styles, 2);
+    }
+
+    /** Download Excel template for Calendar bulk upload using existing system codes and shifts only. */
+    public function exportCalendarTemplate() {
+        $this->requireAccess('attendance_muster.view');
+        require_once APPROOT . '/services/TableExportService.php';
+        $mgmt = $this->management();
+        $date = $this->dateParam($_GET, 'date', date('Y-m-d'));
+        $users = $mgmt->employees(AttendanceAccess::scope('attendance_muster.view'), $this->peopleFilters(), $date, $date);
+        $m = $mgmt->muster($users, $date, $date);
+        $rows = [];
+        foreach ($users as $u) {
+            $c = $m['cells'][(int) $u->user_id][$date] ?? ['code' => '', 'shift' => ''];
+            $rows[] = [$u->employee_code ?: (string) $u->user_id, $u->employee_name, $date, $c['code'], $c['shift'], '', '', ''];
+        }
+        $validCodes = implode(', ', array_merge(array_keys(AttendanceManagement::STATUS_CODES), array_values($mgmt->leaveCodes())));
+        $validShifts = implode(', ', array_map(fn($s) => $s->name, $this->model('Roster')->shifts(true)));
+        TableExportService::send('xlsx', 'calendar_bulk_template_' . $date, "Calendar Bulk Upload (Codes: {$validCodes} | Shifts: {$validShifts})",
+            ['Emp ID', 'Employee Name', 'Date (YYYY-MM-DD)', 'Status Code', 'Shift Name', 'Login (HH:MM)', 'Logout (HH:MM)', 'Reason'],
+            $rows, [12, 26, 16, 14, 22, 14, 14, 28]);
+    }
+
+    /** Bulk upload Excel (.xlsx) or CSV into Calendar, validating strictly against existing system options. */
+    public function bulkUploadCalendar() {
+        $this->requirePost('index.php?route=attendance/calendar');
+        if (!AttendanceAccess::can('attendance_muster.correct') && !AttendanceAccess::can('shift_roster.assign')) {
+            $this->denyAccess();
+        }
+        $file = $_FILES['calendar_file'] ?? null;
+        if (!$file || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) {
+            $this->flash('Please choose a valid .xlsx or .csv file to upload.');
+            $this->goBack('index.php?route=attendance/calendar');
+        }
+        $ext = strtolower(pathinfo((string) ($file['name'] ?? ''), PATHINFO_EXTENSION));
+        $rows = $ext === 'csv' ? $this->parseCsvRows($file['tmp_name']) : ($ext === 'xlsx' ? $this->parseXlsxRows($file['tmp_name']) : null);
+        if ($rows === null) {
+            $this->flash('Only .xlsx or .csv files are supported.');
+            $this->goBack('index.php?route=attendance/calendar');
+        }
+
+        $mgmt = $this->management();
+        $roster = $this->model('Roster');
+        $me = (int) $_SESSION['user_id'];
+        $validCodes = array_flip(array_merge(array_keys(AttendanceManagement::STATUS_CODES), array_values($mgmt->leaveCodes())));
+        $shiftByName = [];
+        foreach ($roster->shifts(true) as $s) {
+            $shiftByName[strtolower(trim($s->name))] = (int) $s->shift_id;
+        }
+        $empScope = AttendanceAccess::scope('attendance_muster.view');
+        $byCode = [];
+        $byName = [];
+        foreach ($mgmt->employees($empScope, [], date('Y-m-01'), date('Y-m-t')) as $u) {
+            if (!empty($u->employee_code)) { $byCode[strtolower(trim((string) $u->employee_code))] = (int) $u->user_id; }
+            $byCode[(string) $u->user_id] = (int) $u->user_id;
+            $byName[strtolower(trim((string) $u->employee_name))] = (int) $u->user_id;
+        }
+
+        $updated = 0;
+        $errors = [];
+        foreach ($rows as $idx => $r) {
+            $empKey = strtolower(trim((string) ($r[0] ?? '')));
+            $nameKey = strtolower(trim((string) ($r[1] ?? '')));
+            $date = trim((string) ($r[2] ?? ''));
+            $code = strtoupper(trim((string) ($r[3] ?? '')));
+            $shiftName = strtolower(trim((string) ($r[4] ?? '')));
+            $login = trim((string) ($r[5] ?? ''));
+            $logout = trim((string) ($r[6] ?? ''));
+            $reason = trim((string) ($r[7] ?? '')) ?: 'Bulk calendar upload';
+
+            if ($empKey === '' && $nameKey === '' && $date === '') { continue; }
+            if ($empKey === 'emp id' || $date === 'date (yyyy-mm-dd)') { continue; }
+            $uid = $byCode[$empKey] ?? $byName[$nameKey] ?? 0;
+            if ($uid <= 0) { $errors[] = 'Row ' . ($idx + 1) . ': employee not found or out of scope.'; continue; }
+            if (!preg_match('/^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/', $date)) {
+                $errors[] = 'Row ' . ($idx + 1) . ": invalid date '{$date}'."; continue;
+            }
+            if ($mgmt->isLocked($date)) { $errors[] = 'Row ' . ($idx + 1) . ": payroll locked for {$date}."; continue; }
+
+            $didRow = false;
+            if ($shiftName !== '') {
+                if (!isset($shiftByName[$shiftName])) { $errors[] = 'Row ' . ($idx + 1) . ": shift '{$r[4]}' does not exist in system."; continue; }
+                if (AttendanceAccess::canActOn('shift_roster.assign', $uid)) {
+                    $err = $roster->assign([$uid], $shiftByName[$shiftName], $date, $date, 'roster', $reason, $me);
+                    if ($err !== null) { $errors[] = 'Row ' . ($idx + 1) . ': ' . $err; continue; }
+                    $didRow = true;
+                }
+            }
+            if ($code !== '') {
+                if (!isset($validCodes[$code])) { $errors[] = 'Row ' . ($idx + 1) . ": status code '{$code}' is not a valid system option."; continue; }
+                if ($code === 'WO') {
+                    if (AttendanceAccess::canActOn('week_offs.manage', $uid) || AttendanceAccess::canActOn('shift_roster.assign', $uid)) {
+                        $err = $roster->setDay($uid, $date, 'week_off', $reason, $me);
+                        if ($err !== null) { $errors[] = 'Row ' . ($idx + 1) . ': ' . $err; continue; }
+                        $mgmt->reevaluate([$uid], $date, $date, $me);
+                        $didRow = true;
+                    }
+                } elseif (AttendanceAccess::canActOn('attendance_muster.correct', $uid)) {
+                    $err = $mgmt->correct($uid, $date, $code, $login ?: null, $logout ?: null, $reason, $me);
+                    if ($err !== null) { $errors[] = 'Row ' . ($idx + 1) . ': ' . $err; continue; }
+                    $didRow = true;
+                }
+            }
+            if ($didRow) { $updated++; }
+        }
+
+        if ($updated > 0) { $this->audit("Bulk uploaded calendar ({$updated} row(s))", 'attendance'); }
+        $msg = "Updated {$updated} row(s).";
+        if ($errors) { $msg .= ' Skipped ' . count($errors) . ': ' . implode(' | ', array_slice($errors, 0, 3)); }
+        $this->flash($updated === 0 && $errors ? $msg : null, $msg);
+        $this->goBack('index.php?route=attendance/calendar');
+    }
+
+    private function parseCsvRows(string $path): array {
+        $rows = [];
+        if (($h = fopen($path, 'r')) !== false) {
+            while (($data = fgetcsv($h)) !== false) { $rows[] = $data; }
+            fclose($h);
+        }
+        return $rows;
+    }
+
+    private function parseXlsxRows(string $path): ?array {
+        $zip = new ZipArchive();
+        if ($zip->open($path) !== true) { return null; }
+        $shared = [];
+        if (($ssXml = $zip->getFromName('xl/sharedStrings.xml')) !== false) {
+            $sx = @simplexml_load_string($ssXml);
+            if ($sx) { foreach ($sx->si as $si) { $shared[] = (string) ($si->t ?? ''); } }
+        }
+        $sheetXml = $zip->getFromName('xl/worksheets/sheet1.xml');
+        $zip->close();
+        if ($sheetXml === false || !($xml = @simplexml_load_string($sheetXml))) { return null; }
+        $rows = [];
+        foreach ($xml->sheetData->row as $row) {
+            $r = [];
+            foreach ($row->c as $c) {
+                $ref = (string) $c['r'];
+                $colLetters = preg_replace('/\d+/', '', $ref);
+                $colIdx = 0;
+                for ($i = 0; $i < strlen($colLetters); $i++) {
+                    $colIdx = $colIdx * 26 + (ord(strtoupper($colLetters[$i])) - 64);
+                }
+                $colIdx = max(0, $colIdx - 1);
+                $type = (string) $c['t'];
+                $val = isset($c->v) ? (string) $c->v : (isset($c->is->t) ? (string) $c->is->t : '');
+                if ($type === 's') { $val = $shared[(int) $val] ?? ''; }
+                $r[$colIdx] = $val;
+            }
+            if ($r) {
+                ksort($r);
+                $rows[] = array_replace(array_fill(0, max(array_keys($r)) + 1, ''), $r);
+            }
+        }
+        return $rows;
     }
 }

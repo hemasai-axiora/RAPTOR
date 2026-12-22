@@ -1618,7 +1618,7 @@
                             </a>
                         </li>
                         <li class="menu-item <?php echo (isset($active_tab) && in_array($active_tab, ['attendance_approvals', 'attendance_report', 'attendance_dashboard', 'attendance_muster', 'attendance_calendar', 'regularization_approvals', 'shift_roster', 'attendance_overtime', 'attendance_policy'], true)) ? 'active' : ''; ?>">
-                            <a href="index.php?route=attendance/approvals">
+                            <a href="index.php?route=attendance/dashboard">
                                 <i class="fa-solid fa-user-check"></i><span>Attendance Management</span>
                             </a>
                         </li>

@@ -8,7 +8,6 @@ $hrTabs = array_filter([
     ['attendance_dashboard', 'attendance/dashboard', 'fa-gauge-high', 'Dashboard', $canView],
     ['attendance_muster', 'attendance/muster', 'fa-table-cells', 'Muster', $canView],
     ['attendance_calendar', 'attendance/calendar', 'fa-calendar-days', 'Calendar', $canView],
-    ['attendance_approvals', 'attendance/approvals', 'fa-user-check', 'Attendance Approvals', true],
     ['regularization_approvals', 'regularization/approvals', 'fa-clock-rotate-left', 'Regularization', AttendanceAccess::can('regularization.approve')],
     ['shift_roster', 'roster/index', 'fa-people-arrows', 'Shift Roster', AttendanceAccess::can('shift_roster.assign')],
     ['attendance_overtime', 'attendance/overtime', 'fa-business-time', 'Overtime', $canView],
