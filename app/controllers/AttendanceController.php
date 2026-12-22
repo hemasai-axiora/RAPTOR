@@ -6,7 +6,11 @@
  * the responsive UI can capture camera + location before posting.
  */
 
+require_once APPROOT . '/core/AttendancePages.php';
+
 class AttendanceController extends Controller {
+    use AttendancePages;
+
     private $att;
 
     public function __construct() {
@@ -27,7 +31,7 @@ class AttendanceController extends Controller {
             'active_tab'  => 'attendance',
             'today'       => $today,
             'has_consent' => $this->att->hasConsent($userId),
-            'shift'       => $this->att->getShiftConfig(),
+            'shift'       => $this->att->getShiftForUser($userId, $this->att->currentWorkDate($userId)),
             'open_break'  => $today ? $this->att->getOpenBreak($today->attendance_id) : null,
         ];
         $this->viewWithLayout('attendance/index', 'main', $data);
@@ -80,6 +84,7 @@ class AttendanceController extends Controller {
 
         $res = $this->att->checkIn($userId, $in);
         if (!$res['ok']) { $this->jsonError($res['message']); }
+        $this->management()->afterPunch($userId, $res, false);
 
         $this->audit('Checked in' . ($res['is_late'] ? ' (LATE)' : ''), 'attendance');
         $this->jsonOk(['is_late' => $res['is_late']], $res['message']);
@@ -95,6 +100,7 @@ class AttendanceController extends Controller {
 
         $res = $this->att->checkOut($userId, $in);
         if (!$res['ok']) { $this->jsonError($res['message']); }
+        $this->management()->afterPunch($userId, $res, true);
 
         $this->audit('Checked out', 'attendance');
         $this->jsonOk(['worked_minutes' => $res['worked_minutes'], 'is_early' => $res['is_early']], $res['message']);
@@ -130,8 +136,9 @@ class AttendanceController extends Controller {
             $this->jsonError($res['message']);
             return;
         }
+        $this->management()->afterPunch($userId, $res, true);
 
-        $this->audit('Overtime auto clock-out executed after 10+ hours duty', 'attendance');
+        $this->audit('Overtime auto clock-out executed after the maximum shift hours', 'attendance');
         $this->jsonOk(['worked_minutes' => $res['worked_minutes']], 'Overtime duty completed — auto clocked out successfully.');
     }
 
@@ -364,7 +371,8 @@ class AttendanceController extends Controller {
         $this->att->autoMarkAbsentRange($from, $to);
 
         $role = strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? '')));
-        $visibleIds = in_array($role, ['admin', 'hr', 'manager', 'ceo', 'employer'], true) ? null : $this->visibleUserIds();
+        // Managers and team leaders see their team only.
+        $visibleIds = in_array($role, ['admin', 'hr', 'ceo', 'employer'], true) ? null : $this->visibleUserIds();
 
         $out['employees'] = $this->att->getReportUsers($from, $to, $visibleIds, $teamId);
         $out['rows'] = $this->att->getReport(['from' => $from, 'to' => $to, 'user_ids' => $visibleIds, 'team_id' => $teamId, 'user_id' => $userId]);
@@ -435,5 +443,226 @@ class AttendanceController extends Controller {
             'device'     => substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 255),
             'ip'         => $_SERVER['REMOTE_ADDR'] ?? null,
         ];
+    }
+
+    // ================= Muster, calendar, dashboard, overtime, policy =================
+
+    private function management(): AttendanceManagement {
+        return $this->model('AttendanceManagement');
+    }
+
+    /** Employees as rows, dates as columns. */
+    public function muster() {
+        $this->requireAccess('attendance_muster.view');
+        $mgmt = $this->management();
+        $month = $this->monthParam();
+        [$from, $to] = [$month . '-01', date('Y-m-t', strtotime($month . '-01'))];
+        $scope = AttendanceAccess::scope('attendance_muster.view');
+        $filters = $this->peopleFilters();
+        $this->att->autoMarkAbsentRange($from, $to);
+        $users = $mgmt->employees($scope, $filters, $from, $to);
+        $this->viewWithLayout('attendance/muster', 'main', [
+            'title' => 'Attendance Muster | Raptor CRM', 'active_tab' => 'attendance_muster',
+            'month' => $month, 'filters' => $filters, 'options' => $mgmt->filterOptions($scope), 'users' => $users,
+            'muster' => $mgmt->muster($users, $from, $to), 'leave_codes' => $mgmt->leaveCodes(), 'paid_codes' => $mgmt->leaveCodes(true),
+            'correct_scope' => AttendanceAccess::scope('attendance_muster.correct'), 'locked' => $mgmt->isLocked($from),
+            'corrections' => $mgmt->corrections($scope, $from, $to, $filters['user_id'] ?: null),
+        ]);
+    }
+
+    /** Save one muster cell (HR / Admin). */
+    public function correct() {
+        $this->requirePost('index.php?route=attendance/muster');
+        $this->requireAccess('attendance_muster.correct');
+        $userId = (int) ($_POST['user_id'] ?? 0);
+        if (!AttendanceAccess::canActOn('attendance_muster.correct', $userId)) { $this->denyAccess(); }
+        $date = (string) ($_POST['work_date'] ?? '');
+        $mgmt = $this->management();
+        $error = $mgmt->correct($userId, $date, (string) ($_POST['code'] ?? ''), trim((string) ($_POST['login'] ?? '')) ?: null,
+            trim((string) ($_POST['logout'] ?? '')) ?: null, (string) ($_POST['reason'] ?? ''), (int) $_SESSION['user_id']);
+        if ($error === null) {
+            $this->audit("Corrected attendance of user #{$userId} for {$date}", 'attendance', $userId);
+        }
+        $this->flash($error, 'Attendance updated.' . ($error === null && $mgmt->payrollGenerated($date) ? ' Payroll was already generated for this month: generate it again to include this change.' : ''));
+        $this->goBack('index.php?route=attendance/muster');
+    }
+
+    /** Correction history of one day (JSON). */
+    public function history() {
+        $this->requireAuthApi();
+        $userId = (int) ($_GET['user_id'] ?? 0);
+        $date = $this->dateParam($_GET, 'date', '');
+        $scope = AttendanceAccess::scope('attendance_muster.view');
+        if ($date === '' || !Roster::ready() || ($userId !== (int) $_SESSION['user_id'] && $scope !== null && !in_array($userId, $scope, true))) {
+            $this->jsonError('You do not have permission to view this record.', 403);
+        }
+        $this->jsonOk(array_map(fn($c) => [
+            'when' => formatToLocalTime($c->changed_at, 'd M Y, h:i A'), 'by' => $c->changed_by_name ?? 'System', 'reason' => $c->reason,
+            'before' => json_decode($c->before_json ?? 'null', true)['status'] ?? null, 'after' => json_decode($c->after_json ?? 'null', true)['status'] ?? null,
+        ], $this->management()->corrections([$userId], $date, $date, $userId, $date)));
+    }
+
+    /** Monthly, weekly and daily calendar. Employees see only their own. */
+    public function calendar() {
+        if (!Roster::ready()) { $this->denyAccess(); }
+        $mgmt = $this->management();
+        $me = (int) $_SESSION['user_id'];
+        $scope = AttendanceAccess::scope('attendance_muster.view');
+        $ownOnly = $scope === [];
+        if ($ownOnly) { $scope = [$me]; }
+        $view = in_array($_GET['view'] ?? '', ['week', 'day'], true) ? $_GET['view'] : 'month';
+        $date = $this->dateParam($_GET, 'date', isset($_GET['month']) ? $this->monthParam() . '-01' : date('Y-m-d'));
+        [$from, $to] = [
+            'month' => [date('Y-m-01', strtotime($date)), date('Y-m-t', strtotime($date))],
+            'week' => [date('Y-m-d', strtotime('monday this week', strtotime($date))), date('Y-m-d', strtotime('sunday this week', strtotime($date)))],
+            'day' => [$date, $date],
+        ][$view];
+        $filters = $ownOnly ? ['user_id' => $me] : $this->peopleFilters();
+        $this->att->autoMarkAbsentRange($from, $to);
+        $users = $mgmt->employees($scope, $filters, $from, $to);
+        $this->viewWithLayout('attendance/calendar', 'main', [
+            'title' => 'Attendance Calendar | Raptor CRM', 'active_tab' => $ownOnly ? 'my_attendance_calendar' : 'attendance_calendar',
+            'cal_view' => $view, 'date' => $date, 'from' => $from, 'to' => $to, 'filters' => $filters, 'own_only' => $ownOnly,
+            'options' => $ownOnly ? [] : $mgmt->filterOptions($scope), 'users' => $users, 'muster' => $mgmt->muster($users, $from, $to),
+            'shifts' => $this->model('Roster')->shifts(true), 'leave_codes' => $mgmt->leaveCodes(), 'paid_codes' => $mgmt->leaveCodes(true),
+            'correct_scope' => AttendanceAccess::scope('attendance_muster.correct'), 'shift_scope' => AttendanceAccess::scope('shift_roster.assign'),
+            'weekoff_scope' => AttendanceAccess::scope('week_offs.manage'), 'locked' => $mgmt->isLocked($from),
+        ]);
+    }
+
+    public function dashboard() {
+        $this->requireAccess('attendance_muster.view');
+        $d = $this->dashboardData();
+        $this->viewWithLayout('attendance/dashboard', 'main', $d + [
+            'title' => 'Attendance Dashboard | Raptor CRM', 'active_tab' => 'attendance_dashboard',
+            'options' => $this->management()->filterOptions(AttendanceAccess::scope('attendance_muster.view')),
+            'shifts' => $this->model('Roster')->shifts(), 'codes' => $this->statusLabels(),
+        ]);
+    }
+
+    /** @return array<string, string> code => label for every status and leave type */
+    private function statusLabels(): array {
+        return array_map(fn($s) => $s[1], AttendanceManagement::STATUS_CODES) + array_flip($this->management()->leaveCodes());
+    }
+
+    private function dashboardData(): array {
+        $today = date('Y-m-d');
+        $from = min($today, $this->dateParam($_GET, 'from', $today));
+        $to = min($today, $this->dateParam($_GET, 'to', $today));
+        if ($to < $from) { [$from, $to] = [$to, $from]; }
+        $error = '';
+        if ((strtotime($to) - strtotime($from)) / 86400 > 92) {
+            $error = 'Please choose a range of at most 3 months. Showing the last 3 months of it.';
+            $from = date('Y-m-d', strtotime($to . ' -92 days'));
+        }
+        $filters = $this->peopleFilters() + ['status' => strtoupper(substr((string) ($_GET['status'] ?? ''), 0, 6)), 'shift_id' => max(0, (int) ($_GET['shift_id'] ?? 0))];
+        $mgmt = $this->management();
+        $this->att->autoMarkAbsentRange($from, $to);
+        $users = $mgmt->employees(AttendanceAccess::scope('attendance_muster.view'), $filters, $from, $to);
+        return ['from' => $from, 'to' => $to, 'filters' => $filters, 'error' => $error, 'dash' => $mgmt->dashboard($users, $filters, $from, $to)];
+    }
+
+    /** Employee-wise and team-wise overtime for a month. */
+    public function overtime() {
+        $this->requireAccess('attendance_muster.view');
+        $this->viewWithLayout('attendance/overtime', 'main', $this->overtimeData() + [
+            'title' => 'Overtime | Raptor CRM', 'active_tab' => 'attendance_overtime',
+            'options' => $this->management()->filterOptions(AttendanceAccess::scope('attendance_muster.view')),
+            'approve_scope' => AttendanceAccess::scope('overtime.approve'),
+        ]);
+    }
+
+    private function overtimeData(): array {
+        $month = $this->monthParam();
+        $filters = $this->peopleFilters();
+        $mgmt = $this->management();
+        [$from, $to] = [$month . '-01', date('Y-m-t', strtotime($month . '-01'))];
+        $rows = $mgmt->overtime($mgmt->employees(AttendanceAccess::scope('attendance_muster.view'), $filters, $from, $to), $from, $to);
+        $byEmployee = $byTeam = [];
+        foreach ($rows as $r) {
+            foreach ([[&$byEmployee, $r->user_id, $r->employee_name], [&$byTeam, $r->team_name, $r->team_name]] as [&$bucket, $key, $name]) {
+                $bucket[$key] ??= ['name' => $name, 'team' => $r->team_name, 'days' => 0, 'approved' => 0, 'pending' => 0, 'rejected' => 0];
+                $bucket[$key]['days']++;
+                $bucket[$key][$r->ot_status] += (int) $r->overtime_minutes;
+            }
+            unset($bucket);
+        }
+        return ['month' => $month, 'filters' => $filters, 'rows' => $rows, 'by_employee' => $byEmployee, 'by_team' => $byTeam];
+    }
+
+    public function decideOvertime($id = 0) {
+        $this->requirePost('index.php?route=attendance/overtime');
+        $this->requireAccess('overtime.approve');
+        $id = (int) $id;
+        $mgmt = $this->management();
+        if (!AttendanceAccess::canActOn('overtime.approve', (int) $mgmt->attendanceOwner($id))) { $this->denyAccess(); }
+        $approve = ($_POST['decision'] ?? '') === 'approve';
+        $error = $mgmt->decideOvertime($id, $approve, (string) ($_POST['comment'] ?? ''), (int) $_SESSION['user_id']);
+        if ($error === null) { $this->audit(($approve ? 'Approved' : 'Rejected') . " overtime on attendance #{$id}", 'attendance', $id); }
+        $this->flash($error, $approve ? 'Overtime approved.' : 'Overtime rejected.');
+        $this->goBack('index.php?route=attendance/overtime');
+    }
+
+    /** Late, early logout, overtime and working-hour rules (HR / Admin). */
+    public function policy() {
+        $this->requireAccess('attendance_policy.manage');
+        $mgmt = $this->management();
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $tiers = [];
+            foreach ((array) ($_POST['tier_count'] ?? []) as $i => $count) { $tiers[] = ['count' => $count, 'days' => $_POST['tier_days'][$i] ?? 0]; }
+            $in = ['late_tiers' => $tiers, 'deduct_order' => array_values(array_intersect((array) ($_POST['deduct_order'] ?? []), array_keys($mgmt->leaveCodes(true))))];
+            foreach (['effective_from', 'early_allowed', 'early_max_minutes', 'early_excess_days', 'ot_basis', 'ot_approval', 'short_hours_action'] as $k) {
+                $in[$k] = $_POST[$k] ?? '';
+            }
+            [$old, $new] = $mgmt->savePolicy($in, (int) $_SESSION['user_id']);
+            $this->audit('Changed attendance deduction policy', 'settings', null, $old, $new);
+            $this->flash(null, 'Policy saved and open months recalculated.');
+            $this->redirect('index.php?route=attendance/policy');
+        }
+        $this->viewWithLayout('attendance/policy', 'main', [
+            'title' => 'Attendance Policy | Raptor CRM', 'active_tab' => 'attendance_policy',
+            'policy' => $this->att->getPolicy(), 'leave_types' => array_keys($mgmt->leaveCodes(true)),
+        ]);
+    }
+
+    /** Excel, CSV or PDF of the muster, dashboard or overtime page with its current filters. */
+    public function export($what = 'muster') {
+        $this->requireAccess('attendance_muster.view');
+        require_once APPROOT . '/services/TableExportService.php';
+        $format = (string) ($_GET['format'] ?? 'xlsx');
+        $mgmt = $this->management();
+        $this->audit("Exported attendance {$what} ({$format})", 'attendance');
+
+        if ($what === 'dashboard') {
+            $d = $this->dashboardData();
+            $rows = array_map(fn($r) => [$r['code'], $r['employee'], $r['department'], $r['team'], $r['present'], $r['half_day'], $r['leave'], $r['absent'],
+                $r['late'], $r['early'], round($r['ot_minutes'] / 60, 2)], $d['dash']['rows']);
+            TableExportService::send($format, "attendance_dashboard_{$d['from']}_to_{$d['to']}", "Attendance {$d['from']} to {$d['to']} - {$d['dash']['totals']['percent']}% attendance",
+                ['Emp ID', 'Employee', 'Department', 'Team', 'Present', 'Half Day', 'Leave', 'Absent', 'Late', 'Early Logout', 'OT Hours'], $rows, [10, 26, 20, 20, 10, 10, 9, 9, 8, 13, 10]);
+        }
+        if ($what === 'overtime') {
+            $d = $this->overtimeData();
+            $team = ($_GET['group'] ?? '') === 'team';
+            $rows = array_map(fn($r) => array_merge($team ? [$r['name']] : [$r['name'], $r['team']], [$r['days'], round($r['approved'] / 60, 2), round($r['pending'] / 60, 2), round($r['rejected'] / 60, 2)]),
+                array_values($team ? $d['by_team'] : $d['by_employee']));
+            TableExportService::send($format, 'overtime_' . ($team ? 'team_' : 'employee_') . $d['month'], 'Overtime ' . date('F Y', strtotime($d['month'] . '-01')),
+                [...($team ? ['Team'] : ['Employee', 'Team']), 'OT Days', 'Approved Hours', 'Pending Hours', 'Rejected Hours'], $rows, $team ? [28, 10, 16, 16, 16] : [28, 22, 10, 16, 16, 16]);
+        }
+
+        $month = $this->monthParam();
+        [$from, $to] = [$month . '-01', date('Y-m-t', strtotime($month . '-01'))];
+        $this->att->autoMarkAbsentRange($from, $to);
+        $users = $mgmt->employees(AttendanceAccess::scope('attendance_muster.view'), $this->peopleFilters(), $from, $to);
+        $m = $mgmt->muster($users, $from, $to);
+        $rows = [];
+        foreach ($users as $u) {
+            $s = $m['summary'][(int) $u->user_id];
+            $rows[] = [$u->employee_code ?: '-', $u->employee_name, ...array_map(fn($c) => $c['code'], array_values($m['cells'][(int) $u->user_id])),
+                (float) $s['present_days'], (float) $s['paid_leave_days'], (float) $s['lop_days'], (int) $s['late_count'], round($s['overtime_minutes'] / 60, 1)];
+        }
+        $styles = ['P' => 9, 'A' => 10, 'LOP' => 10, 'HD' => 11, 'WO' => 13, 'H' => 15, 'OD' => 17, 'WFH' => 17] + array_fill_keys(array_values($mgmt->leaveCodes()), 16);
+        TableExportService::send($format, "attendance_muster_{$month}", 'Attendance Muster ' . date('F Y', strtotime($from)),
+            ['Emp ID', 'Employee', ...array_map(fn($d) => date('j', strtotime($d)), $m['dates']), 'Present', 'Leave', 'LOP', 'Late', 'OT (h)'],
+            $rows, [10, 24, ...array_fill(0, count($m['dates']), 5), 9, 8, 7, 7, 8], $styles, 2);
     }
 }

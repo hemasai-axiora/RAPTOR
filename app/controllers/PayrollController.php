@@ -3204,7 +3204,7 @@ class PayrollController extends Controller {
 
                 try {
 
-                    Payroll::syncSalaryStructureFromCtc($emp->employee_id, $empSalary, $isPfApplicable);
+                    $this->payrollModel->syncSalaryStructureFromCtc($emp->employee_id, $empSalary, $isPfApplicable);
 
                 } catch (Exception $e) {}
 
@@ -3285,6 +3285,7 @@ class PayrollController extends Controller {
             // Same LOP rules as the Attendance Report: absent = 1, half day = 0.5, approved
             // Unpaid/LOP leave = its days; weekly offs, holidays and pre-joining days excluded.
             $attLop = 0.0;
+            $attendanceModel->lastSummary = [];
             try {
                 $attLop = $attendanceModel->getLopDays((int) $emp->user_id, $month . '-01', date('Y-m-t', strtotime($month . '-01')), $dojVal ?: null);
             } catch (Throwable $e) {}
@@ -3399,11 +3400,11 @@ class PayrollController extends Controller {
 
                 'absent_days' => $absentDays,
 
-                'leave_days' => 0,
+                'leave_days' => (int) round((float) ($attendanceModel->lastSummary['paid_leave_days'] ?? 0)),
 
-                'overtime_hours' => 0,
+                'overtime_hours' => round((int) ($attendanceModel->lastSummary['overtime_minutes'] ?? 0) / 60, 2),
 
-                'late_marks' => 0,
+                'late_marks' => (int) ($attendanceModel->lastSummary['late_count'] ?? 0),
 
                 'basic_salary' => $basic,
 

@@ -165,6 +165,11 @@ class AttendanceExcelService {
         return self::package($sheets);
     }
 
+    /** One styled table as a workbook. @param array<string, int> $cellStyles cell text => style id */
+    public static function buildTable(string $title, array $headers, array $rows, array $widths, array $cellStyles = [], int $freeze = 1): string {
+        return self::package([['title' => 'Report', 'xml' => self::tableSheet($title, $headers, $rows, $widths, -1, $freeze, $cellStyles)]]);
+    }
+
     /** Zip the sheets into an .xlsx package. @param array<int, array{title:string, xml:string}> $sheets */
     private static function package(array $sheets): string {
         $overrides = '';
@@ -249,7 +254,7 @@ class AttendanceExcelService {
      * Generic styled table sheet: banner row 1, header row 3, data from row 4, a SUM totals row,
      * the LOP column highlighted red when > 0, frozen header + first $freezeCols columns, autofilter.
      */
-    private static function tableSheet(string $title, array $headers, array $rows, array $widths, int $lopColIdx, int $freezeCols): string {
+    private static function tableSheet(string $title, array $headers, array $rows, array $widths, int $lopColIdx, int $freezeCols, array $cellStyles = []): string {
         $colCount = count($headers);
         $lastCol = self::colName($colCount - 1);
         $xml = [];
@@ -270,7 +275,7 @@ class AttendanceExcelService {
                     $style = ($i === $lopColIdx && $v > 0) ? 10 : $ctr;
                     $cells .= '<c r="' . $ref . '" s="' . $style . '"><v>' . (0 + $v) . '</v></c>';
                 } else {
-                    $cells .= self::strCell($ref, (string) $v, $i <= $freezeCols ? $base : $ctr);
+                    $cells .= self::strCell($ref, (string) $v, $cellStyles[(string) $v] ?? ($i <= $freezeCols ? $base : $ctr));
                 }
             }
             $xml[] = '<row r="' . $r . '" ht="20" customHeight="1">' . $cells . '</row>';
@@ -285,7 +290,7 @@ class AttendanceExcelService {
             foreach ($rows[0] as $i => $v) {
                 if ($i === 0) { continue; }
                 $col = self::colName($i);
-                if ((is_float($v) || is_int($v)) && $headers[$i] !== 'Attendance %') {
+                if ((is_float($v) || is_int($v)) && !str_ends_with($headers[$i], '%')) {
                     $sum = 0;
                     foreach ($rows as $row) { $sum += is_numeric($row[$i]) ? $row[$i] : 0; }
                     $cells .= '<c r="' . $col . $r . '" s="6"><f>SUM(' . $col . $first . ':' . $col . $last . ')</f><v>' . round($sum, 2) . '</v></c>';

@@ -1,0 +1,50 @@
+/* Attendance muster, calendar, roster and leave setup — extends attendance-report.css, theme variables only. */
+.attm-tabs { display: inline-flex; flex-wrap: wrap; gap: 6px; padding: 5px; margin-bottom: 1rem; background: var(--surface-soft); border: 1px solid var(--border-color); border-radius: 12px; }
+.attm-tab { display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 8px; font-size: 0.86rem; font-weight: 600; text-decoration: none; color: var(--text-secondary); }
+.attm-tab:hover { color: var(--text-primary); background: var(--primary-soft); }
+.attm-tab.active { background: var(--primary); color: #fff; }
+
+.attm-code { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; padding: 0.2rem 0.3rem; border-radius: 6px; border: 1px solid transparent; font-size: 0.72rem; font-weight: 700; line-height: 1.2; color: var(--text-primary); background: var(--surface-soft); }
+.attm-code.is-P { background: rgba(16, 185, 129, 0.18); }
+.attm-code.is-A, .attm-code.is-LOP { background: rgba(239, 68, 68, 0.2); }
+.attm-code.is-HD { background: rgba(245, 158, 11, 0.22); }
+.attm-code.is-WO { background: rgba(100, 116, 139, 0.18); }
+.attm-code.is-H { background: rgba(14, 165, 233, 0.2); }
+.attm-code.is-leave { background: rgba(139, 92, 246, 0.2); }
+.attm-code.is-OD, .attm-code.is-WFH { background: rgba(20, 184, 166, 0.22); }
+.attm-code.is-late { border-color: var(--danger, #ef4444); }
+.attm-code.is-early { border-bottom: 3px solid #d97706; }
+.attm-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 0.9rem; font-size: 0.78rem; color: var(--text-secondary); }
+
+.attm-scroll { overflow: auto; max-height: 70vh; border: 1px solid var(--border-color); border-radius: 10px; }
+.attm-matrix { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 0.8rem; color: var(--text-primary); }
+.attm-matrix th, .attm-matrix td { padding: 0.35rem 0.3rem; text-align: center; border-bottom: 1px solid var(--border-color); white-space: nowrap; background: var(--panel-dark); }
+.attm-matrix thead th { position: sticky; top: 0; z-index: 2; color: var(--text-secondary); font-size: 0.7rem; font-weight: 700; background: var(--surface-soft); }
+.attm-matrix .attm-person { position: sticky; left: 0; z-index: 1; text-align: left; min-width: 170px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; border-right: 1px solid var(--border-color); }
+.attm-matrix thead .attm-person { z-index: 3; }
+.attm-matrix .is-today { box-shadow: inset 0 2px 0 var(--primary); }
+.attm-sub { display: block; font-size: 0.7rem; font-weight: 400; color: var(--text-secondary); }
+.attm-cell { padding: 0; border: 0; background: none; cursor: pointer; }
+.attm-cell:focus-visible, .attm-day:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 6px; }
+
+.attm-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.attm-grid-head { text-align: center; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; color: var(--text-secondary); }
+.attm-day { min-height: 96px; width: 100%; text-align: left; padding: 0.5rem; border: 1px solid var(--border-color); border-radius: 10px; background: var(--panel-dark); color: var(--text-primary); font-size: 0.74rem; }
+.attm-day.is-today { border-color: var(--primary); }
+.attm-day.is-off { background: var(--surface-soft); }
+.attm-day-top { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 0.85rem; margin-bottom: 0.25rem; }
+.attm-flag { color: var(--danger, #ef4444); font-weight: 600; }
+.attm-flag.is-early { color: #d97706; }
+.attm-flag.is-ot { color: var(--primary); }
+.attm-check-list { max-height: 230px; overflow: auto; border: 1px solid var(--border-color); border-radius: 8px; padding: 0.5rem 0.75rem; }
+.attm-help { font-size: 0.8rem; color: var(--text-secondary); }
+@media (max-width: 767px) {
+    .attm-day { min-height: 64px; padding: 0.3rem; font-size: 0.64rem; }
+    .attm-day-top { flex-direction: column; align-items: flex-start; gap: 2px; }
+    .attm-day .attm-code { min-width: 0; font-size: 0.6rem; }
+    .attm-day .attm-hide-sm { display: none; }
+    .attm-matrix .attm-person { min-width: 120px; max-width: 130px; }
+}
+/* The global select has a minimum width that overlaps its neighbours in narrow filter columns. */
+.att-card .form-select, .modal .form-select { min-width: 0 !important; width: 100%; }
+.attm-day { display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; }

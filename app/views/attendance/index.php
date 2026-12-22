@@ -1,3 +1,4 @@
+<?php $goalHours = round((($shift['min_work_minutes'] ?? 540) - ($shift['break_minutes'] ?? 60)) / 60, 2); ?>
 <?php
 $csrf = $_SESSION['csrf_token'];
 $hasLogin  = $today && $today->login_at;
@@ -138,7 +139,7 @@ $fileUrl = function ($key) { return 'index.php?route=file/show&key=' . urlencode
             <!-- Shift Progress Bar & Goal Tracker -->
             <div class="mb-4 p-2" style="background: rgba(0,0,0,0.25); border-radius: 10px; border: 1px solid rgba(255,255,255,0.05);">
                 <div class="d-flex justify-content-between text-secondary small mb-1">
-                    <span><i class="fa-solid fa-chart-line me-1 text-info"></i>Shift Progress (8h Goal)</span>
+                    <span><i class="fa-solid fa-chart-line me-1 text-info"></i>Shift Progress (<?php echo $goalHours; ?>h Goal)</span>
                     <span id="shift-progress-percent" class="fw-bold text-white">0%</span>
                 </div>
                 <div class="progress" style="height: 8px; background: rgba(255,255,255,0.1); border-radius: 4px;">
@@ -478,7 +479,7 @@ $(function () {
         const breakClock = document.getElementById('break-clock');
         const isBreakOpen = breakClock && breakClock.dataset.open === '1';
         const breakStartMs = isBreakOpen ? parseInt(breakClock.dataset.start || '0', 10) : 0;
-        const targetShiftSecs = 8 * 3600; // 8 hours target shift
+        const targetShiftSecs = <?php echo (int) round($goalHours * 3600); ?>; // shift minimum less its break
 
         const tickTimers = function () {
             const now = Date.now();
@@ -514,9 +515,9 @@ $(function () {
                 if (remainingText) {
                     const remainingSecs = targetShiftSecs - rawWorkedSecs;
                     if (remainingSecs > 0) {
-                        remainingText.textContent = `${formatHMS(remainingSecs)} remaining until 8h goal`;
+                        remainingText.textContent = `${formatHMS(remainingSecs)} remaining until <?php echo $goalHours; ?>h goal`;
                     } else {
-                        remainingText.textContent = `🎉 8h Daily Shift Target Completed!`;
+                        remainingText.textContent = `🎉 <?php echo $goalHours; ?>h Daily Shift Target Completed!`;
                     }
                 }
 
@@ -663,7 +664,7 @@ $(function () {
     function checkOvertimeThreshold(rawWorkedSecs, isDoneFlag) {
         if (isDoneFlag || isOvertimeModalShowing) return;
 
-        const tenHoursSecs = 10 * 3600; // 36,000 seconds (10 Hours)
+        const tenHoursSecs = <?php echo (int) ($shift['max_work_minutes'] ?? 660) * 60; ?>; // the shift's maximum hours; later time is overtime
         if (rawWorkedSecs < tenHoursSecs) return;
 
         const currentWorkedHours = Math.floor(rawWorkedSecs / 3600);

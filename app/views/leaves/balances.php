@@ -105,16 +105,12 @@
                 <div class="col-md-2">
                     <select name="leave_type" class="form-select form-select-sm bg-dark text-white border-secondary" onchange="this.form.submit()">
                         <option value="">All Leave Types</option>
-                        <option value="Casual Leave" <?php echo $filters['leave_type'] === 'Casual Leave' ? 'selected' : ''; ?>>Casual Leave</option>
-                        <option value="Sick Leave" <?php echo $filters['leave_type'] === 'Sick Leave' ? 'selected' : ''; ?>>Sick Leave</option>
-                        <option value="Earned Leave" <?php echo $filters['leave_type'] === 'Earned Leave' ? 'selected' : ''; ?>>Earned Leave</option>
-                        <option value="Comp-Off" <?php echo $filters['leave_type'] === 'Comp-Off' ? 'selected' : ''; ?>>Comp-Off</option>
+                        <?php foreach ($leave_types as $lt): ?><option value="<?php echo htmlspecialchars($lt); ?>" <?php echo ($filters['leave_type'] ?? '') === $lt ? 'selected' : ''; ?>><?php echo htmlspecialchars($lt); ?></option><?php endforeach; ?>
                     </select>
                 </div>
                 <div class="col-md-2">
                     <select name="leave_year" class="form-select form-select-sm bg-dark text-white border-secondary" onchange="this.form.submit()">
-                        <option value="2026" <?php echo $filters['leave_year'] == 2026 ? 'selected' : ''; ?>>Year 2026</option>
-                        <option value="2025" <?php echo $filters['leave_year'] == 2025 ? 'selected' : ''; ?>>Year 2025</option>
+                        <?php for ($y = (int) date('Y') + 1; $y >= 2025; $y--): ?><option value="<?php echo $y; ?>" <?php echo (int) ($filters['leave_year'] ?? date('Y')) === $y ? 'selected' : ''; ?>>Year <?php echo $y; ?></option><?php endfor; ?>
                     </select>
                 </div>
                 <div class="col-md-2 d-flex align-items-center">
@@ -132,10 +128,7 @@
                         <tr class="text-secondary border-secondary">
                             <th>Employee Code &amp; Name</th>
                             <th>Department</th>
-                            <th class="text-center">Casual Leave<br><span class="fw-normal text-muted" style="font-size:0.72rem;">(Avail / Used / Alloc)</span></th>
-                            <th class="text-center">Sick Leave<br><span class="fw-normal text-muted" style="font-size:0.72rem;">(Avail / Used / Alloc)</span></th>
-                            <th class="text-center">Earned Leave<br><span class="fw-normal text-muted" style="font-size:0.72rem;">(Avail / Used / Alloc)</span></th>
-                            <th class="text-center">Comp-Off<br><span class="fw-normal text-muted" style="font-size:0.72rem;">(Avail / Used / Alloc)</span></th>
+                            <?php foreach ($leave_types as $lt): ?><th class="text-center"><?php echo htmlspecialchars($lt); ?><br><span class="fw-normal text-muted small">(Avail / Used / Alloc)</span></th><?php endforeach; ?>
                             <th class="text-center">Total Available</th>
                             <th class="text-end">Actions</th>
                         </tr>
@@ -143,7 +136,7 @@
                     <tbody>
                         <?php if (empty($pivoted_balances)): ?>
                             <tr>
-                                <td colspan="8" class="text-center text-secondary py-4">
+                                <td colspan="<?php echo count($leave_types) + 4; ?>" class="text-center text-secondary py-4">
                                     <i class="fa-solid fa-inbox fs-3 mb-2 d-block"></i>
                                     No employee leave balances match the filter criteria.
                                 </td>
@@ -164,61 +157,15 @@
                                         </span>
                                     </td>
 
-                                    <!-- Casual Leave -->
-                                    <?php $cl = $row->balances['Casual Leave'] ?? null; ?>
+                                    <?php foreach ($leave_types as $lt): $b = $row->balances[$lt] ?? null; ?>
                                     <td class="text-center">
-                                        <?php if ($cl): ?>
-                                            <span class="fw-bold <?php echo $cl->available_days < 3 ? 'text-warning' : 'text-success'; ?>">
-                                                <?php echo number_format($cl->available_days, 1); ?>
-                                            </span>
-                                            <span class="text-secondary">/ <?php echo number_format($cl->consumed_days, 1); ?> / <?php echo number_format($cl->allocated_days, 1); ?></span>
-                                            <?php if ($cl->pending_days > 0): ?>
-                                                <div class="text-info style-italic" style="font-size:0.72rem;">(<?php echo $cl->pending_days; ?>d pending)</div>
-                                            <?php endif; ?>
+                                        <?php if ($b): ?>
+                                            <span class="fw-bold <?php echo $b->available_days < 3 ? 'text-warning' : 'text-success'; ?>"><?php echo number_format($b->available_days, 1); ?></span>
+                                            <span class="text-secondary">/ <?php echo number_format($b->consumed_days, 1); ?> / <?php echo number_format($b->allocated_days + $b->carried_forward_days, 1); ?></span>
+                                            <?php if ($b->pending_days > 0): ?><div class="text-info small">(<?php echo $b->pending_days; ?>d pending)</div><?php endif; ?>
                                         <?php else: ?>-<?php endif; ?>
                                     </td>
-
-                                    <!-- Sick Leave -->
-                                    <?php $sl = $row->balances['Sick Leave'] ?? null; ?>
-                                    <td class="text-center">
-                                        <?php if ($sl): ?>
-                                            <span class="fw-bold <?php echo $sl->available_days < 3 ? 'text-warning' : 'text-success'; ?>">
-                                                <?php echo number_format($sl->available_days, 1); ?>
-                                            </span>
-                                            <span class="text-secondary">/ <?php echo number_format($sl->consumed_days, 1); ?> / <?php echo number_format($sl->allocated_days, 1); ?></span>
-                                            <?php if ($sl->pending_days > 0): ?>
-                                                <div class="text-info style-italic" style="font-size:0.72rem;">(<?php echo $sl->pending_days; ?>d pending)</div>
-                                            <?php endif; ?>
-                                        <?php else: ?>-<?php endif; ?>
-                                    </td>
-
-                                    <!-- Earned Leave -->
-                                    <?php $el = $row->balances['Earned Leave'] ?? null; ?>
-                                    <td class="text-center">
-                                        <?php if ($el): ?>
-                                            <span class="fw-bold <?php echo $el->available_days < 3 ? 'text-warning' : 'text-success'; ?>">
-                                                <?php echo number_format($el->available_days, 1); ?>
-                                            </span>
-                                            <span class="text-secondary">/ <?php echo number_format($el->consumed_days, 1); ?> / <?php echo number_format($el->allocated_days, 1); ?></span>
-                                            <?php if ($el->pending_days > 0): ?>
-                                                <div class="text-info style-italic" style="font-size:0.72rem;">(<?php echo $el->pending_days; ?>d pending)</div>
-                                            <?php endif; ?>
-                                        <?php else: ?>-<?php endif; ?>
-                                    </td>
-
-                                    <!-- Comp-Off -->
-                                    <?php $co = $row->balances['Comp-Off'] ?? null; ?>
-                                    <td class="text-center">
-                                        <?php if ($co): ?>
-                                            <span class="fw-bold <?php echo $co->available_days < 3 ? 'text-warning' : 'text-success'; ?>">
-                                                <?php echo number_format($co->available_days, 1); ?>
-                                            </span>
-                                            <span class="text-secondary">/ <?php echo number_format($co->consumed_days, 1); ?> / <?php echo number_format($co->allocated_days, 1); ?></span>
-                                            <?php if ($co->pending_days > 0): ?>
-                                                <div class="text-info style-italic" style="font-size:0.72rem;">(<?php echo $co->pending_days; ?>d pending)</div>
-                                            <?php endif; ?>
-                                        <?php else: ?>-<?php endif; ?>
-                                    </td>
+                                    <?php endforeach; ?>
 
                                     <!-- Total Available -->
                                     <td class="text-center">
@@ -271,10 +218,7 @@
                     <div class="mb-3">
                         <label for="leave_type_name" class="form-label text-secondary">Leave Type *</label>
                         <select name="leave_type_name" id="leave_type_name" class="form-select bg-dark text-white border-secondary" required>
-                            <option value="Casual Leave">Casual Leave (CL)</option>
-                            <option value="Sick Leave">Sick Leave (SL)</option>
-                            <option value="Earned Leave">Earned Leave (EL)</option>
-                            <option value="Comp-Off">Comp-Off (CO)</option>
+                            <?php foreach ($leave_types as $lt): ?><option value="<?php echo htmlspecialchars($lt); ?>"><?php echo htmlspecialchars($lt); ?></option><?php endforeach; ?>
                         </select>
                     </div>
                     <div class="mb-3">
@@ -292,7 +236,7 @@
                     </div>
                     <div class="mb-3">
                         <label for="remarks" class="form-label text-secondary">Mandatory Remarks / Reason *</label>
-                        <textarea name="remarks" id="remarks" rows="3" class="form-control bg-dark text-white border-secondary" placeholder="Explain why balance is being adjusted..." required></warning></textarea>
+                        <textarea name="remarks" id="remarks" rows="3" class="form-control bg-dark text-white border-secondary" placeholder="Explain why balance is being adjusted..." required></textarea>
                     </div>
                 </div>
                 <div class="modal-footer border-secondary">

@@ -2,6 +2,8 @@
 /**
  * Leave Model — Handles leaves logic, approvals, and holiday calendar.
  */
+require_once APPROOT . '/models/Roster.php';
+
 class Leave extends Model {
 
     public function getLeaveBalances(int $userId) {
@@ -226,7 +228,7 @@ class Leave extends Model {
      * Available days per leave type from the detailed ledger (the same numbers the dashboard shows),
      * shaped for LeaveService::checkLeaveBalance().
      */
-    public function getAvailableBalances(int $userId, int $year = 2026): object {
+    public function getAvailableBalances(int $userId, ?int $year = null): object {
         $map = ['Sick Leave' => 'sick_leave', 'Casual Leave' => 'casual_leave', 'Earned Leave' => 'earned_leave', 'Comp-Off' => 'comp_off'];
         $out = (object) ['sick_leave' => 0.0, 'casual_leave' => 0.0, 'earned_leave' => 0.0, 'comp_off' => 0.0];
         foreach ($this->getDetailedLeaveBalances($userId, $year) as $b) {
@@ -245,18 +247,42 @@ class Leave extends Model {
         return $this->resultSet() ?: [];
     }
 
-    /** Ensure user has detailed leave balance rows for given year */
-    public function ensureDetailedLeaveBalances(int $userId, int $year = 2026) {
-        $types = ['Casual Leave', 'Sick Leave', 'Earned Leave', 'Comp-Off'];
-        $quotas = ['Casual Leave' => 12.00, 'Sick Leave' => 10.00, 'Earned Leave' => 15.00, 'Comp-Off' => 6.00];
+    /** Leave year a request is charged to: the year it starts in. */
+    private function requestYear(int $requestId): int {
+        $this->query('SELECT YEAR(from_date) AS y FROM leave_requests WHERE leave_request_id = :rid');
+        $this->bind(':rid', $requestId);
+        $row = $this->single();
+        return $row && $row->y ? (int) $row->y : (int) date('Y');
+    }
 
-        foreach ($types as $t) {
-            $this->query('SELECT id FROM employee_leave_balances WHERE user_id = :uid AND leave_type_name = :type AND leave_year = :yr');
-            $this->bind(':uid', $userId);
-            $this->bind(':type', $t);
-            $this->bind(':yr', $year);
-            if (!$this->single()) {
-                $q = $quotas[$t] ?? 10.00;
+    /** Starting balance per active paid leave type, from the leave policy (built-in quotas before migration 0109). */
+    private function startingQuotas(int $userId, int $year): array {
+        if (!Roster::ready()) {
+            return ['Casual Leave' => 12.00, 'Sick Leave' => 10.00, 'Earned Leave' => 15.00, 'Comp-Off' => 6.00];
+        }
+        require_once APPROOT . '/models/LeavePolicy.php';
+        $policy = new LeavePolicy();
+        $employee = $policy->employee($userId);
+        $quotas = [];
+        foreach ($policy->types(true) as $t) {
+            if (!$t->is_paid) { continue; }
+            // Eligibility is judged at year end, so someone who qualifies during the year gets the allocation.
+            $upfront = $t->credit_mode === 'upfront' || ($t->credit_from && $t->credit_from > "{$year}-12-31" && $t->annual_entitlement > 0);
+            $quotas[$t->name] = $upfront && LeavePolicy::eligible($t, $employee, "{$year}-12-31") ? (float) $t->annual_entitlement : 0.0;
+        }
+        return $quotas;
+    }
+
+    /** Ensure user has detailed leave balance rows for given year */
+    public function ensureDetailedLeaveBalances(int $userId, ?int $year = null) {
+        $year = $year ?? (int) date('Y');
+        $this->query('SELECT leave_type_name FROM employee_leave_balances WHERE user_id = :uid AND leave_year = :yr');
+        $this->bind(':uid', $userId);
+        $this->bind(':yr', $year);
+        $existing = array_map(fn($r) => $r->leave_type_name, $this->resultSet() ?: []);
+
+        foreach ($this->startingQuotas($userId, $year) as $t => $q) {
+            if (!in_array($t, $existing, true)) {
                 $this->query('INSERT INTO employee_leave_balances (user_id, leave_type_name, leave_year, allocated_days) VALUES (:uid, :type, :yr, :q)');
                 $this->bind(':uid', $userId);
                 $this->bind(':type', $t);
@@ -264,6 +290,7 @@ class Leave extends Model {
                 $this->bind(':q', $q);
                 $this->execute();
 
+                if ($q <= 0) { continue; }
                 $this->query('INSERT INTO employee_leave_transactions (user_id, leave_type_name, transaction_type, days, remarks) VALUES (:uid, :type, \'Accrual\', :q, \'Annual policy quota initialization\')');
                 $this->bind(':uid', $userId);
                 $this->bind(':type', $t);
@@ -274,7 +301,8 @@ class Leave extends Model {
     }
 
     /** Fetch detailed leave balances for a specific user and year */
-    public function getDetailedLeaveBalances(int $userId, int $year = 2026): array {
+    public function getDetailedLeaveBalances(int $userId, ?int $year = null): array {
+        $year = $year ?? (int) date('Y');
         $this->ensureDetailedLeaveBalances($userId, $year);
         $this->query('SELECT *, (allocated_days + carried_forward_days - consumed_days - pending_days) AS available_days 
                       FROM employee_leave_balances 
@@ -287,10 +315,12 @@ class Leave extends Model {
 
     /** Record pending hold transaction on leave request submission */
     public function holdPendingLeave(int $userId, string $leaveType, float $days, int $requestId): bool {
-        $this->ensureDetailedLeaveBalances($userId, 2026);
+        $year = $this->requestYear($requestId);
+        $this->ensureDetailedLeaveBalances($userId, $year);
         $this->query('UPDATE employee_leave_balances 
                       SET pending_days = pending_days + :days 
-                      WHERE user_id = :uid AND leave_type_name = :type AND leave_year = 2026');
+                      WHERE user_id = :uid AND leave_type_name = :type AND leave_year = :yr');
+        $this->bind(':yr', $year);
         $this->bind(':days', $days);
         $this->bind(':uid', $userId);
         $this->bind(':type', $leaveType);
@@ -307,11 +337,14 @@ class Leave extends Model {
 
     /** Approve pending hold -> convert to Consumption */
     public function approveLeaveBalanceHold(int $userId, string $leaveType, float $days, int $requestId, int $approverId): bool {
+        $year = $this->requestYear($requestId);
         $this->query('UPDATE employee_leave_balances 
                       SET pending_days = GREATEST(0, pending_days - :days),
-                          consumed_days = consumed_days + :days 
-                      WHERE user_id = :uid AND leave_type_name = :type AND leave_year = 2026');
+                          consumed_days = consumed_days + :days2 
+                      WHERE user_id = :uid AND leave_type_name = :type AND leave_year = :yr');
+        $this->bind(':yr', $year);
         $this->bind(':days', $days);
+        $this->bind(':days2', $days);
         $this->bind(':uid', $userId);
         $this->bind(':type', $leaveType);
         $this->execute();
@@ -328,9 +361,11 @@ class Leave extends Model {
 
     /** Release pending hold on rejection or cancellation */
     public function releasePendingLeaveHold(int $userId, string $leaveType, float $days, int $requestId): bool {
+        $year = $this->requestYear($requestId);
         $this->query('UPDATE employee_leave_balances 
                       SET pending_days = GREATEST(0, pending_days - :days) 
-                      WHERE user_id = :uid AND leave_type_name = :type AND leave_year = 2026');
+                      WHERE user_id = :uid AND leave_type_name = :type AND leave_year = :yr');
+        $this->bind(':yr', $year);
         $this->bind(':days', $days);
         $this->bind(':uid', $userId);
         $this->bind(':type', $leaveType);
@@ -347,14 +382,19 @@ class Leave extends Model {
 
     /** Admin Manual Adjustment */
     public function adjustLeaveBalance(int $userId, string $leaveType, string $txType, float $days, int $adminUserId, string $remarks): bool {
-        $this->ensureDetailedLeaveBalances($userId, 2026);
+        $year = (int) date('Y');
+        $this->ensureDetailedLeaveBalances($userId, $year);
+        if ($txType === 'Encashment') {
+            $days = -abs($days); // encashing leave always reduces the balance
+        }
         
         if (in_array($txType, ['Accrual', 'Carry-Forward'], true)) {
             $col = ($txType === 'Carry-Forward') ? 'carried_forward_days' : 'allocated_days';
-            $this->query("UPDATE employee_leave_balances SET {$col} = {$col} + :days WHERE user_id = :uid AND leave_type_name = :type AND leave_year = 2026");
+            $this->query("UPDATE employee_leave_balances SET {$col} = {$col} + :days WHERE user_id = :uid AND leave_type_name = :type AND leave_year = :yr");
         } else {
-            $this->query("UPDATE employee_leave_balances SET allocated_days = GREATEST(0, allocated_days + :days) WHERE user_id = :uid AND leave_type_name = :type AND leave_year = 2026");
+            $this->query("UPDATE employee_leave_balances SET allocated_days = GREATEST(0, allocated_days + :days) WHERE user_id = :uid AND leave_type_name = :type AND leave_year = :yr");
         }
+        $this->bind(':yr', $year);
         $this->bind(':days', $days);
         $this->bind(':uid', $userId);
         $this->bind(':type', $leaveType);
@@ -385,7 +425,7 @@ class Leave extends Model {
 
     /** Fetch all detailed leave balances pivoted by user */
     public function getAllDetailedLeaveBalances(array $filters = []): array {
-        $year = (int)($filters['leave_year'] ?? 2026);
+        $year = (int)($filters['leave_year'] ?? date('Y'));
         
         // Ensure all active users have detailed leave balance records initialized
         try {
@@ -415,9 +455,13 @@ class Leave extends Model {
             
             $params = [':yr' => $year];
 
+            if (isset($filters['user_ids']) && is_array($filters['user_ids'])) {
+                $sql .= ' AND u.user_id IN (' . (implode(',', array_map('intval', $filters['user_ids'])) ?: '0') . ')';
+            }
+
             if (!empty($filters['search'])) {
-                $sql .= " AND (u.name LIKE :s OR u.email LIKE :s OR e.department LIKE :s OR e.employee_code LIKE :s)";
-                $params[':s'] = '%' . $filters['search'] . '%';
+                $sql .= " AND (u.name LIKE :s1 OR u.email LIKE :s2 OR e.department LIKE :s3 OR e.employee_code LIKE :s4)";
+                foreach ([':s1', ':s2', ':s3', ':s4'] as $k) { $params[$k] = '%' . $filters['search'] . '%'; }
             }
 
             if (!empty($filters['department'])) {

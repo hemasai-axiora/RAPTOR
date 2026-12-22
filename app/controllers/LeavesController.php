@@ -6,14 +6,27 @@
 if (!class_exists('LeaveService')) {
     require_once APPROOT . '/services/LeaveService.php';
 }
+require_once APPROOT . '/models/LeavePolicy.php';
+require_once APPROOT . '/services/AttendanceAccess.php';
 
 class LeavesController extends Controller {
     private $leaveModel;
     private $hrmsModel;
     private $notificationModel;
 
-    /** Leave types that have a balance in employee_leave_balances. */
+    /** Built-in leave types, used only until the leave policy tables exist (migration 0109). */
     private const LEAVE_TYPES = ['Casual Leave', 'Sick Leave', 'Earned Leave', 'Comp-Off'];
+
+    /** Active leave types an employee may apply for. */
+    private function leaveTypeNames(bool $withBalanceOnly = false): array {
+        $types = array_filter((new LeavePolicy())->types(true), fn($t) => !$withBalanceOnly || $t->is_paid);
+        return $types ? array_values(array_map(fn($t) => $t->name, $types)) : self::LEAVE_TYPES;
+    }
+
+    /** Who a viewer of the balances page may see: managers only their team. */
+    private function balanceScope(): ?array {
+        return $_SESSION['user_role'] === 'manager' ? PermissionService::getTeamUserIds((int) $_SESSION['user_id']) : null;
+    }
 
     public function __construct() {
         $this->requireAuth();
@@ -31,7 +44,7 @@ class LeavesController extends Controller {
             $this->leaveModel->ensureLeaveBalanceExists($userId);
 
             $balances = $this->leaveModel->getLeaveBalances($userId);
-            $detailedBalances = $this->leaveModel->getDetailedLeaveBalances($userId, 2026);
+            $detailedBalances = $this->leaveModel->getDetailedLeaveBalances($userId);
             $transactions = $this->leaveModel->getLeaveTransactions($userId, 20);
             $requests = $this->leaveModel->getLeaveRequests($userId);
             $holidays = $this->leaveModel->getHolidays();
@@ -43,7 +56,8 @@ class LeavesController extends Controller {
                 'detailed_balances' => $detailedBalances ?: [],
                 'transactions'      => $transactions ?: [],
                 'requests'          => $requests ?: [],
-                'holidays'          => $holidays ?: []
+                'holidays'          => $holidays ?: [],
+                'leave_types'       => $this->leaveTypeNames()
             ];
             $this->viewWithLayout('leaves/index', 'main', $data);
         } catch (Throwable $e) {
@@ -56,6 +70,7 @@ class LeavesController extends Controller {
                 'transactions'      => [],
                 'requests'          => [],
                 'holidays'          => [],
+                'leave_types'       => self::LEAVE_TYPES,
                 'error_msg'         => 'Leave details initialized with default state.'
             ];
             $this->viewWithLayout('leaves/index', 'main', $data);
@@ -115,14 +130,20 @@ class LeavesController extends Controller {
                 return;
             }
 
-            if (!in_array($leaveType, self::LEAVE_TYPES, true)) {
+            if ($halfDay && $fromDate !== $toDate) {
+                $_SESSION['leaves_error'] = 'A half day must start and end on the same date.';
+                $this->redirect('index.php?route=leaves/index');
+                return;
+            }
+
+            if (!in_array($leaveType, $this->leaveTypeNames(), true)) {
                 $_SESSION['leaves_error'] = 'Please choose a valid leave type.';
                 $this->redirect('index.php?route=leaves/index');
                 return;
             }
 
             // Duration in working days, excluding weekends and the company holiday calendar
-            $days = $this->businessDays($fromDate, $toDate, (bool)$halfDay);
+            $days = $this->businessDays($fromDate, $toDate, (bool)$halfDay, $userId);
             if ($days <= 0.0) {
                 $_SESSION['leaves_error'] = 'Selected date range contains zero working days (weekends or holidays).';
                 $this->redirect('index.php?route=leaves/index');
@@ -131,8 +152,18 @@ class LeavesController extends Controller {
 
             // Check against the detailed ledger (allocated + carried forward − consumed − pending),
             // i.e. the same balance the employee sees on their dashboard.
-            $balances = $this->leaveModel->getAvailableBalances($userId, 2026);
-            $balanceCheck = LeaveService::checkLeaveBalance($balances, $leaveType, $days);
+            $leaveYear = (int) substr($fromDate, 0, 4);
+            if (Roster::ready()) {
+                $available = 0.0;
+                foreach ($this->leaveModel->getDetailedLeaveBalances($userId, $leaveYear) as $b) {
+                    if ($b->leave_type_name === $leaveType) { $available = max(0.0, (float) $b->available_days); }
+                }
+                $policyError = (new LeavePolicy())->requestError($userId, $leaveType, $fromDate, $days, $available);
+                $balanceCheck = ['allowed' => $policyError === null, 'error' => $policyError];
+            } else {
+                $balances = $this->leaveModel->getAvailableBalances($userId, $leaveYear);
+                $balanceCheck = LeaveService::checkLeaveBalance($balances, $leaveType, $days);
+            }
 
             if (!$balanceCheck['allowed']) {
                 $_SESSION['leaves_error'] = $balanceCheck['error'] ?? "Insufficient leave balance for {$leaveType}.";
@@ -283,6 +314,13 @@ class LeavesController extends Controller {
                     $this->leaveModel->approveLeaveBalanceHold((int)$req->user_id, $req->leave_type, $days, $id, $userId);
                     
                     $this->leaveModel->updateLeaveRequestStatus($id, 'approved');
+                    if (Roster::ready()) {
+                        // A late or early day now covered by approved leave no longer counts towards deductions.
+                        $attendance = $this->model('AttendanceManagement');
+                        for ($m = substr($req->from_date, 0, 7); $m <= substr($req->to_date, 0, 7); $m = date('Y-m', strtotime($m . '-01 +1 month'))) {
+                            $attendance->recomputeMonth((int) $req->user_id, $m, $userId);
+                        }
+                    }
 
                     // Notify employee
                     $this->notificationModel->addNotification(
@@ -373,7 +411,12 @@ class LeavesController extends Controller {
      * Working days between two dates. The company `holidays` table is the source of truth;
      * the built-in statutory list is only used when that table is empty.
      */
-    private function businessDays(string $from, string $to, bool $halfDay): float {
+    private function businessDays(string $from, string $to, bool $halfDay, int $forUser = 0): float {
+        if ($forUser && Roster::ready() && $to >= $from) {
+            // The employee's own roster: week-offs, holidays and single-day changes.
+            $working = array_filter($this->model('Roster')->map([$forUser], $from, $to)->workingDays($forUser, $from, $to));
+            return $halfDay ? min(0.5, (float) count($working)) : (float) count($working);
+        }
         $companyHolidays = $this->leaveModel->getHolidayMap();
         return LeaveService::calculateBusinessDays($from, $to, $halfDay, $companyHolidays, empty($companyHolidays));
     }
@@ -388,7 +431,7 @@ class LeavesController extends Controller {
         if ($held !== null) {
             return $held;
         }
-        return $this->businessDays($req->from_date, $req->to_date, (bool)$req->half_day);
+        return $this->businessDays($req->from_date, $req->to_date, (bool)$req->half_day, (int) $req->user_id);
     }
 
     /**
@@ -443,11 +486,11 @@ class LeavesController extends Controller {
                 'search'      => trim($_GET['search'] ?? ''),
                 'department'  => trim($_GET['department'] ?? ''),
                 'leave_type'  => trim($_GET['leave_type'] ?? ''),
-                'leave_year'  => (int)($_GET['leave_year'] ?? 2026),
+                'leave_year'  => $this->yearFilter(),
                 'low_balance' => isset($_GET['low_balance']) ? 1 : 0
             ];
 
-            $pivotedBalances = $this->leaveModel->getAllDetailedLeaveBalances($filters);
+            $pivotedBalances = $this->leaveModel->getAllDetailedLeaveBalances($filters + ['user_ids' => $this->balanceScope()]);
 
             // Fetch users list for manual adjustment modal
             $db = Database::getInstance()->getConnection();
@@ -465,6 +508,7 @@ class LeavesController extends Controller {
                 'filters'          => $filters,
                 'all_users'        => $allUsers ?: [],
                 'departments'      => $departments ?: [],
+                'leave_types'      => $this->leaveTypeNames(true),
                 'success_msg'      => $_SESSION['leaves_success'] ?? '',
                 'error_msg'        => $_SESSION['leaves_error'] ?? ''
             ];
@@ -480,6 +524,7 @@ class LeavesController extends Controller {
                 'filters'          => [],
                 'all_users'        => [],
                 'departments'      => [],
+                'leave_types'      => self::LEAVE_TYPES,
                 'error_msg'        => 'Unable to load leave balances.'
             ];
             $this->viewWithLayout('leaves/balances', 'main', $data);
@@ -515,14 +560,46 @@ class LeavesController extends Controller {
             }
 
             $adminUserId = (int)$_SESSION['user_id'];
+            $error = $this->adjustmentError($userId, $leaveType, $txType, $days);
+            if ($error !== null) {
+                $_SESSION['leaves_error'] = $error;
+                $this->redirect('index.php?route=leaves/balances');
+                return;
+            }
             if ($this->leaveModel->adjustLeaveBalance($userId, $leaveType, $txType, $days, $adminUserId, $remarks)) {
                 $this->audit("Adjusted leave balance for User #{$userId}: {$txType} {$days} days of {$leaveType}", 'employee_leave_balances');
+                $this->notificationModel->addNotification($userId, 'Leave balance updated',
+                    "Your {$leaveType} balance was changed by " . ($txType === 'Encashment' ? -abs($days) : $days) . " day(s) ({$txType}). Reason: {$remarks}",
+                    'leave', 'index.php?route=leaves/index', 'info');
                 $_SESSION['leaves_success'] = 'Leave balance adjusted successfully.';
             } else {
                 $_SESSION['leaves_error'] = 'Failed to adjust leave balance.';
             }
         }
         $this->redirect('index.php?route=leaves/balances');
+    }
+
+    /** Leave year from the request, limited to the years the page offers. */
+    private function yearFilter(): int {
+        $year = (int) ($_GET['leave_year'] ?? date('Y'));
+        return $year >= 2025 && $year <= (int) date('Y') + 1 ? $year : (int) date('Y');
+    }
+
+    private function adjustmentError(int $userId, string $leaveType, string $txType, float $days): ?string {
+        if ($userId === (int) $_SESSION['user_id']) { return 'You cannot adjust your own leave balance.'; }
+        if (!in_array($leaveType, $this->leaveTypeNames(true), true)) { return 'Please choose a valid leave type.'; }
+        if (!in_array($txType, ['Manual Adjustment', 'Accrual', 'Carry-Forward', 'Encashment'], true)) { return 'Please choose a valid adjustment type.'; }
+        if (abs($days) > 366 || ($days < 0 && in_array($txType, ['Accrual', 'Carry-Forward'], true))) { return 'Enter a valid number of days.'; }
+        if ($txType === 'Encashment' && Roster::ready()) {
+            $type = (new LeavePolicy())->type($leaveType);
+            if (!$type || !$type->encashable) { return "{$leaveType} cannot be encashed."; }
+            foreach ($this->leaveModel->getDetailedLeaveBalances($userId) as $b) {
+                if ($b->leave_type_name === $leaveType && abs($days) > (float) $b->available_days) {
+                    return 'Only ' . (float) $b->available_days . " day(s) of {$leaveType} are available to encash.";
+                }
+            }
+        }
+        return null;
     }
 
     /** Export Leave Balances CSV */
@@ -537,36 +614,26 @@ class LeavesController extends Controller {
             'search'      => trim($_GET['search'] ?? ''),
             'department'  => trim($_GET['department'] ?? ''),
             'leave_type'  => trim($_GET['leave_type'] ?? ''),
-            'leave_year'  => (int)($_GET['leave_year'] ?? 2026),
+            'leave_year'  => $this->yearFilter(),
             'low_balance' => isset($_GET['low_balance']) ? 1 : 0
         ];
 
-        $balances = $this->leaveModel->getAllDetailedLeaveBalances($filters);
+        $balances = $this->leaveModel->getAllDetailedLeaveBalances($filters + ['user_ids' => $this->balanceScope()]);
+        $typeNames = $this->leaveTypeNames(true);
+        $safe = fn($v) => is_string($v) && preg_match('/^[=+\-@\t\r]/', $v) ? "'" . $v : $v;
 
         header('Content-Type: text/csv; charset=utf-8');
-        header('Content-Disposition: attachment; filename=employee_leave_balances_2026.csv');
+        header('Content-Disposition: attachment; filename=employee_leave_balances_' . $filters['leave_year'] . '.csv');
 
         $output = fopen('php://output', 'w');
-        fputcsv($output, ['Employee Code', 'Employee Name', 'Email', 'Department', 'Casual Leave (Avail/Alloc)', 'Sick Leave (Avail/Alloc)', 'Earned Leave (Avail/Alloc)', 'Comp-Off (Avail/Alloc)', 'Total Available Days', 'Leave Year']);
+        fputcsv($output, ['Employee Code', 'Employee Name', 'Email', 'Department', ...array_map(fn($t) => $t . ' (Avail/Alloc)', $typeNames), 'Total Available Days', 'Leave Year']);
 
         foreach ($balances as $b) {
-            $cl = $b->balances['Casual Leave'] ?? null;
-            $sl = $b->balances['Sick Leave'] ?? null;
-            $el = $b->balances['Earned Leave'] ?? null;
-            $co = $b->balances['Comp-Off'] ?? null;
-
-            fputcsv($output, [
-                $b->emp_code,
-                $b->employee_name,
-                $b->email,
-                $b->department,
-                $cl ? ($cl->available_days . '/' . $cl->allocated_days) : '0/0',
-                $sl ? ($sl->available_days . '/' . $sl->allocated_days) : '0/0',
-                $el ? ($el->available_days . '/' . $el->allocated_days) : '0/0',
-                $co ? ($co->available_days . '/' . $co->allocated_days) : '0/0',
-                $b->total_available,
-                $b->leave_year
-            ]);
+            $cells = array_map(function ($t) use ($b) {
+                $r = $b->balances[$t] ?? null;
+                return $r ? $r->available_days . '/' . $r->allocated_days : '0/0';
+            }, $typeNames);
+            fputcsv($output, array_map($safe, [$b->emp_code, $b->employee_name, $b->email, $b->department, ...$cells, $b->total_available, $b->leave_year]));
         }
 
         fclose($output);

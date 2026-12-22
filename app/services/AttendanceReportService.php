@@ -26,9 +26,11 @@ class AttendanceReportService {
      * @param array<int, object> $leaves      approved leave_requests (user_id, leave_type, from_date, to_date, half_day)
      * @param string[]           $holidays    Y-m-d dates
      * @param int[]              $weeklyOff   ISO weekday numbers (1=Mon … 7=Sun)
+     * @param array<int, array<string, bool>> $workingByUser user_id => date => working day (roster); overrides $holidays / $weeklyOff
+     * @param array<int, array{leave:float, lop:float}> $deductions late / early logout deductions per user
      * @return array<int, array> user_id => summary
      */
-    public static function summarize(array $users, array $attendance, array $leaves, array $holidays, array $weeklyOff, string $from, string $to, ?string $today = null): array {
+    public static function summarize(array $users, array $attendance, array $leaves, array $holidays, array $weeklyOff, string $from, string $to, ?string $today = null, array $workingByUser = [], array $deductions = []): array {
         $today = $today ?? date('Y-m-d');
         $holidaySet = array_flip($holidays);
         $offSet = array_flip(array_map('intval', $weeklyOff));
@@ -46,7 +48,7 @@ class AttendanceReportService {
 
         $leaveByUserDay = [];
         foreach ($leaves as $l) {
-            $unpaid = in_array(strtolower(trim((string) $l->leave_type)), self::UNPAID_LEAVE_TYPES, true);
+            $unpaid = isset($l->is_paid) ? !(int) $l->is_paid : in_array(strtolower(trim((string) $l->leave_type)), self::UNPAID_LEAVE_TYPES, true);
             $isHalf = !empty($l->half_day) && $l->from_date === $l->to_date;
             for ($ts = max(strtotime($l->from_date), strtotime($from)); $ts <= min(strtotime($l->to_date), strtotime($to)); $ts = strtotime('+1 day', $ts)) {
                 $leaveByUserDay[(int) $l->user_id][date('Y-m-d', $ts)] = [
@@ -70,7 +72,8 @@ class AttendanceReportService {
                 'working_days' => 0, 'present_days' => 0.0, 'wfh_days' => 0, 'half_days' => 0,
                 'absent_days' => 0, 'paid_leave_days' => 0.0, 'unpaid_leave_days' => 0.0, 'lop_days' => 0.0,
                 'unmarked_days' => 0, 'upcoming_days' => 0, 'late_count' => 0, 'early_logout_count' => 0,
-                'missed_logout_count' => 0, 'worked_minutes' => 0, 'leave_by_type' => [],
+                'missed_logout_count' => 0, 'worked_minutes' => 0, 'overtime_minutes' => 0,
+                'deduction_leave_days' => 0.0, 'deduction_lop_days' => 0.0, 'leave_by_type' => [],
                 'avg_login' => null, 'avg_logout' => null, 'attendance_percent' => 0.0,
             ];
             $loginSecs = [];
@@ -82,12 +85,17 @@ class AttendanceReportService {
                 }
                 $a = $attByUserDay[$uid][$d] ?? null;
                 $lv = $leaveByUserDay[$uid][$d] ?? null;
+                $isWorking = $workingByUser[$uid][$d] ?? $isWorking;
+                // A status HR set by hand counts even on a week off or holiday.
+                $manual = $a && !empty($a->is_manual);
+                if ($manual) { $isWorking = true; }
 
                 // Login/logout stats count on any day the person actually logged in (incl. weekends).
                 if ($a && !empty($a->login_at)) {
                     $s['worked_minutes'] += (int) ($a->worked_minutes ?? 0);
-                    if (!empty($a->is_late)) { $s['late_count']++; }
-                    if (!empty($a->is_early_logout)) { $s['early_logout_count']++; }
+                    if (($a->ot_status ?? 'none') === 'approved') { $s['overtime_minutes'] += (int) ($a->overtime_minutes ?? 0); }
+                    if (!empty($a->is_late) && empty($a->late_waived)) { $s['late_count']++; }
+                    if (!empty($a->is_early_logout) && empty($a->early_waived)) { $s['early_logout_count']++; }
                     $loginSecs[] = self::secondsOfDay((string) $a->login_at);
                     if (!empty($a->logout_at)) {
                         $logoutSecs[] = self::secondsOfDay((string) $a->logout_at);
@@ -106,7 +114,7 @@ class AttendanceReportService {
                 $s['working_days']++;
 
                 $status = $a ? strtolower((string) $a->status) : null;
-                if ($status === 'present' || $status === 'wfh') {
+                if (in_array($status, ['present', 'wfh', 'on_duty'], true)) {
                     $s['present_days'] += 1;
                     if ($status === 'wfh') { $s['wfh_days']++; }
                 } elseif ($status === 'half_day') {
@@ -118,7 +126,16 @@ class AttendanceReportService {
                     } else {
                         $s['lop_days'] += 0.5;
                     }
-                } elseif ($status === 'absent' && !$lv) {
+                } elseif ($status === 'lop') {
+                    $s['lop_days'] += 1;
+                } elseif ($manual && $status === 'leave') {
+                    // Set by HR: wins over any leave request for the day.
+                    $type = !empty($a->leave_type) ? $a->leave_type : 'Leave';
+                    $s['paid_leave_days'] += 1;
+                    $s['leave_by_type'][$type] = ($s['leave_by_type'][$type] ?? 0) + 1;
+                } elseif ($status === 'holiday' || $status === 'week_off') {
+                    $s['working_days']--; // day off recorded on the attendance row
+                } elseif ($status === 'absent' && ($manual || !$lv)) {
                     $s['absent_days']++;
                     $s['lop_days'] += 1;
                 } elseif ($lv) {
@@ -138,13 +155,14 @@ class AttendanceReportService {
                 } elseif ($status === 'leave') {
                     $s['paid_leave_days'] += 1;
                     $s['leave_by_type']['Leave'] = ($s['leave_by_type']['Leave'] ?? 0) + 1;
-                } elseif ($status === 'holiday') {
-                    $s['working_days']--; // company-declared day off recorded on the attendance row
                 } else {
                     $s['unmarked_days']++;
                 }
             }
 
+            $s['deduction_leave_days'] = (float) ($deductions[$uid]['leave'] ?? 0);
+            $s['deduction_lop_days'] = (float) ($deductions[$uid]['lop'] ?? 0);
+            $s['lop_days'] += $s['deduction_lop_days'];
             $s['avg_login'] = self::avgTime($loginSecs);
             $s['avg_logout'] = self::avgTime($logoutSecs);
             $s['attendance_percent'] = $s['working_days'] > 0
@@ -163,7 +181,7 @@ class AttendanceReportService {
         $teams = [];
         $sumKeys = ['working_days', 'present_days', 'wfh_days', 'half_days', 'absent_days', 'paid_leave_days',
                     'unpaid_leave_days', 'lop_days', 'unmarked_days', 'late_count', 'early_logout_count',
-                    'missed_logout_count', 'worked_minutes'];
+                    'missed_logout_count', 'worked_minutes', 'overtime_minutes'];
         foreach ($summaries as $s) {
             $name = $s['team_name'] !== '' ? $s['team_name'] : 'No Team';
             if (!isset($teams[$name])) {
