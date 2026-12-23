@@ -194,6 +194,14 @@
 
 
     <div id="users-table-container">
+        <style>
+            #users-table { width: 100%; table-layout: auto; font-size: 0.82rem; }
+            #users-table th { font-size: 0.72rem; white-space: nowrap; padding: 0.55rem 0.45rem !important; }
+            #users-table td { padding: 0.5rem 0.45rem !important; }
+            #users-table .col-email { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            #users-table .col-actions { white-space: nowrap; width: 1%; }
+            #users-table .col-actions .btn { padding: 0.22rem 0.45rem; font-size: 0.76rem; }
+        </style>
         <div class="table-responsive">
 
             <table class="table table-dark table-hover align-middle border-secondary" id="users-table">
@@ -270,7 +278,7 @@
 
                         </td>
 
-                        <td><?php echo htmlspecialchars($user->email); ?></td>
+                        <td class="col-email" title="<?php echo htmlspecialchars($user->email); ?>"><?php echo htmlspecialchars($user->email); ?></td>
 
                         <td>
 
@@ -311,9 +319,9 @@
 
                         <td><?php echo !empty($user->date_of_joining) ? date('Y-m-d', strtotime($user->date_of_joining)) : date('Y-m-d', strtotime($user->created_at)); ?></td>
 
-                        <td class="text-end">
+                        <td class="text-end col-actions">
 
-                            <div class="d-inline-flex gap-2">
+                            <div class="d-inline-flex gap-1">
 
 
 
