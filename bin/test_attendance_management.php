@@ -96,9 +96,34 @@ am_eq(substr($pdf, (int) $m[1], 4), 'xref', 'PDF cross-reference offset is right
 am_eq(str_starts_with(AttendanceExcelService::buildTable('T', ['A'], [['P']], [5], ['P' => 9]), 'PK'), true, 'Excel package');
 
 // Every new state-changing action checks a permission
-foreach (['Roster' => ['saveShift', 'assign', 'weekOff', 'setDay', 'saveHoliday', 'deleteHoliday'], 'Attendance' => ['correct', 'decideOvertime', 'policy'], 'Regularization' => ['decide']] as $c => $methods) {
+foreach (['Roster' => ['saveShift', 'assign', 'weekOff', 'setDay', 'saveHoliday', 'deleteHoliday', 'copyPreviousMonth'], 'Attendance' => ['correct', 'decideOvertime', 'policy', 'exportCalendarTemplate'], 'Regularization' => ['decide']] as $c => $methods) {
     $src = file_get_contents(APPROOT . "/controllers/{$c}Controller.php");
     foreach ($methods as $fn) { am_eq((bool) preg_match("/function {$fn}\(.*?\n    }/s", $src, $m) && str_contains($m[0], 'requireAccess('), true, "{$c}::{$fn} checks access"); }
 }
+
+// Bulk upload access & strict system-option validation + XLSX round-trip parsing
+$attSrc = file_get_contents(APPROOT . '/controllers/AttendanceController.php');
+am_eq(str_contains($attSrc, 'bulkUploadCalendar') && str_contains($attSrc, "AttendanceAccess::can('attendance_muster.correct')"), true, 'Attendance::bulkUploadCalendar checks access');
+am_eq(str_contains($attSrc, '$ownOnly = ($scope === [] || $scope === [$me]);'), true, 'Calendar scopes employee ownOnly vs manager team');
+
+require_once APPROOT . '/core/Controller.php';
+require_once APPROOT . '/controllers/AttendanceController.php';
+$xlsxBytes = AttendanceExcelService::buildTable('Test', ['Emp ID', 'Employee Name', 'Date (YYYY-MM-DD)', 'Status Code', 'Shift Name'], [['EMP01', 'Alice', '2026-12-22', 'P', 'General']], [12, 20, 14, 12, 16]);
+$tmpXlsx = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'raptor_test_cal_' . getmypid() . '.xlsx';
+file_put_contents($tmpXlsx, $xlsxBytes);
+$refParse = new ReflectionMethod(AttendanceController::class, 'parseXlsxRows');
+$refParse->setAccessible(true);
+$refCtrl = (new ReflectionClass(AttendanceController::class))->newInstanceWithoutConstructor();
+$parsed = $refParse->invoke($refCtrl, $tmpXlsx);
+@unlink($tmpXlsx);
+am_eq(is_array($parsed) && count($parsed) >= 3 && ($parsed[2][0] ?? '') === 'EMP01' && ($parsed[2][3] ?? '') === 'P', true, 'XLSX bulk upload parser reads generated template');
+
+// UI removals & Calendar additions
+am_eq(!str_contains(file_get_contents(APPROOT . '/views/attendance/policy.php'), 'When deductions apply'), true, 'Policy UI hides When deductions apply');
+am_eq(!str_contains(file_get_contents(APPROOT . '/views/attendance/_hr_tabs.php'), 'Attendance Approvals'), true, 'HR tabs hide Attendance Approvals');
+am_eq(!str_contains(file_get_contents(APPROOT . '/views/roster/index.php'), "'weekoffs' => 'Week-offs'"), true, 'Roster tabs hide Change week-offs');
+$calSrc = file_get_contents(APPROOT . '/views/attendance/calendar.php');
+am_eq(str_contains($calSrc, 'Take from Previous Month Roster') && str_contains($calSrc, 'Bulk Upload (Excel)') && str_contains($calSrc, 'Allowed System Options Only'), true, 'Calendar view includes roster copy and strict bulk upload');
+
 echo "  SUMMARY: {$passed} PASSED, {$failed} FAILED\n";
 exit($failed ? 1 : 0);
