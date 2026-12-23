@@ -787,17 +787,45 @@ class AttendanceController extends Controller {
         return $rows;
     }
 
+    private function readZipEntry(string $path, string $target): ?string {
+        if (class_exists('ZipArchive')) {
+            $zip = new ZipArchive();
+            if ($zip->open($path) !== true) { return null; }
+            $data = $zip->getFromName($target);
+            $zip->close();
+            return $data === false ? null : $data;
+        }
+        $bin = @file_get_contents($path);
+        if ($bin === false) { return null; }
+        $eocd = strrpos($bin, "\x50\x4b\x05\x06");
+        if ($eocd === false) { return null; }
+        $cdOffset = unpack('V', substr($bin, $eocd + 16, 4))[1];
+        $cdEntries = unpack('v', substr($bin, $eocd + 10, 2))[1];
+        $pos = $cdOffset;
+        for ($i = 0; $i < $cdEntries; $i++) {
+            if (substr($bin, $pos, 4) !== "\x50\x4b\x01\x02") { break; }
+            $hdr = unpack('vmethod/vmtime/vmdate/Vcrc/Vcsize/Vusize/vnlen/vxlen/vclen/vdisk/vint/Vext/Vloff', substr($bin, $pos + 10, 36));
+            $name = substr($bin, $pos + 46, $hdr['nlen']);
+            $pos += 46 + $hdr['nlen'] + $hdr['xlen'] + $hdr['clen'];
+            if ($name !== $target) { continue; }
+            $lp = $hdr['loff'];
+            $lh = unpack('vnlen/vxlen', substr($bin, $lp + 26, 4));
+            $raw = substr($bin, $lp + 30 + $lh['nlen'] + $lh['xlen'], $hdr['csize']);
+            if ($hdr['method'] === 0) { return $raw; }
+            if ($hdr['method'] === 8) { $out = @gzinflate($raw); return $out === false ? null : $out; }
+            return null;
+        }
+        return null;
+    }
+
     private function parseXlsxRows(string $path): ?array {
-        $zip = new ZipArchive();
-        if ($zip->open($path) !== true) { return null; }
+        $sheetXml = $this->readZipEntry($path, 'xl/worksheets/sheet1.xml');
+        if ($sheetXml === null || !($xml = @simplexml_load_string($sheetXml))) { return null; }
         $shared = [];
-        if (($ssXml = $zip->getFromName('xl/sharedStrings.xml')) !== false) {
+        if (($ssXml = $this->readZipEntry($path, 'xl/sharedStrings.xml')) !== null) {
             $sx = @simplexml_load_string($ssXml);
             if ($sx) { foreach ($sx->si as $si) { $shared[] = (string) ($si->t ?? ''); } }
         }
-        $sheetXml = $zip->getFromName('xl/worksheets/sheet1.xml');
-        $zip->close();
-        if ($sheetXml === false || !($xml = @simplexml_load_string($sheetXml))) { return null; }
         $rows = [];
         foreach ($xml->sheetData->row as $row) {
             $r = [];
