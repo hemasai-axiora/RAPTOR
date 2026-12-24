@@ -273,8 +273,8 @@ if ($base) {
     [$s] = $http('emp', "regularization/decide/{$id}", ['decision' => 'approve']); ok($s, 403, 'employee cannot approve their own request');
     $http('manager', "regularization/decide/{$id}", ['decision' => 'approve']);
     ok($val('SELECT status FROM attendance_requests WHERE request_id = ?', [$id]), 'manager_approved', 'manager approval goes to HR, never final');
-    $http('emp', 'leaves/apply', ['leave_type' => 'Casual Leave', 'from_date' => '2027-01-05', 'to_date' => '2027-01-06', 'reason' => 'Family']);
-    ok((float) $val("SELECT pending_days FROM employee_leave_balances WHERE user_id = ? AND leave_type_name = 'Casual Leave' AND leave_year = 2027", [$emp]), 2.0, 'January leave is held against 2027, not 2026');
+    $http('emp', 'leaves/apply', ['leave_type' => 'Paid Leave', 'from_date' => '2027-01-05', 'to_date' => '2027-01-06', 'reason' => 'Family', 'is_emergency' => 1]); // Casual Leave ends with 2026
+    ok((float) $val("SELECT pending_days FROM employee_leave_balances WHERE user_id = ? AND leave_type_name = 'Paid Leave' AND leave_year = 2027", [$emp]), 2.0, 'January leave is held against 2027, not 2026');
     array_map('unlink', $jars);
 }
 echo "\n  SUMMARY: {$passed} PASSED, {$failed} FAILED\n";

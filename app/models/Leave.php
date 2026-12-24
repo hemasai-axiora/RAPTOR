@@ -102,8 +102,9 @@ class Leave extends Model {
             // fallback
         }
 
-        $this->query('INSERT INTO leave_requests (user_id, leave_type, from_date, to_date, half_day, reason, supporting_document, status)
-                      VALUES (:uid, :type, :from, :to, :hd, :reason, :doc, :status)');
+        $emergency = !empty($data['is_emergency']); // only ever set once migration 0110 has added the column
+        $this->query('INSERT INTO leave_requests (user_id, leave_type, from_date, to_date, half_day, reason, supporting_document, status' . ($emergency ? ', is_emergency' : '') . ')
+                      VALUES (:uid, :type, :from, :to, :hd, :reason, :doc, :status' . ($emergency ? ', 1' : '') . ')');
         $this->bind(':uid', $data['user_id']);
         $this->bind(':type', $data['leave_type']);
         $this->bind(':from', $data['from_date']);
@@ -171,12 +172,20 @@ class Leave extends Model {
         return true;
     }
 
-    public function getHolidays(): array {
+    /** Years worth showing to employees: this one, and next year's once December starts. @return int[] */
+    public static function holidayYears(?string $today = null): array {
+        $today = $today ?? date('Y-m-d');
+        $year = (int) substr($today, 0, 4);
+        return substr($today, 5, 2) === '12' ? [$year, $year + 1] : [$year];
+    }
+
+    /** Fixed company holidays. @param int[]|null $years null = every year */
+    public function getHolidays(?array $years = null): array {
         try {
             $this->query('SELECT * FROM holidays ORDER BY holiday_date ASC');
             $res = $this->resultSet() ?: [];
             if (!empty($res)) {
-                return $res;
+                return $years === null ? $res : array_values(array_filter($res, fn($h) => in_array((int) substr($h->holiday_date, 0, 4), $years, true)));
             }
         } catch (\Throwable $e) {}
 
@@ -255,20 +264,25 @@ class Leave extends Model {
         return $row && $row->y ? (int) $row->y : (int) date('Y');
     }
 
-    /** Starting balance per active paid leave type, from the leave policy (built-in quotas before migration 0109). */
+    /**
+     * Starting balance per active paid leave type, from the leave policy (built-in quotas before migration 0109).
+     * @return array<string, array{days: float, months: ?int, type: ?object}> months is set when dated policy rules apply
+     */
     private function startingQuotas(int $userId, int $year): array {
         if (!Roster::ready()) {
-            return ['Casual Leave' => 12.00, 'Sick Leave' => 10.00, 'Earned Leave' => 15.00, 'Comp-Off' => 6.00];
+            return array_map(fn($d) => ['days' => $d, 'months' => null, 'type' => null], ['Casual Leave' => 12.00, 'Sick Leave' => 10.00, 'Earned Leave' => 15.00, 'Comp-Off' => 6.00]);
         }
         require_once APPROOT . '/models/LeavePolicy.php';
         $policy = new LeavePolicy();
         $employee = $policy->employee($userId);
         $quotas = [];
         foreach ($policy->types(true) as $t) {
-            if (!$t->is_paid) { continue; }
+            if (!$t->is_paid || (!LeavePolicy::availableOn($t, "{$year}-01-01") && !LeavePolicy::availableOn($t, "{$year}-12-31"))) { continue; }
             // Eligibility is judged at year end, so someone who qualifies during the year gets the allocation.
             $upfront = $t->credit_mode === 'upfront' || ($t->credit_from && $t->credit_from > "{$year}-12-31" && $t->annual_entitlement > 0);
-            $quotas[$t->name] = $upfront && LeavePolicy::eligible($t, $employee, "{$year}-12-31") ? (float) $t->annual_entitlement : 0.0;
+            $months = LeavePolicy::quotaMonths($t, $employee, $year);
+            $quotas[$t->name] = ['days' => $upfront ? LeavePolicy::quota($t, $months, $year) : 0.0, 'type' => $t,
+                'months' => $upfront && LeavePolicy::governs($t, "{$year}-12-31") ? $months : null];
         }
         return $quotas;
     }
@@ -276,28 +290,55 @@ class Leave extends Model {
     /** Ensure user has detailed leave balance rows for given year */
     public function ensureDetailedLeaveBalances(int $userId, ?int $year = null) {
         $year = $year ?? (int) date('Y');
-        $this->query('SELECT leave_type_name FROM employee_leave_balances WHERE user_id = :uid AND leave_year = :yr');
+        $this->query('SELECT * FROM employee_leave_balances WHERE user_id = :uid AND leave_year = :yr');
         $this->bind(':uid', $userId);
         $this->bind(':yr', $year);
-        $existing = array_map(fn($r) => $r->leave_type_name, $this->resultSet() ?: []);
+        $existing = [];
+        foreach ($this->resultSet() ?: [] as $r) { $existing[$r->leave_type_name] = $r; }
 
-        foreach ($this->startingQuotas($userId, $year) as $t => $q) {
-            if (!in_array($t, $existing, true)) {
-                $this->query('INSERT INTO employee_leave_balances (user_id, leave_type_name, leave_year, allocated_days) VALUES (:uid, :type, :yr, :q)');
+        foreach ($this->startingQuotas($userId, $year) as $t => ['days' => $q, 'months' => $months, 'type' => $type]) {
+            if (isset($existing[$t])) {
+                $was = $existing[$t]->service_months ?? null;
+                if ($months !== null && $was !== null && (int) $was !== $months && $year >= (int) date('Y')) {
+                    $this->resizeAllocation($userId, $type, $year, (int) $was, $months);
+                }
+                continue;
+            }
+            $this->query('INSERT INTO employee_leave_balances (user_id, leave_type_name, leave_year, allocated_days) VALUES (:uid, :type, :yr, :q)');
+            $this->bind(':uid', $userId);
+            $this->bind(':type', $t);
+            $this->bind(':yr', $year);
+            $this->bind(':q', $q);
+            $this->execute();
+            if ($months !== null) {
+                $this->query('UPDATE employee_leave_balances SET service_months = :m WHERE user_id = :uid AND leave_type_name = :type AND leave_year = :yr');
+                $this->bind(':m', $months);
                 $this->bind(':uid', $userId);
                 $this->bind(':type', $t);
                 $this->bind(':yr', $year);
-                $this->bind(':q', $q);
-                $this->execute();
-
-                if ($q <= 0) { continue; }
-                $this->query('INSERT INTO employee_leave_transactions (user_id, leave_type_name, transaction_type, days, remarks) VALUES (:uid, :type, \'Accrual\', :q, \'Annual policy quota initialization\')');
-                $this->bind(':uid', $userId);
-                $this->bind(':type', $t);
-                $this->bind(':q', $q);
                 $this->execute();
             }
+
+            if ($q <= 0) { continue; }
+            $this->query('INSERT INTO employee_leave_transactions (user_id, leave_type_name, transaction_type, days, remarks) VALUES (:uid, :type, \'Accrual\', :q, \'Annual policy quota initialization\')');
+            $this->bind(':uid', $userId);
+            $this->bind(':type', $t);
+            $this->bind(':q', $q);
+            $this->execute();
         }
+    }
+
+    /** The joining date or employment type changed after the leave was given: settle the difference once. */
+    private function resizeAllocation(int $userId, object $type, int $year, int $was, int $months): void {
+        $diff = LeavePolicy::quota($type, $months, $year) - LeavePolicy::quota($type, $was, $year);
+        $this->query('UPDATE employee_leave_balances SET allocated_days = GREATEST(0, allocated_days + :diff), service_months = :new
+                      WHERE user_id = :uid AND leave_type_name = :type AND leave_year = :yr AND service_months = :was');
+        foreach ([':diff' => $diff, ':new' => $months, ':uid' => $userId, ':type' => $type->name, ':yr' => $year, ':was' => $was] as $k => $v) { $this->bind($k, $v); }
+        $this->execute();
+        if ($this->rowCount() === 0 || $diff == 0.0) { return; }
+        $this->query("INSERT INTO employee_leave_transactions (user_id, leave_type_name, transaction_type, days, remarks) VALUES (:uid, :type, 'Manual Adjustment', :days, :rem)");
+        foreach ([':uid' => $userId, ':type' => $type->name, ':days' => $diff, ':rem' => "Recalculated for {$months} month(s) of service in {$year}"] as $k => $v) { $this->bind($k, $v); }
+        $this->execute();
     }
 
     /** Fetch detailed leave balances for a specific user and year */

@@ -68,7 +68,7 @@
                             ?>
                             <div class="p-3 rounded d-flex justify-content-between align-items-center" style="<?php echo $badgeStyle; ?> border-radius: 12px !important;">
                                 <div>
-                                    <h6 class="fw-bold mb-0 small" style="color: inherit;"><?php echo htmlspecialchars($h->holiday_name); ?></h6>
+                                    <h6 class="fw-bold mb-0 small" style="color: inherit;"><?php echo htmlspecialchars($h->holiday_name); ?><?php echo !empty($h->is_tentative) ? ' *' : ''; ?></h6>
                                     <small style="opacity: 0.85;"><?php echo date('l', strtotime($h->holiday_date)); ?></small>
                                 </div>
                                 <span class="fw-bold small" style="color: inherit;"><?php echo date('M d, Y', strtotime($h->holiday_date)); ?></span>
@@ -76,6 +76,15 @@
                         <?php endforeach; ?>
                     <?php endif; ?>
                 </div>
+                <?php if (!empty($data['optional_holidays'])): ?>
+                <h5 class="fw-bold text-white mt-4 mb-3"><i class="fa-solid fa-star text-warning me-2"></i>Optional Holidays</h5>
+                <ul class="list-unstyled small mb-0">
+                    <?php foreach ($data['optional_holidays'] as $d => $o): ?>
+                        <li class="d-flex justify-content-between gap-2 text-secondary py-1"><span><?php echo htmlspecialchars($o->holiday_name) . ($o->is_tentative ? ' *' : ''); ?></span><span class="text-nowrap"><?php echo date('D, M d, Y', strtotime($d)); ?></span></li>
+                    <?php endforeach; ?>
+                </ul>
+                <?php endif; ?>
+                <p class="small text-secondary mt-3 mb-0">* Depends on the sighting of the moon and may change.</p>
             </div>
         </div>
     </div>

@@ -192,6 +192,20 @@ class EmployeeConversionService {
 
             $newEmployeeId = (int)$db->lastInsertId();
 
+            // The probation agreed in the offer decides when sick and paid leave become available.
+            if (isset($offer['probation_period_months']) && !empty($joiningDate)) {
+                try {
+                    require_once dirname(__DIR__, 2) . '/models/LeavePolicy.php';
+                    $months = (int)$offer['probation_period_months'];
+                    $ends = $months > 0
+                        ? LeavePolicy::probationEnd((object)['joined' => $joiningDate], $months)
+                        : date('Y-m-d', strtotime($joiningDate . ' -1 day'));
+                    $db->prepare('UPDATE employees SET probation_end_date = :ends WHERE employee_id = :id')->execute([':ends' => $ends, ':id' => $newEmployeeId]);
+                } catch (Throwable $e) {
+                    error_log('Probation date not stored: ' . $e->getMessage()); // column arrives with migration 0110
+                }
+            }
+
             // 4. Update recruitment_applications: set converted_employee_id and current_stage = 'hired'
             $stmtAppUp = $db->prepare("
                 UPDATE recruitment_applications 

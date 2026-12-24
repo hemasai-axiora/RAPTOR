@@ -42,7 +42,8 @@ $suites = [
     'HRMS: Projects & Hourly Check-ins'  => 'bin/test_task_checkins.php',
     'Work Board: Kanban Rules'           => 'bin/test_task_board.php',
     'HRMS: Attendance Report & LOP'      => 'bin/test_attendance_report.php',
-    'HRMS: Shifts, Deductions & Leave Policy' => 'bin/test_attendance_management.php'
+    'HRMS: Shifts, Deductions & Leave Policy' => 'bin/test_attendance_management.php',
+    'HRMS: Holiday & Leave Policy 2027'  => 'bin/test_leave_policy_2027.php'
 ];
 
 echo "====================================================================\n";

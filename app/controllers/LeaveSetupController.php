@@ -21,10 +21,32 @@ class LeaveSetupController extends Controller {
         $tx = (string) ($_GET['tx'] ?? '');
         $this->viewWithLayout('leaves/setup', 'main', [
             'title' => 'Leave Setup | Raptor CRM', 'active_tab' => 'leave_setup',
-            'tab' => in_array($_GET['tab'] ?? '', ['credit', 'history'], true) ? $_GET['tab'] : 'types',
+            'tab' => in_array($_GET['tab'] ?? '', ['credit', 'history', 'probation'], true) ? $_GET['tab'] : 'types',
             'types' => $this->policy->types(), 'options' => $this->model('AttendanceManagement')->filterOptions(null),
             'transactions' => $this->policy->transactions(null, $userId, $tx ?: null), 'user_id' => $userId, 'tx' => $tx,
+            'rules_ready' => LeavePolicy::rulesReady(),
+            'probation' => ($_GET['tab'] ?? '') === 'probation' && LeavePolicy::rulesReady() ? $this->policy->probationList() : [],
+            'probation_months' => $this->policy->probationMonths(),
         ]);
+    }
+
+    /** One employee's probation end date, or the default length for everyone without one. */
+    public function saveProbation() {
+        $this->requirePost('index.php?route=leave_setup/index&tab=probation');
+        if (!LeavePolicy::rulesReady()) { $this->redirect('index.php?route=leave_setup/index'); return; }
+        $userId = (int) ($_POST['user_id'] ?? 0);
+        if ($userId) {
+            if (!AttendanceAccess::canActOn('leave_setup.manage', $userId)) { $this->denyAccess(); }
+            $date = trim((string) ($_POST['probation_end_date'] ?? ''));
+            $error = $this->policy->saveProbation($userId, $date);
+            if ($error === null) { $this->audit('Set probation end for user #' . $userId . ' to ' . ($date ?: 'default'), 'employees', $userId); }
+        } else {
+            $months = filter_var($_POST['probation_months'] ?? '', FILTER_VALIDATE_INT);
+            $error = $this->policy->saveProbationMonths($months === false ? -1 : $months);
+            if ($error === null) { $this->audit("Set default probation to {$months} month(s)", 'settings'); }
+        }
+        $this->flash($error, 'Probation saved.');
+        $this->redirect('index.php?route=leave_setup/index&tab=probation');
     }
 
     public function saveType() {
