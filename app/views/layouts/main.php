@@ -1336,6 +1336,25 @@
         $role = $_SESSION['user_role'] ?? $_SESSION['role_name'] ?? '';
         $isEmployee = class_exists('Policy') ? Policy::isEmployee() : ($role === 'employee');
         $salesRoles = ['admin', 'manager', 'team_leader', 'employee', 'sales_person', 'hr', 'finance', 'analyst'];
+        $userTeamName = '';
+        $userDeptName = '';
+        if (!empty($_SESSION['user_id']) && class_exists('Database')) {
+            try {
+                $stTeam = Database::getInstance()->getConnection()->prepare(
+                    'SELECT COALESCE(t.name, "") AS team_name, COALESCE(e.department, "") AS department
+                     FROM employees e LEFT JOIN teams t ON t.team_id = e.team_id
+                     WHERE e.user_id = ? LIMIT 1'
+                );
+                $stTeam->execute([(int) $_SESSION['user_id']]);
+                if ($tmRow = $stTeam->fetch(PDO::FETCH_OBJ)) {
+                    $userTeamName = strtolower(trim((string) $tmRow->team_name));
+                    $userDeptName = strtolower(trim((string) $tmRow->department));
+                }
+            } catch (\Throwable $e) {}
+        }
+        $isTopMgmt = in_array($role, ['admin', 'ceo', 'employer'], true);
+        $isItTeam = !$isTopMgmt && (str_contains($userTeamName, 'it team') || str_contains($userDeptName, 'it operations') || $userTeamName === 'it');
+        $isMarketingTeam = $isTopMgmt || str_contains($userTeamName, 'marketing') || str_contains($userDeptName, 'marketing') || in_array($role, ['sales_person', 'analyst'], true);
     ?>
     <div id="wrapper">
         <!-- Sidebar Navigation -->
@@ -1353,6 +1372,7 @@
             
             <ul class="sidebar-menu">
                 <!-- 1. Dashboard Accordion Group -->
+                <?php if (!$isItTeam): ?>
                 <li class="menu-section" data-section="dashboard">
                     <div class="menu-section-header" title="Dashboard">
                         <i class="fa-solid fa-chart-line section-icon"></i>
@@ -1395,6 +1415,7 @@
                         <?php endif; ?>
                     </ul>
                 </li>
+                <?php endif; ?>
 
                 <!-- 2. My Day Accordion Group -->
                 <?php if (in_array($role, $salesRoles, true)): ?>
@@ -1437,6 +1458,7 @@
                             </a>
                         </li>
                         <?php endif; ?>
+                        <?php if (!$isItTeam): ?>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'followups') ? 'active' : ''; ?>">
                             <a href="index.php?route=followups/index">
                                 <i class="fa-solid fa-bell"></i><span>My Follow-ups</span>
@@ -1449,12 +1471,13 @@
                             </a>
                         </li>
                         <?php endif; ?>
+                        <?php endif; ?>
                     </ul>
                 </li>
                 <?php endif; ?>
 
                 <!-- 3. CRM & Sales Accordion Group -->
-                <?php if (in_array($role, ['admin', 'ceo', 'employer', 'manager', 'team_leader', 'sales_person', 'analyst', 'employee', 'hr'], true)): ?>
+                <?php if (!$isItTeam && in_array($role, ['admin', 'ceo', 'employer', 'manager', 'team_leader', 'sales_person', 'analyst', 'employee', 'hr'], true)): ?>
                 <li class="menu-section" data-section="crm">
                     <div class="menu-section-header" title="CRM & Sales">
                         <i class="fa-solid fa-crosshairs section-icon"></i>
@@ -1504,7 +1527,7 @@
                 <?php endif; ?>
 
                 <!-- 4. Marketing & Broadcasts Accordion Group -->
-                <?php if (in_array($role ?? '', ['admin', 'ceo', 'employer', 'manager', 'hr', 'sales_person', 'team_leader', 'analyst'], true)): ?>
+                <?php if ($isMarketingTeam && in_array($role ?? '', ['admin', 'ceo', 'employer', 'manager', 'hr', 'sales_person', 'team_leader', 'analyst', 'employee'], true)): ?>
                 <li class="menu-section" data-section="marketing">
                     <div class="menu-section-header" title="Marketing">
                         <i class="fa-solid fa-share-nodes section-icon"></i>
