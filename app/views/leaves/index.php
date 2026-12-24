@@ -335,23 +335,7 @@ $holidayNote = 'Depends on the sighting of the moon and may change.';
                         <?php endforeach; ?>
                     <?php endif; ?>
                 </div>
-                <?php if ($optionalHolidays): ?>
-                <div class="leave-section-header mt-3">
-                    <i class="fa-solid fa-star"></i>
-                    <h5>Optional Holidays (choose from this list)</h5>
-                </div>
-                <div class="row g-0">
-                    <?php foreach ($optionalHolidays as $d => $o): ?>
-                        <div class="col-md-6 pe-md-2 mb-2">
-                            <div class="leave-holiday-item">
-                                <span class="small fw-semibold"><?php echo $h($o->holiday_name) . ($o->is_tentative ? ' *' : ''); ?></span>
-                                <span class="small text-secondary text-nowrap ms-2"><?php echo date('D, M d, Y', strtotime($d)); ?></span>
-                            </div>
-                        </div>
-                    <?php endforeach; ?>
-                </div>
-                <?php endif; ?>
-                <?php if (array_filter([...($data['holidays'] ?? []), ...array_values($optionalHolidays)], fn($x) => !empty($x->is_tentative))): ?><p class="small text-secondary mb-0">* <?php echo $h($holidayNote); ?></p><?php endif; ?>
+                <?php if (array_filter($data['holidays'] ?? [], fn($x) => !empty($x->is_tentative))): ?><p class="small text-secondary mb-0">* <?php echo $h($holidayNote); ?></p><?php endif; ?>
             </div>
         </div>
     </div>
