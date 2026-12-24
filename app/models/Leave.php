@@ -321,10 +321,11 @@ class Leave extends Model {
             }
 
             if ($q <= 0) { continue; }
-            $this->query('INSERT INTO employee_leave_transactions (user_id, leave_type_name, transaction_type, days, remarks) VALUES (:uid, :type, \'Accrual\', :q, \'Annual policy quota initialization\')');
+            $this->query('INSERT IGNORE INTO employee_leave_transactions (user_id, leave_type_name, transaction_type, days, period_key, remarks) VALUES (:uid, :type, \'Accrual\', :q, :pk, \'Annual policy quota initialization\')');
             $this->bind(':uid', $userId);
             $this->bind(':type', $t);
             $this->bind(':q', $q);
+            $this->bind(':pk', $year . '-INIT');
             $this->execute();
         }
     }
