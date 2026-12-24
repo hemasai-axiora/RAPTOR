@@ -29,6 +29,7 @@
 .cel-date-next { background: var(--raptor-warning-bg); color: var(--raptor-warning); animation: cel-glow 2.4s ease-in-out infinite; }
 
 .cel-banner { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 1rem; margin-bottom: 1.25rem; padding: 1.25rem 1.5rem; border-radius: var(--raptor-radius-xl); color: #fff; background: linear-gradient(110deg, #9D174D, #6D28D9, #1D4ED8, #9D174D); background-size: 300% 100%; animation: cel-in .5s ease-out, cel-flow 14s linear infinite; }
+.cel-holiday-banner { background: linear-gradient(110deg, #065F46, #047857, #B91C1C, #D97706, #065F46); background-size: 300% 100%; }
 .cel-banner h2 { margin: 0; font-size: var(--raptor-text-2xl); font-weight: 700; color: #fff; }
 .cel-banner p { margin: .15rem 0 0; color: #fff; }
 .cel-banner > div { position: relative; }
