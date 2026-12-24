@@ -1,3 +1,4 @@
+<?php include APPROOT . '/views/celebrations/_banner.php'; ?>
 <div class="row g-4">
     <div class="col-12">
         <div class="pulse-card card-glow" style="background: linear-gradient(135deg, rgba(31, 95, 174, 0.08) 0%, rgba(255,255,255,0) 100%);">

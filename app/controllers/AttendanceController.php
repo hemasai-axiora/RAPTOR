@@ -33,7 +33,7 @@ class AttendanceController extends Controller {
             'has_consent' => $this->att->hasConsent($userId),
             'shift'       => $this->att->getShiftForUser($userId, $this->att->currentWorkDate($userId)),
             'open_break'  => $today ? $this->att->getOpenBreak($today->attendance_id) : null,
-        ];
+        ] + $this->model('Celebration')->forPage();
         $this->viewWithLayout('attendance/index', 'main', $data);
     }
 

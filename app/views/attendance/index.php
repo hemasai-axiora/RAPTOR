@@ -33,8 +33,11 @@ $fileUrl = function ($key) { return 'index.php?route=file/show&key=' . urlencode
 }
 </style>
 
+<link href="<?php echo URLROOT; ?>/assets/css/celebrations.css?v=1.0.0" rel="stylesheet">
+<?php include APPROOT . '/views/celebrations/_banner.php'; ?>
 <div class="row justify-content-center">
-    <div class="col-12 col-md-8 col-lg-6">
+    <div class="col-12 col-md-6 col-xl-3 order-2 order-xl-1"><?php include APPROOT . '/views/celebrations/_birthdays.php'; ?></div>
+    <div class="col-12 col-xl-6 order-1 order-xl-2">
 
         <!-- Shift banner -->
         <div class="pulse-card mb-3">
@@ -226,6 +229,7 @@ $fileUrl = function ($key) { return 'index.php?route=file/show&key=' . urlencode
             Camera and location require HTTPS and browser permission. Keep this tab open during work hours.
         </p>
     </div>
+    <div class="col-12 col-md-6 col-xl-3 order-3"><?php include APPROOT . '/views/celebrations/_holidays.php'; ?></div>
 </div>
 
 <script>

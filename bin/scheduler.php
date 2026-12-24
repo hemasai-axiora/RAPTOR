@@ -31,6 +31,11 @@ $jobs = [
         'file' => 'cron_task_checkin_reminders.php',
         'desc' => 'Hourly task status update reminders'
     ],
+    'cron_celebrations' => [
+        'schedule' => '0 9-18 * * *',
+        'file' => 'cron_celebrations.php',
+        'desc' => 'Day-before birthday and holiday notifications'
+    ],
     'cron_attendance_daily' => [
         'schedule' => '10 1 * * *',
         'file' => 'cron_attendance_daily.php',
