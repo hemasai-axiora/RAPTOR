@@ -349,15 +349,15 @@ $personal = $data['personal'] ?? [];
             <div class="col-md-4 mb-3">
                 <div class="card border-0 shadow-sm p-4 text-center" style="background: rgba(13, 110, 253, 0.12); border-radius: 16px; border: 1px solid rgba(13, 110, 253, 0.25) !important;">
                     <div class="text-primary fs-2 mb-2"><i class="fa-solid fa-mug-hot"></i></div>
-                    <h6 class="text-secondary small fw-bold text-uppercase">Casual Leave Balance</h6>
-                    <h3 class="text-white fw-bold mb-0"><?php echo number_format((float)($personal['balance']->casual_leave ?? 12.0), 1); ?> Days</h3>
+                    <h6 class="text-secondary small fw-bold text-uppercase"><?php echo htmlspecialchars($personal['leave_cards'][0][0] ?? 'Leave'); ?> Balance</h6>
+                    <h3 class="text-white fw-bold mb-0"><?php echo number_format((float) ($personal['leave_cards'][0][1] ?? 0), 1); ?> Days</h3>
                 </div>
             </div>
             <div class="col-md-4 mb-3">
                 <div class="card border-0 shadow-sm p-4 text-center" style="background: rgba(255, 193, 7, 0.12); border-radius: 16px; border: 1px solid rgba(255, 193, 7, 0.25) !important;">
                     <div class="text-warning fs-2 mb-2"><i class="fa-solid fa-plane-departure"></i></div>
-                    <h6 class="text-secondary small fw-bold text-uppercase">Total Earned Leaves</h6>
-                    <h3 class="text-white fw-bold mb-0"><?php echo number_format((float)($personal['balance']->earned_leave ?? 15.0), 1); ?> Days</h3>
+                    <h6 class="text-secondary small fw-bold text-uppercase"><?php echo htmlspecialchars($personal['leave_cards'][1][0] ?? 'Leave'); ?> Balance</h6>
+                    <h3 class="text-white fw-bold mb-0"><?php echo number_format((float) ($personal['leave_cards'][1][1] ?? 0), 1); ?> Days</h3>
                 </div>
             </div>
         </div>

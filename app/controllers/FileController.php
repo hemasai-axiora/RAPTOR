@@ -33,6 +33,19 @@ class FileController extends Controller {
             }
         }
 
+        if (strpos($key, 'leaves/') === 0) {
+            // Medical certificates and other leave documents: the employee, their manager, and HR level.
+            $stmt = Database::getInstance()->getConnection()->prepare('SELECT lr.user_id, e.reporting_manager_id FROM leave_requests lr
+                LEFT JOIN employees e ON e.user_id = lr.user_id WHERE lr.supporting_document = :key LIMIT 1');
+            $stmt->execute([':key' => $key]);
+            $row = $stmt->fetch(PDO::FETCH_OBJ);
+            $me = (int) $_SESSION['user_id'];
+            if (!$row || !(in_array($_SESSION['user_role'] ?? '', ['admin', 'ceo', 'employer', 'hr'], true) || (int) $row->user_id === $me || (int) $row->reporting_manager_id === $me)) {
+                http_response_code(403);
+                die('Forbidden.');
+            }
+        }
+
         if (strpos($key, 'regularization/') === 0) {
             // Supporting documents: the person who uploaded them, and whoever may review their requests.
             require_once APPROOT . '/models/Roster.php';

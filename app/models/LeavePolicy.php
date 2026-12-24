@@ -32,12 +32,251 @@ class LeavePolicy extends Model {
     }
 
     public function employee(int $userId): ?object {
-        return $this->run('SELECT employment_type, COALESCE(date_of_joining, hire_date) AS joined FROM employees WHERE user_id = ?', [$userId])->fetch(PDO::FETCH_OBJ) ?: null;
+        $probation = self::rulesReady() ? ', probation_end_date' : '';
+        return $this->run("SELECT employment_type, COALESCE(date_of_joining, hire_date) AS joined{$probation} FROM employees WHERE user_id = ?", [$userId])->fetch(PDO::FETCH_OBJ) ?: null;
+    }
+
+    // ---------------- Dated policy rules (Holiday and Leave Policy 2027) ----------------
+
+    private static ?bool $rulesReady = null;
+
+    /** False until migration 0110 has run; callers then keep the earlier behaviour. */
+    public static function rulesReady(): bool {
+        if (self::$rulesReady === null) {
+            try {
+                Database::getInstance()->getConnection()->query('SELECT 1 FROM optional_holidays LIMIT 1');
+                self::$rulesReady = Roster::ready();
+            } catch (Throwable $e) {
+                self::$rulesReady = false;
+            }
+        }
+        return self::$rulesReady;
+    }
+
+    /** True when the type's current rules apply on this date. Types without a start date have no dated rules. */
+    public static function governs(object $type, string $date): bool {
+        return !empty($type->policy_from) && $date >= $type->policy_from;
+    }
+
+    /** Can leave of this type be taken on this date? */
+    public static function availableOn(object $type, string $date): bool {
+        if (!empty($type->policy_to) && $date > $type->policy_to) { return false; }
+        return empty($type->policy_from) || $date >= $type->policy_from || ($type->prior_entitlement ?? null) !== null;
+    }
+
+    /** Months of service that count in a leave year; the joining month counts in full. */
+    public static function serviceMonths(?object $employee, int $year): int {
+        $joined = $employee->joined ?? null;
+        if (!$joined || (int) substr($joined, 0, 4) < $year) { return 12; }
+        return (int) substr($joined, 0, 4) > $year ? 0 : 13 - (int) substr($joined, 5, 2);
+    }
+
+    /** Service months behind an allocation; 0 when the employee is not eligible for the type. */
+    public static function quotaMonths(object $type, ?object $employee, int $year): int {
+        return self::eligible($type, $employee, "{$year}-12-31") ? self::serviceMonths($employee, $year) : 0;
+    }
+
+    /** Days for a leave year, in half-day steps when given in proportion to service. */
+    public static function quota(object $type, int $months, int $year): float {
+        if ($months <= 0) { return 0.0; }
+        if (!empty($type->policy_from) && !self::governs($type, "{$year}-12-31")) { return (float) ($type->prior_entitlement ?? 0); }
+        $annual = (float) $type->annual_entitlement;
+        return empty($type->prorate) ? $annual : round($annual * $months / 12 * 2) / 2;
+    }
+
+    /** Last day of probation, or null when it cannot be worked out. */
+    public static function probationEnd(?object $employee, int $defaultMonths): ?string {
+        if (!empty($employee->probation_end_date)) { return $employee->probation_end_date; }
+        if (empty($employee->joined) || $defaultMonths <= 0) { return null; }
+        $joined = new DateTimeImmutable($employee->joined);
+        $month = $joined->modify('first day of this month')->modify("+{$defaultMonths} months");
+        // 30 November + 3 months is 28 February, not 2 March.
+        $day = min((int) $joined->format('j'), (int) $month->format('t'));
+        return $month->setDate((int) $month->format('Y'), (int) $month->format('n'), $day)->modify('-1 day')->format('Y-m-d');
+    }
+
+    public function probationMonths(): int {
+        $v = $this->run("SELECT setting_value FROM settings WHERE setting_key = 'leave.probation_months'")->fetchColumn();
+        return $v === false ? 3 : max(0, (int) $v);
+    }
+
+    private function probationError(object $t, int $userId, string $date): ?string {
+        if (empty($t->after_probation) || !self::governs($t, $date)) { return null; }
+        $end = self::probationEnd($this->employee($userId), $this->probationMonths());
+        return $end && $date <= $end ? "{$t->name} is not available during probation, which ends on " . date('d M Y', strtotime($end)) . '.' : null;
+    }
+
+    /**
+     * Timing and document rules for a request.
+     * @param array{from: string, to: string, emergency: bool, document: bool, consecutive: int, optional_dates: string[]} $r
+     */
+    public static function timingError(object $t, array $r, string $today): ?string {
+        $rules = self::governs($t, $r['from']);
+        $earliest = date('Y-m-d', strtotime($today . ' -' . ($rules ? (int) $t->backdate_days : 0) . ' days'));
+        if ($r['from'] < $earliest) {
+            return $earliest === $today ? 'Leave application From Date must be present or future date.'
+                : "{$t->name} can be applied for up to " . (int) $t->backdate_days . ' days after it starts.';
+        }
+        if (substr($r['from'], 0, 4) !== substr($r['to'], 0, 4)) { return 'Leave balances are yearly. Please send one request for each year.'; }
+        if (!$rules) { return null; }
+        if ($t->optional_holiday && !in_array($r['from'], $r['optional_dates'], true)) { return 'Choose a date from the optional holiday list.'; }
+        $notice = (int) $t->notice_days;
+        if ($notice > 0 && $r['from'] < date('Y-m-d', strtotime("{$today} +{$notice} days")) && !($t->emergency_allowed && $r['emergency'])) {
+            return "{$t->name} must be requested at least {$notice} days in advance." . ($t->emergency_allowed ? ' For an emergency, tick "This is an emergency".' : '');
+        }
+        $limit = (int) $t->certificate_after_days;
+        if ($limit > 0 && $r['consecutive'] > $limit && !$r['document']) {
+            return "A medical certificate is required for more than {$limit} consecutive days of {$t->name}. Please attach it.";
+        }
+        return null;
+    }
+
+    /**
+     * Longest unbroken run of leave containing a new request. Days off in between do not break the run.
+     * @param array<string, bool> $workingDays date => working day, covering the request and its surroundings
+     * @param array<string, bool> $taken       dates already on this leave
+     */
+    public static function consecutiveDays(array $workingDays, array $taken, string $from, string $to): int {
+        $run = 0;
+        $hasNew = false;
+        foreach ($workingDays as $d => $working) {
+            if (!$working) { continue; }
+            $new = $d >= $from && $d <= $to;
+            if ($new || isset($taken[$d])) { $run++; $hasNew = $hasNew || $new; continue; }
+            if ($hasNew) { return $run; }
+            $run = 0;
+        }
+        return $hasNew ? $run : 0;
+    }
+
+    /** Every date, notice, document and overlap rule for a new request. Balance and eligibility are in requestError(). */
+    public function applyError(int $userId, string $typeName, string $from, string $to, bool $half, bool $emergency, bool $document, ?string $today = null): ?string {
+        $t = $this->type($typeName);
+        if (!$t || !$t->active) { return 'Please choose a valid leave type.'; }
+        $consecutive = 0;
+        if ((int) $t->certificate_after_days > 0 && self::governs($t, $from) && substr($from, 0, 4) === substr($to, 0, 4)) {
+            $start = date('Y-m-d', strtotime($from . ' -30 days'));
+            $end = date('Y-m-d', strtotime($to . ' +30 days'));
+            $taken = [];
+            foreach ($this->run("SELECT from_date, to_date FROM leave_requests WHERE user_id = ? AND leave_type = ? AND status IN ('pending_manager', 'pending_hr', 'approved')
+                                 AND from_date <= ? AND to_date >= ?", [$userId, $t->name, $end, $start])->fetchAll(PDO::FETCH_OBJ) as $l) {
+                for ($d = $l->from_date; $d <= $l->to_date; $d = date('Y-m-d', strtotime($d . ' +1 day'))) { $taken[$d] = true; }
+            }
+            $consecutive = self::consecutiveDays((new Roster())->map([$userId], $start, $end)->workingDays($userId, $start, $end), $taken, $from, $to);
+        }
+        $today = $today ?? date('Y-m-d');
+        $error = self::timingError($t, ['from' => $from, 'to' => $to, 'emergency' => $emergency, 'document' => $document, 'consecutive' => $consecutive,
+            'optional_dates' => $t->optional_holiday ? array_keys($this->optionalDates((int) substr($from, 0, 4))) : []], $today);
+        if ($error) { return $error; }
+
+        // Two separate half days may share a date; anything else would charge the same day twice.
+        $overlaps = $this->run("SELECT half_day FROM leave_requests WHERE user_id = ? AND status IN ('pending_manager', 'pending_hr', 'approved') AND from_date <= ? AND to_date >= ?",
+            [$userId, $to, $from])->fetchAll(PDO::FETCH_COLUMN);
+        if ($overlaps && !($half && count($overlaps) === 1 && (int) $overlaps[0] === 1)) { return 'You already have a leave request for these dates.'; }
+        if ($this->run("SELECT COUNT(*) FROM attendance WHERE user_id = ? AND work_date BETWEEN ? AND ?
+                        AND ((is_manual = 1 AND status = 'leave') OR (login_at IS NOT NULL AND work_date < ? AND ? = 0))", [$userId, $from, $to, $today, (int) $half])->fetchColumn()) {
+            return 'Attendance or leave is already recorded for one of these days. Please ask HR to correct it.';
+        }
+        if ($from < $today && $this->run("SELECT COUNT(*) FROM payroll_runs WHERE month_year BETWEEN ? AND ? AND status IN ('approved', 'locked', 'released')",
+            [substr($from, 0, 7), substr($to, 0, 7)])->fetchColumn()) {
+            return 'Payroll for this month is already approved. Please ask HR.';
+        }
+        return null;
+    }
+
+    /** Checks for leave that HR marks directly in the muster. HR may skip the notice period, but nothing else. */
+    public function musterError(int $userId, string $typeName, string $date): ?string {
+        $t = self::rulesReady() ? $this->type($typeName) : null;
+        if (!$t) { return null; }
+        if (!self::availableOn($t, $date)) { return "{$t->name} is not available on " . date('d M Y', strtotime($date)) . '.'; }
+        if ($t->optional_holiday && !isset($this->optionalDates((int) substr($date, 0, 4))[$date])) { return 'This date is not on the optional holiday list.'; }
+        return $this->probationError($t, $userId, $date);
+    }
+
+    /**
+     * Leave types that late and early deductions may use in a month. Paid Leave takes the place of types that
+     * have ended; optional holidays and leave blocked by probation are never used.
+     * @return string[]
+     */
+    public function deductionOrder(array $order, int $userId, string $month): array {
+        if (!self::rulesReady()) { return $order; }
+        $last = date('Y-m-t', strtotime($month . '-01'));
+        $out = [];
+        foreach ($order as $name) {
+            $t = $this->type($name);
+            if ($t && !self::availableOn($t, $last)) { $t = $this->type('Paid Leave'); }
+            if ($t && self::availableOn($t, $last) && !$t->optional_holiday && !$this->probationError($t, $userId, $last)) { $out[] = $t->name; }
+        }
+        return array_values(array_unique($out));
+    }
+
+    // ---------------- Optional holidays ----------------
+
+    /** @return array<string, object> date => row. A date that became a fixed holiday is no longer a choice. */
+    public function optionalDates(int $year): array {
+        if (!self::rulesReady()) { return []; }
+        $out = [];
+        foreach ($this->run('SELECT * FROM optional_holidays WHERE YEAR(holiday_date) = ? AND holiday_date NOT IN (SELECT holiday_date FROM holidays) ORDER BY holiday_date', [$year])->fetchAll(PDO::FETCH_OBJ) as $r) {
+            $out[$r->holiday_date] = $r;
+        }
+        return $out;
+    }
+
+    public function saveOptionalHoliday(string $name, string $date, bool $tentative): ?string {
+        $name = trim($name);
+        if ($name === '' || mb_strlen($name) > 100 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) { return 'Enter a holiday name and a valid date.'; }
+        if ($this->run('SELECT COUNT(*) FROM holidays WHERE holiday_date = ?', [$date])->fetchColumn()) { return 'This date is already a fixed holiday.'; }
+        $this->run('INSERT INTO optional_holidays (holiday_name, holiday_date, is_tentative) VALUES (?,?,?) ON DUPLICATE KEY UPDATE holiday_name = VALUES(holiday_name), is_tentative = VALUES(is_tentative)',
+            [$name, $date, (int) $tentative]);
+        return null;
+    }
+
+    public function deleteOptionalHoliday(int $id): ?string {
+        $date = $this->run('SELECT holiday_date FROM optional_holidays WHERE optional_holiday_id = ?', [$id])->fetchColumn();
+        if (!$date) { return 'Holiday not found.'; }
+        $n = (int) $this->run("SELECT COUNT(*) FROM leave_requests lr JOIN leave_types lt ON lt.name COLLATE utf8mb4_unicode_ci = lr.leave_type COLLATE utf8mb4_unicode_ci
+                               WHERE lt.optional_holiday = 1 AND lr.from_date = ? AND lr.status IN ('pending_manager', 'pending_hr', 'approved')", [$date])->fetchColumn();
+        if ($n) { return "{$n} employee(s) have chosen this holiday. Settle their requests before deleting it."; }
+        $this->run('DELETE FROM optional_holidays WHERE optional_holiday_id = ?', [$id]);
+        return null;
+    }
+
+    // ---------------- Probation ----------------
+
+    /** Active employees with their probation end; those still on probation first. */
+    public function probationList(): array {
+        $months = $this->probationMonths();
+        $rows = $this->run("SELECT u.user_id, u.name, e.employee_code, COALESCE(e.date_of_joining, e.hire_date) AS joined, e.probation_end_date
+                            FROM employees e JOIN users u ON u.user_id = e.user_id WHERE u.status = 'active' ORDER BY joined DESC, u.name")->fetchAll(PDO::FETCH_OBJ);
+        foreach ($rows as $r) {
+            $r->ends = self::probationEnd($r, $months);
+            $r->on_probation = $r->ends !== null && $r->ends >= date('Y-m-d');
+        }
+        usort($rows, fn($a, $b) => $b->on_probation <=> $a->on_probation);
+        return $rows;
+    }
+
+    /** An empty date returns the employee to the default probation length. */
+    public function saveProbation(int $userId, string $date): ?string {
+        $e = $this->employee($userId);
+        if (!$e) { return 'Employee not found.'; }
+        if ($date !== '' && (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $date, $m) || !checkdate((int) $m[2], (int) $m[3], (int) $m[1]))) { return 'Enter a valid date.'; }
+        // The day before joining means "no probation".
+        if ($date !== '' && $e->joined && $date < date('Y-m-d', strtotime($e->joined . ' -1 day'))) { return 'Probation cannot end before the joining date.'; }
+        $this->run('UPDATE employees SET probation_end_date = ? WHERE user_id = ?', [$date ?: null, $userId]);
+        return null;
+    }
+
+    public function saveProbationMonths(int $months): ?string {
+        if ($months < 0 || $months > 24) { return 'Probation must be between 0 and 24 months.'; }
+        $this->run("INSERT INTO settings (setting_key, setting_value) VALUES ('leave.probation_months', ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)", [(string) $months]);
+        return null;
     }
 
     /** Category and length-of-service rules. An employee without a profile only meets unrestricted types. */
     public static function eligible(object $type, ?object $employee, string $date): bool {
         $categories = array_filter(array_map('trim', explode(',', (string) $type->applicable_categories)));
+        if (!empty($type->policy_from) && !self::governs($type, $date)) { $categories = []; } // the restriction starts with the policy
         if ($categories && !in_array($employee->employment_type ?? '', $categories, true)) { return false; }
         $joined = $employee->joined ?? null;
         if ($joined && $joined > $date) { return false; }
@@ -51,6 +290,11 @@ class LeavePolicy extends Model {
     public function requestError(int $userId, string $typeName, string $from, float $days, float $available): ?string {
         $t = $this->type($typeName);
         if (!$t || !$t->active) { return 'Please choose a valid leave type.'; }
+        if (!self::availableOn($t, $from)) {
+            return !empty($t->policy_to) && $from > $t->policy_to ? "{$t->name} ended on " . date('d M Y', strtotime($t->policy_to)) . '. Please choose another leave type.'
+                : "{$t->name} starts on " . date('d M Y', strtotime($t->policy_from)) . '.';
+        }
+        if ($error = $this->probationError($t, $userId, $from)) { return $error; }
         if (!self::eligible($t, $this->employee($userId), $from)) { return "You are not eligible for {$t->name} yet."; }
         if ($days < (float) $t->min_days) { return "{$t->name} must be at least " . (float) $t->min_days . ' day(s).'; }
         if ((float) $t->max_consecutive_days > 0 && $days > (float) $t->max_consecutive_days) {
@@ -78,7 +322,7 @@ class LeavePolicy extends Model {
         $num = fn(string $k, float $max) => is_numeric($in[$k] ?? 0) && ($in[$k] ?? 0) >= 0 && ($in[$k] ?? 0) <= $max ? round((float) ($in[$k] ?? 0), 2) : null;
         $v = [];
         foreach (['annual_entitlement' => 366, 'monthly_entitlement' => 31, 'max_accumulation' => 999, 'max_carry_forward' => 366, 'carry_expiry_months' => 12,
-                  'min_days' => 366, 'max_consecutive_days' => 366, 'min_service_months' => 240] as $k => $max) {
+                  'min_days' => 366, 'max_consecutive_days' => 366, 'min_service_months' => 240, 'notice_days' => 365, 'certificate_after_days' => 366, 'backdate_days' => 60] as $k => $max) {
             $v[$k] = $num($k, $max);
             if ($v[$k] === null) { return 'Check the value for ' . str_replace('_', ' ', $k) . '.'; }
         }
@@ -103,6 +347,12 @@ class LeavePolicy extends Model {
             empty($in['encashable']) ? 0 : 1, $mode, $day, $auto ? $creditFrom : null, empty($in['active']) ? 0 : 1];
         $cols = ['code', 'description', 'is_paid', 'annual_entitlement', 'monthly_entitlement', 'max_accumulation', 'carry_forward', 'max_carry_forward',
             'carry_expiry_months', 'min_days', 'max_consecutive_days', 'min_service_months', 'applicable_categories', 'encashable', 'credit_mode', 'credit_day', 'credit_from', 'active'];
+        if (self::rulesReady()) {
+            $cols = [...$cols, 'notice_days', 'certificate_after_days', 'backdate_days', 'emergency_allowed', 'prorate', 'after_probation'];
+            array_push($values, (int) $v['notice_days'], (int) $v['certificate_after_days'], (int) $v['backdate_days'],
+                empty($in['emergency_allowed']) ? 0 : 1, empty($in['prorate']) ? 0 : 1, empty($in['after_probation']) ? 0 : 1);
+            if (!$cur) { $cols[] = 'policy_from'; $values[] = date('Y-01-01'); } // its rules apply from this leave year
+        }
         if ($id) {
             $this->run('UPDATE leave_types SET ' . implode(' = ?, ', $cols) . ' = ? WHERE leave_type_id = ?', [...$values, $id]);
         } else {
@@ -176,7 +426,7 @@ class LeavePolicy extends Model {
                 $uid = (int) $e->user_id;
                 $leave->ensureDetailedLeaveBalances($uid, $year);
                 foreach ($due as $key => $p) {
-                    if (!self::eligible($t, $e, $p['date'])) { continue; }
+                    if (!self::availableOn($t, $p['date']) || !self::eligible($t, $e, $p['date'])) { continue; }
                     $this->db->beginTransaction();
                     try {
                         $days = self::room($t, $this->balance($uid, $t->name, $year), $p['days']);
@@ -207,6 +457,7 @@ class LeavePolicy extends Model {
         $fail = fn(string $m) => ['error' => $m, 'credited' => 0, 'skipped' => 0];
         $t = $this->type($typeName);
         if (!$t || !$t->active || !$t->is_paid) { return $fail('Choose an active paid leave type.'); }
+        if (!self::availableOn($t, date('Y-m-d'))) { return $fail("{$t->name} is not in use this year."); }
         if ($days <= 0 || $days > 366 || fmod($days * 2, 1.0) != 0.0) { return $fail('Enter leave days in steps of 0.5.'); }
         if (trim($reason) === '') { return $fail('Enter a reason for the credit.'); }
         if (!$userIds) { return $fail('Select an employee or a team.'); }
@@ -245,12 +496,17 @@ class LeavePolicy extends Model {
             $leave->ensureDetailedLeaveBalances($uid, $fromYear);
             $leave->ensureDetailedLeaveBalances($uid, $to);
             foreach ($types as $t) {
+                // Days of a type that has ended move to Paid Leave.
+                $ended = !self::availableOn($t, "{$to}-01-01");
+                $target = $ended ? $this->type('Paid Leave') : $t;
+                if (!$target) { continue; }
                 $this->db->beginTransaction();
                 try {
                     $old = $this->balance($uid, $t->name, $fromYear);
-                    $new = $this->balance($uid, $t->name, $to);
-                    $days = $old && $new ? self::room($t, $new, min((float) $t->max_carry_forward, max(0.0, (float) $old->available_days))) : 0.0;
-                    $done = $days > 0 && $this->post($uid, $t, $to, 'carried_forward_days', $days, 'Carry-Forward', "CF-{$to}", "Carried forward from {$fromYear}", $by);
+                    $new = $this->balance($uid, $target->name, $to);
+                    $days = $old && $new ? self::room($target, $new, min((float) $t->max_carry_forward, max(0.0, (float) $old->available_days))) : 0.0;
+                    $done = $days > 0 && $this->post($uid, $target, $to, 'carried_forward_days', $days, 'Carry-Forward', "CF-{$to}" . ($ended ? "-{$t->code}" : ''),
+                        "Carried forward from {$fromYear}" . ($ended ? " {$t->name}" : ''), $by);
                     $this->db->commit();
                     if ($done) {
                         $count++;
@@ -286,6 +542,32 @@ class LeavePolicy extends Model {
                 } catch (Throwable $ex) {
                     if ($this->db->inTransaction()) { $this->db->rollBack(); }
                     error_log("Leave expiry failed for user {$uid}: " . $ex->getMessage());
+                }
+            }
+        }
+        return $count;
+    }
+
+    /** Daily job: unused days of types without carry-forward lapse on 31 December. Waits until late requests have closed. */
+    public function lapseUnused(string $today): int {
+        if (!self::rulesReady()) { return 0; }
+        $year = (int) substr($today, 0, 4) - 1;
+        $count = 0;
+        foreach ($this->types() as $t) {
+            if (!$t->is_paid || $t->carry_forward || !self::governs($t, "{$year}-01-01")
+                || $today <= date('Y-m-d', strtotime("{$year}-12-31 +" . (int) $t->backdate_days . ' days'))) { continue; }
+            $rows = $this->run('SELECT user_id FROM employee_leave_balances WHERE leave_type_name = ? AND leave_year = ?
+                                AND allocated_days + carried_forward_days - consumed_days - pending_days > 0', [$t->name, $year])->fetchAll(PDO::FETCH_COLUMN);
+            foreach ($rows as $uid) {
+                $this->db->beginTransaction();
+                try {
+                    $unused = (float) $this->balance((int) $uid, $t->name, $year)->available_days;
+                    $done = $unused > 0 && $this->post((int) $uid, $t, $year, 'allocated_days', -$unused, 'Expiry', "LAPSE-{$year}", "Unused {$year} leave lapsed on 31 December", null);
+                    $this->db->commit();
+                    if ($done) { $count++; }
+                } catch (Throwable $ex) {
+                    if ($this->db->inTransaction()) { $this->db->rollBack(); }
+                    error_log("Leave lapse failed for user {$uid}: " . $ex->getMessage());
                 }
             }
         }

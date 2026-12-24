@@ -296,10 +296,12 @@ class Roster extends Model {
         return $this->run('SELECT holiday_date FROM holidays WHERE holiday_id = ?', [$id])->fetchColumn() ?: null;
     }
 
-    public function saveHoliday(string $name, string $date): ?string {
+    public function saveHoliday(string $name, string $date, bool $tentative = false): ?string {
         $name = trim($name);
         if ($name === '' || mb_strlen($name) > 100 || !self::validRange($date, null)) { return 'Enter a holiday name and a valid date.'; }
         $this->run('INSERT INTO holidays (holiday_name, holiday_date) VALUES (?, ?) ON DUPLICATE KEY UPDATE holiday_name = VALUES(holiday_name)', [$name, $date]);
+        require_once APPROOT . '/models/LeavePolicy.php';
+        if (LeavePolicy::rulesReady()) { $this->run('UPDATE holidays SET is_tentative = ? WHERE holiday_date = ?', [(int) $tentative, $date]); }
         return null;
     }
 

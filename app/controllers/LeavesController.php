@@ -17,10 +17,45 @@ class LeavesController extends Controller {
     /** Built-in leave types, used only until the leave policy tables exist (migration 0109). */
     private const LEAVE_TYPES = ['Casual Leave', 'Sick Leave', 'Earned Leave', 'Comp-Off'];
 
-    /** Active leave types an employee may apply for. */
-    private function leaveTypeNames(bool $withBalanceOnly = false): array {
-        $types = array_filter((new LeavePolicy())->types(true), fn($t) => !$withBalanceOnly || $t->is_paid);
+    /** Active leave types an employee may apply for. With a year: only the types in use that year. */
+    private function leaveTypeNames(bool $withBalanceOnly = false, ?int $year = null): array {
+        $types = array_filter((new LeavePolicy())->types(true), fn($t) => (!$withBalanceOnly || $t->is_paid)
+            && ($year === null || LeavePolicy::availableOn($t, "{$year}-01-01") || LeavePolicy::availableOn($t, "{$year}-12-31")));
         return $types ? array_values(array_map(fn($t) => $t->name, $types)) : self::LEAVE_TYPES;
+    }
+
+    /** Types to offer in the form, with the rules the employee should know before applying. */
+    private function leaveChoices(LeavePolicy $policy): array {
+        $today = date('Y-m-d');
+        $out = [];
+        foreach ($policy->types(true) as $t) {
+            $rules = !empty($t->policy_from);
+            // An ended type stays listed only while a request for it could still be made.
+            if (!empty($t->policy_to) && $t->policy_to < $today) { continue; }
+            $label = $t->name;
+            if (!empty($t->policy_to)) { $label .= ' (until ' . date('d M Y', strtotime($t->policy_to)) . ')'; }
+            elseif ($rules && $t->policy_from > $today && ($t->prior_entitlement ?? null) === null) { $label .= ' (from ' . date('d M Y', strtotime($t->policy_from)) . ')'; }
+            $hints = [];
+            if ($rules) {
+                if ((int) $t->notice_days) { $hints[] = 'Apply at least ' . (int) $t->notice_days . ' days in advance' . ($t->emergency_allowed ? ', except in an emergency' : ''); }
+                if ((int) $t->backdate_days) { $hints[] = 'Tell your manager before the workday starts, or as soon as possible'; }
+                if ((int) $t->certificate_after_days) { $hints[] = 'Attach a medical certificate for more than ' . (int) $t->certificate_after_days . ' consecutive days'; }
+                if ($t->after_probation) { $hints[] = 'Not available during probation'; }
+                if ($t->policy_from > $today && $hints) { array_unshift($hints, 'From ' . date('d M Y', strtotime($t->policy_from))); }
+            }
+            $out[] = ['name' => $t->name, 'label' => $label, 'hint' => implode('. ', $hints), 'optional' => $rules && $t->optional_holiday,
+                'emergency' => $rules && $t->emergency_allowed, 'backdate' => $rules ? (int) $t->backdate_days : 0];
+        }
+        return $out ?: array_map(fn($n) => ['name' => $n, 'label' => $n, 'hint' => '', 'optional' => false, 'emergency' => false, 'backdate' => 0], self::LEAVE_TYPES);
+    }
+
+    /** Balances per year for the cards: this year, and next year's once December starts. */
+    private function balanceCards(int $userId): array {
+        $out = [];
+        foreach (LeavePolicy::rulesReady() ? Leave::holidayYears() : [(int) date('Y')] as $year) {
+            foreach ($this->leaveModel->getDetailedLeaveBalances($userId, $year) as $b) { $out[$year][] = $b; }
+        }
+        return $out;
     }
 
     /** Who a viewer of the balances page may see: managers only their team. */
@@ -47,7 +82,10 @@ class LeavesController extends Controller {
             $detailedBalances = $this->leaveModel->getDetailedLeaveBalances($userId);
             $transactions = $this->leaveModel->getLeaveTransactions($userId, 20);
             $requests = $this->leaveModel->getLeaveRequests($userId);
-            $holidays = $this->leaveModel->getHolidays();
+            $holidays = $this->leaveModel->getHolidays(Leave::holidayYears());
+            $policy = new LeavePolicy();
+            $optional = [];
+            foreach (Leave::holidayYears() as $year) { $optional += $policy->optionalDates($year); }
 
             $data = [
                 'title'             => 'My Leaves | Raptor CRM',
@@ -57,7 +95,9 @@ class LeavesController extends Controller {
                 'transactions'      => $transactions ?: [],
                 'requests'          => $requests ?: [],
                 'holidays'          => $holidays ?: [],
-                'leave_types'       => $this->leaveTypeNames()
+                'optional_holidays' => $optional,
+                'balance_cards'     => $this->balanceCards($userId),
+                'leave_choices'     => $this->leaveChoices($policy)
             ];
             $this->viewWithLayout('leaves/index', 'main', $data);
         } catch (Throwable $e) {
@@ -70,7 +110,7 @@ class LeavesController extends Controller {
                 'transactions'      => [],
                 'requests'          => [],
                 'holidays'          => [],
-                'leave_types'       => self::LEAVE_TYPES,
+                'leave_choices'     => array_map(fn($n) => ['name' => $n, 'label' => $n, 'hint' => '', 'optional' => false, 'emergency' => false, 'backdate' => 0], self::LEAVE_TYPES),
                 'error_msg'         => 'Leave details initialized with default state.'
             ];
             $this->viewWithLayout('leaves/index', 'main', $data);
@@ -88,6 +128,8 @@ class LeavesController extends Controller {
             $toDate = trim($_POST['to_date'] ?? '');
             $halfDay = isset($_POST['half_day']) ? 1 : 0;
             $reason = trim($_POST['reason'] ?? '');
+            $dated = LeavePolicy::rulesReady();
+            $emergency = $dated && isset($_POST['is_emergency']);
             
             // Supporting document handling
             $docKey = null;
@@ -108,11 +150,19 @@ class LeavesController extends Controller {
                 return;
             }
 
+            foreach ([$fromDate, $toDate] as $d) {
+                if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $d, $m) || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+                    $_SESSION['leaves_error'] = 'Please enter valid dates.';
+                    $this->redirect('index.php?route=leaves/index');
+                    return;
+                }
+            }
+
             $tsFrom = strtotime($fromDate);
             $tsTo = strtotime($toDate);
             $todayTs = strtotime(date('Y-m-d'));
             
-            if ($tsFrom < $todayTs) {
+            if (!$dated && $tsFrom < $todayTs) { // otherwise the leave type's own rule decides, in applyError()
                 $_SESSION['leaves_error'] = 'Leave application From Date must be present or future date.';
                 $this->redirect('index.php?route=leaves/index');
                 return;
@@ -140,6 +190,15 @@ class LeavesController extends Controller {
                 $_SESSION['leaves_error'] = 'Please choose a valid leave type.';
                 $this->redirect('index.php?route=leaves/index');
                 return;
+            }
+
+            if ($dated) {
+                $ruleError = (new LeavePolicy())->applyError($userId, $leaveType, $fromDate, $toDate, (bool) $halfDay, $emergency, $docKey !== null);
+                if ($ruleError !== null) {
+                    $_SESSION['leaves_error'] = htmlspecialchars($ruleError, ENT_NOQUOTES);
+                    $this->redirect('index.php?route=leaves/index');
+                    return;
+                }
             }
 
             // Duration in working days, excluding weekends and the company holiday calendar
@@ -178,7 +237,8 @@ class LeavesController extends Controller {
                 'to_date'             => $toDate,
                 'half_day'            => $halfDay,
                 'reason'              => $reason,
-                'supporting_document' => $docKey
+                'supporting_document' => $docKey,
+                'is_emergency'        => $emergency
             ];
 
             if ($this->leaveModel->applyLeave($applyData)) {
@@ -188,14 +248,20 @@ class LeavesController extends Controller {
 
                 // Find reporting manager to notify them
                 $profile = $this->hrmsModel->getProfileByUserId($userId);
-                if ($profile && $profile->reporting_manager_id) {
+                $approvers = $profile && $profile->reporting_manager_id ? [(int) $profile->reporting_manager_id] : [];
+                $request = $this->leaveModel->getLeaveRequestById($lastId);
+                if ($request && $request->status === 'pending_hr') {
+                    // No manager stage: HR is the first to act, so HR must hear about it.
+                    $approvers = array_merge($approvers, $db->query("SELECT user_id FROM users u JOIN roles r ON u.role_id = r.role_id WHERE r.role_name = 'hr' AND u.status = 'active'")->fetchAll(PDO::FETCH_COLUMN));
+                }
+                foreach (array_diff(array_unique(array_map('intval', $approvers)), [$userId]) as $approverId) {
                     $this->notificationModel->addNotification(
-                        (int) $profile->reporting_manager_id,
-                        'New Leave Request',
-                        "{$_SESSION['user_name']} has applied for {$days} days of {$leaveType}.",
+                        $approverId,
+                        $emergency ? 'Emergency Leave Request' : 'New Leave Request',
+                        "{$_SESSION['user_name']} has applied for {$days} days of {$leaveType}" . ($fromDate === $toDate ? " on {$fromDate}." : " from {$fromDate} to {$toDate}."),
                         'leave',
                         'index.php?route=leaves/approvals',
-                        'info'
+                        $emergency ? 'warning' : 'info'
                     );
                 }
                 
@@ -458,7 +524,9 @@ class LeavesController extends Controller {
 
     /** Renders Calendar view of Approved Leaves and Holidays. */
     public function calendar() {
-        $holidays = $this->leaveModel->getHolidays();
+        $holidays = $this->leaveModel->getHolidays(Leave::holidayYears());
+        $optional = [];
+        foreach (Leave::holidayYears() as $year) { $optional += (new LeavePolicy())->optionalDates($year); }
         $leaves = $this->leaveModel->getApprovedLeavesForCalendar();
         foreach ($leaves as $l) {
             $l->working_days = $this->requestDays($l);
@@ -468,6 +536,7 @@ class LeavesController extends Controller {
             'title'      => 'Holidays & Leave Calendar | Raptor CRM',
             'active_tab' => 'leaves_calendar',
             'holidays'   => $holidays,
+            'optional_holidays' => $optional,
             'leaves'     => $leaves
         ];
         $this->viewWithLayout('leaves/calendar', 'main', $data);
@@ -508,7 +577,8 @@ class LeavesController extends Controller {
                 'filters'          => $filters,
                 'all_users'        => $allUsers ?: [],
                 'departments'      => $departments ?: [],
-                'leave_types'      => $this->leaveTypeNames(true),
+                'leave_types'      => $this->leaveTypeNames(true, $filters['leave_year']),
+                'adjust_types'     => $this->leaveTypeNames(true, (int) date('Y')),
                 'success_msg'      => $_SESSION['leaves_success'] ?? '',
                 'error_msg'        => $_SESSION['leaves_error'] ?? ''
             ];
@@ -525,6 +595,7 @@ class LeavesController extends Controller {
                 'all_users'        => [],
                 'departments'      => [],
                 'leave_types'      => self::LEAVE_TYPES,
+                'adjust_types'     => self::LEAVE_TYPES,
                 'error_msg'        => 'Unable to load leave balances.'
             ];
             $this->viewWithLayout('leaves/balances', 'main', $data);
@@ -587,7 +658,8 @@ class LeavesController extends Controller {
 
     private function adjustmentError(int $userId, string $leaveType, string $txType, float $days): ?string {
         if ($userId === (int) $_SESSION['user_id']) { return 'You cannot adjust your own leave balance.'; }
-        if (!in_array($leaveType, $this->leaveTypeNames(true), true)) { return 'Please choose a valid leave type.'; }
+        // Adjustments always apply to the current leave year.
+        if (!in_array($leaveType, $this->leaveTypeNames(true, (int) date('Y')), true)) { return 'Please choose a valid leave type.'; }
         if (!in_array($txType, ['Manual Adjustment', 'Accrual', 'Carry-Forward', 'Encashment'], true)) { return 'Please choose a valid adjustment type.'; }
         if (abs($days) > 366 || ($days < 0 && in_array($txType, ['Accrual', 'Carry-Forward'], true))) { return 'Enter a valid number of days.'; }
         if ($txType === 'Encashment' && Roster::ready()) {
@@ -619,7 +691,7 @@ class LeavesController extends Controller {
         ];
 
         $balances = $this->leaveModel->getAllDetailedLeaveBalances($filters + ['user_ids' => $this->balanceScope()]);
-        $typeNames = $this->leaveTypeNames(true);
+        $typeNames = $this->leaveTypeNames(true, $filters['leave_year']);
         $safe = fn($v) => is_string($v) && preg_match('/^[=+\-@\t\r]/', $v) ? "'" . $v : $v;
 
         header('Content-Type: text/csv; charset=utf-8');

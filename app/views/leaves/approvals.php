@@ -62,6 +62,7 @@
                                 <span style="background:#EFF6FF; color:#1D4ED8; padding:0.2rem 0.6rem; border-radius:6px; font-size:0.78rem; font-weight:600;">
                                     <?php echo htmlspecialchars($req->leave_type); ?>
                                 </span>
+                                <?php if (!empty($req->is_emergency)): ?><span class="badge bg-warning text-dark">Emergency</span><?php endif; ?>
                             </td>
                             <td style="padding:0.85rem 1rem; color:#475569; font-size:0.85rem;">
                                 <?php echo date('M d, Y', strtotime($req->from_date)); ?>
@@ -87,7 +88,7 @@
                                     <button class="btn btn-sm btn-review-leave"
                                             data-id="<?php echo $req->leave_request_id; ?>"
                                             data-name="<?php echo htmlspecialchars($req->employee_name); ?>"
-                                            data-type="<?php echo htmlspecialchars($req->leave_type); ?>"
+                                            data-type="<?php echo htmlspecialchars($req->leave_type) . (!empty($req->is_emergency) ? ' (emergency)' : ''); ?>"
                                             data-duration="<?php echo $days; ?> Day<?php echo $days != 1 ? 's' : ''; ?>"
                                             data-reason="<?php echo htmlspecialchars($req->reason); ?>"
                                             data-bs-toggle="modal" data-bs-target="#reviewLeaveModal"

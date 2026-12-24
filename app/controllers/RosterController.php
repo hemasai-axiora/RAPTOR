@@ -2,6 +2,7 @@
 /** RosterController — shifts, shift assignments, week-offs and holidays. */
 
 require_once APPROOT . '/core/AttendancePages.php';
+require_once APPROOT . '/models/LeavePolicy.php';
 
 class RosterController extends Controller {
     use AttendancePages;
@@ -32,6 +33,7 @@ class RosterController extends Controller {
             'departments' => $this->mgmt->filterOptions(null)['departments'], 'teams' => $this->model('Attendance')->getTeams(),
             'history' => $this->roster->assignmentHistory($scope), 'week_offs' => $isHr ? $this->roster->weekOffHistory() : [],
             'holidays' => $isHr ? $this->roster->holidays($year) : [], 'year' => $year,
+            'optional_ready' => LeavePolicy::rulesReady(), 'optional_holidays' => $isHr ? $this->model('LeavePolicy')->optionalDates($year) : [],
         ]);
     }
 
@@ -148,8 +150,13 @@ class RosterController extends Controller {
         $this->requirePost('index.php?route=roster/index&tab=holidays');
         $this->requireAccess('holidays.manage');
         $date = $this->dateParam($_POST, 'holiday_date', '');
-        $error = $this->dateError($date, true) ?? $this->roster->saveHoliday((string) ($_POST['holiday_name'] ?? ''), $date);
-        if ($error === null) {
+        $optional = ($_POST['kind'] ?? '') === 'optional' && LeavePolicy::rulesReady();
+        $name = (string) ($_POST['holiday_name'] ?? '');
+        $tentative = !empty($_POST['is_tentative']);
+        $error = $this->dateError($date, true) ?? ($optional ? $this->model('LeavePolicy')->saveOptionalHoliday($name, $date, $tentative) : $this->roster->saveHoliday($name, $date, $tentative));
+        if ($error === null && $optional) {
+            $this->audit('Saved optional holiday "' . trim($name) . "\" on {$date}", 'optional_holidays');
+        } elseif ($error === null) {
             $this->mgmt->reevaluate(null, $date, $date, $this->me);
             $this->audit('Saved holiday "' . trim((string) $_POST['holiday_name']) . "\" on {$date}", 'holidays');
         }
@@ -169,6 +176,15 @@ class RosterController extends Controller {
         }
         $this->flash($error, 'Holiday deleted.');
         $this->redirect('index.php?route=roster/index&tab=holidays&year=' . substr($date ?: date('Y'), 0, 4));
+    }
+
+    public function deleteOptionalHoliday($id = 0) {
+        $this->requirePost('index.php?route=roster/index&tab=holidays');
+        $this->requireAccess('holidays.manage');
+        $error = LeavePolicy::rulesReady() ? $this->model('LeavePolicy')->deleteOptionalHoliday((int) $id) : 'Holiday not found.';
+        if ($error === null) { $this->audit('Deleted optional holiday #' . (int) $id, 'optional_holidays', (int) $id); }
+        $this->flash($error, 'Optional holiday deleted.');
+        $this->redirect('index.php?route=roster/index&tab=holidays&year=' . (int) ($_POST['year'] ?? date('Y')));
     }
 
     /** Copy previous month's shift & week-off roster into the viewed month. */

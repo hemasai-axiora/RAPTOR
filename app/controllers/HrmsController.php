@@ -25,12 +25,16 @@ class HrmsController extends Controller {
         // Fetch employee's personal stats for Employee Dashboard fallback
         $personal = [];
         if (!in_array($role, ['admin', 'hr'], true)) {
-            $personal['balance'] = $this->leaveModel->getLeaveBalances($userId);
+            // The two everyday leave types of this year, from the ledger that requests are checked against.
+            $left = [];
+            foreach ($this->leaveModel->getDetailedLeaveBalances($userId) as $b) { $left[$b->leave_type_name] = (float) $b->available_days; }
+            $names = isset($left['Paid Leave']) ? ['Sick Leave', 'Paid Leave'] : ['Casual Leave', 'Earned Leave'];
+            $personal['leave_cards'] = array_map(fn($n) => [$n, $left[$n] ?? 0.0], $names);
             $personal['today'] = $this->attendanceModel->getToday($userId);
             $personal['tasks'] = []; // Placeholder for task count
         }
 
-        $holidays = $this->leaveModel->getHolidays();
+        $holidays = $this->leaveModel->getHolidays(Leave::holidayYears());
 
         $data = [
             'title'      => 'HRMS Dashboard | Raptor CRM',

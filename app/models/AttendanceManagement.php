@@ -196,6 +196,11 @@ class AttendanceManagement extends Model {
             return 'This day is already covered by an approved leave request.';
         }
 
+        if ($leaveType) {
+            require_once APPROOT . '/models/LeavePolicy.php';
+            if ($error = (new LeavePolicy())->musterError($userId, $leaveType, $date)) { return $error; }
+        }
+
         $this->db->beginTransaction();
         try {
             $old = $this->row($userId, $date, true);
@@ -313,7 +318,9 @@ class AttendanceManagement extends Model {
      */
     public function recomputeMonth(int $userId, string $month, int $by = 0): void {
         if (!Roster::ready() || $this->isLocked($month . '-01')) { return; }
+        require_once APPROOT . '/models/LeavePolicy.php';
         $policy = $this->att->getPolicy();
+        $order = (new LeavePolicy())->deductionOrder($policy['deduct_order'], $userId, $month);
         $enabled = $policy['effective_from'] !== '' && $month >= $policy['effective_from'];
         $first = $month . '-01';
         $last = date('Y-m-t', strtotime($first));
@@ -352,7 +359,7 @@ class AttendanceManagement extends Model {
                 foreach (json_decode($cur->leave_json ?? '[]', true) ?: [] as $type => $taken) {
                     $this->moveLeave($userId, $type, -(float) $taken, $year, 'Deduction Reversal', "Recalculated {$label}", $by);
                 }
-                $split = $days > 0 ? ShiftService::allocate($days, $this->availableLeave($userId, $year), $policy['deduct_order']) : ['leave' => [], 'lop' => 0.0];
+                $split = $days > 0 ? ShiftService::allocate($days, $this->availableLeave($userId, $year), $order) : ['leave' => [], 'lop' => 0.0];
                 foreach ($split['leave'] as $type => $taken) {
                     $this->moveLeave($userId, $type, (float) $taken, $year, 'Attendance Deduction', ucfirst($label), $by);
                 }

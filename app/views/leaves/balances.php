@@ -218,7 +218,7 @@
                     <div class="mb-3">
                         <label for="leave_type_name" class="form-label text-secondary">Leave Type *</label>
                         <select name="leave_type_name" id="leave_type_name" class="form-select bg-dark text-white border-secondary" required>
-                            <?php foreach ($leave_types as $lt): ?><option value="<?php echo htmlspecialchars($lt); ?>"><?php echo htmlspecialchars($lt); ?></option><?php endforeach; ?>
+                            <?php foreach ($adjust_types as $lt): ?><option value="<?php echo htmlspecialchars($lt); ?>"><?php echo htmlspecialchars($lt); ?></option><?php endforeach; ?>
                         </select>
                     </div>
                     <div class="mb-3">
