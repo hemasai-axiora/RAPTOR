@@ -35,9 +35,8 @@ $fileUrl = function ($key) { return 'index.php?route=file/show&key=' . urlencode
 
 <link href="<?php echo URLROOT; ?>/assets/css/celebrations.css?v=1.0.0" rel="stylesheet">
 <?php include APPROOT . '/views/celebrations/_banner.php'; ?>
-<div class="row justify-content-center">
-    <div class="col-12 col-md-6 col-xl-3 order-2 order-xl-1"><?php include APPROOT . '/views/celebrations/_birthdays.php'; ?></div>
-    <div class="col-12 col-xl-6 order-1 order-xl-2">
+<div class="row g-3 justify-content-center align-items-start">
+    <div class="col-12 col-lg-7 col-xl-8">
 
         <!-- Shift banner -->
         <div class="pulse-card mb-3">
@@ -229,7 +228,14 @@ $fileUrl = function ($key) { return 'index.php?route=file/show&key=' . urlencode
             Camera and location require HTTPS and browser permission. Keep this tab open during work hours.
         </p>
     </div>
-    <div class="col-12 col-md-6 col-xl-3 order-3"><?php include APPROOT . '/views/celebrations/_holidays.php'; ?></div>
+    <div class="col-12 col-lg-5 col-xl-4">
+        <?php
+            $birthdays = array_slice(array_values(array_filter($birthdays ?? [], fn($b) => ($b->days ?? 0) >= 0)), 0, 3);
+            $upcoming_holidays = array_slice($upcoming_holidays ?? [], 0, 2);
+        ?>
+        <div class="mb-3"><?php include APPROOT . '/views/celebrations/_birthdays.php'; ?></div>
+        <div><?php include APPROOT . '/views/celebrations/_holidays.php'; ?></div>
+    </div>
 </div>
 
 <script>
