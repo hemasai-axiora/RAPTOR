@@ -652,14 +652,15 @@ class LeavesController extends Controller {
 
     /** Leave year from the request, limited to the years the page offers. */
     private function yearFilter(): int {
-        $year = (int) ($_GET['leave_year'] ?? date('Y'));
-        return $year >= 2025 && $year <= (int) date('Y') + 1 ? $year : (int) date('Y');
+        $default = max(2027, (int) date('Y'));
+        $year = (int) ($_GET['leave_year'] ?? $default);
+        return $year >= 2027 && $year <= (int) date('Y') + 1 ? $year : $default;
     }
 
     private function adjustmentError(int $userId, string $leaveType, string $txType, float $days): ?string {
         if ($userId === (int) $_SESSION['user_id']) { return 'You cannot adjust your own leave balance.'; }
-        // Adjustments always apply to the current leave year.
-        if (!in_array($leaveType, $this->leaveTypeNames(true, (int) date('Y')), true)) { return 'Please choose a valid leave type.'; }
+        // Adjustments always apply to the active policy year (2027+).
+        if (!in_array($leaveType, $this->leaveTypeNames(true, max(2027, (int) date('Y'))), true)) { return 'Please choose a valid leave type.'; }
         if (!in_array($txType, ['Manual Adjustment', 'Accrual', 'Carry-Forward', 'Encashment'], true)) { return 'Please choose a valid adjustment type.'; }
         if (abs($days) > 366 || ($days < 0 && in_array($txType, ['Accrual', 'Carry-Forward'], true))) { return 'Enter a valid number of days.'; }
         if ($txType === 'Encashment' && Roster::ready()) {
