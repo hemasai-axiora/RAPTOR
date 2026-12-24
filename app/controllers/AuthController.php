@@ -37,7 +37,7 @@ class AuthController extends Controller {
             if (!$this->validateCsrfToken($csrf)) {
                 $data['password_err'] = 'Security validation failed (CSRF token mismatch).';
                 Security::logEvent('login_csrf_failed', 'warning', null, ['email' => $data['email']]);
-            } elseif (!Security::rateLimit('login:' . Security::clientIp(), $loginLimit, $loginWindow)) {
+            } elseif (!Security::rateLimit('login:' . Security::clientIp() . ':' . strtolower($identifier ?: 'empty'), $loginLimit, $loginWindow)) {
                 $data['password_err'] = 'Too many login attempts. Please wait a few minutes and try again.';
             } elseif (!empty($data['email']) && Security::loginLocked($data['email'])) {
                 $data['password_err'] = 'This login is temporarily locked. Please try again later.';
