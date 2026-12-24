@@ -22,7 +22,7 @@ class DashboardController extends Controller {
             'title' => 'Dashboard Module | Raptor CRM',
             'active_tab' => 'dashboard_module',
             'dashboards' => $dashboards,
-        ];
+        ] + $this->model('Celebration')->forPage();
 
         $this->viewWithLayout('dashboard/index', 'main', $data);
     }
