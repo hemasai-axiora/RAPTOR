@@ -391,6 +391,13 @@
 
                                 </button>
 
+                                <?php if (Policy::canManageEmployees() && (int)$user->user_id !== (int)($_SESSION['user_id'] ?? 0)): ?>
+                                <form method="POST" action="index.php?route=users/unlock/<?php echo (int)$user->user_id; ?>" class="d-inline">
+                                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'] ?? ''); ?>">
+                                    <button type="submit" class="btn btn-outline-warning btn-sm" title="Unlock Login Attempts"><i class="fa-solid fa-unlock"></i></button>
+                                </form>
+                                <?php endif; ?>
+
                                 <?php if (strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? ''))) === 'admin' && (int)$user->user_id !== (int)($_SESSION['user_id'] ?? 0)): ?>
                                 <button type="button" class="btn btn-outline-danger btn-sm btn-delete-user-row" data-id="<?php echo (int)$user->user_id; ?>" data-name="<?php echo htmlspecialchars($user->name); ?>" title="Delete Employee">
                                     <i class="fa-solid fa-trash"></i> Delete

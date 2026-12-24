@@ -790,6 +790,26 @@ class UsersController extends Controller
         $this->redirect('index.php?route=users/index');
     }
 
+    /** Clear failed login lockout for an employee (Admin / HR). */
+    public function unlock($id)
+    {
+        $this->requirePermission('employees', 'edit');
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && $this->validateCsrfToken($_POST['csrf_token'] ?? '')) {
+            $targetId = (int) $id;
+            $db = Database::getInstance()->getConnection();
+            $stmt = $db->prepare('SELECT u.email, u.name, e.employee_code FROM users u LEFT JOIN employees e ON e.user_id = u.user_id WHERE u.user_id = ? LIMIT 1');
+            $stmt->execute([$targetId]);
+            $u = $stmt->fetch(PDO::FETCH_OBJ);
+            if ($u) {
+                $del = $db->prepare('DELETE FROM login_attempts WHERE success = 0 AND (email = ? OR email = ?)');
+                $del->execute([strtolower(trim((string) $u->email)), strtolower(trim((string) ($u->employee_code ?? '')))]);
+                $this->audit('Unlocked employee login attempts', 'users', $targetId);
+                $_SESSION['user_success'] = 'Login lock cleared for ' . htmlspecialchars((string) $u->name) . '.';
+            }
+        }
+        $this->redirect('index.php?route=users/index');
+    }
+
 
 
     /**
