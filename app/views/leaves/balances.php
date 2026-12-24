@@ -110,7 +110,7 @@
                 </div>
                 <div class="col-md-2">
                     <select name="leave_year" class="form-select form-select-sm bg-dark text-white border-secondary" onchange="this.form.submit()">
-                        <?php for ($y = (int) date('Y') + 1; $y >= 2025; $y--): ?><option value="<?php echo $y; ?>" <?php echo (int) ($filters['leave_year'] ?? date('Y')) === $y ? 'selected' : ''; ?>>Year <?php echo $y; ?></option><?php endfor; ?>
+                        <?php for ($y = max(2027, (int) date('Y') + 1); $y >= 2027; $y--): ?><option value="<?php echo $y; ?>" <?php echo (int) ($filters['leave_year'] ?? 2027) === $y ? 'selected' : ''; ?>>Year <?php echo $y; ?></option><?php endfor; ?>
                     </select>
                 </div>
                 <div class="col-md-2 d-flex align-items-center">

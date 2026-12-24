@@ -172,10 +172,11 @@ class Leave extends Model {
         return true;
     }
 
-    /** Years worth showing to employees: this one, and next year's once December starts. @return int[] */
+    /** Years worth showing to employees: 2027 onwards (and next year once December starts). @return int[] */
     public static function holidayYears(?string $today = null): array {
         $today = $today ?? date('Y-m-d');
         $year = (int) substr($today, 0, 4);
+        if ($year < 2027) { return [2027]; }
         return substr($today, 5, 2) === '12' ? [$year, $year + 1] : [$year];
     }
 

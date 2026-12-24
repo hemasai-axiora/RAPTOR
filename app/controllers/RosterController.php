@@ -23,8 +23,9 @@ class RosterController extends Controller {
         $scope = AttendanceAccess::scope('shift_roster.assign');
         $isHr = AttendanceAccess::coversAll('week_offs.manage');
         $tabs = $isHr ? ['assign', 'shifts', 'weekoffs', 'holidays'] : ['assign', 'shifts'];
-        $year = (int) ($_GET['year'] ?? date('Y'));
-        $year = $year >= 2020 && $year <= 2100 ? $year : (int) date('Y');
+        $defaultYear = max(2027, (int) date('Y'));
+        $year = (int) ($_GET['year'] ?? $defaultYear);
+        $year = $year >= 2027 && $year <= 2100 ? $year : $defaultYear;
         $this->viewWithLayout('roster/index', 'main', [
             'title' => 'Shift Roster | Raptor CRM', 'active_tab' => 'shift_roster',
             'tab' => in_array($_GET['tab'] ?? '', $tabs, true) ? $_GET['tab'] : 'assign', 'is_hr' => $isHr,
