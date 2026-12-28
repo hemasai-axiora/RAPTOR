@@ -1054,7 +1054,7 @@
 
                                     <label class="form-label text-secondary">Job Title</label>
 
-                                    <input type="text" name="job_title" id="edit_job_title" class="form-control bg-dark border-secondary text-white" pattern="^[A-Za-z\s&/]{2,}$" title="Please enter a valid job title (alphabetic, spaces, & and / allowed, min 2 characters).">
+                                    <input type="text" name="job_title" id="edit_job_title" class="form-control bg-dark border-secondary text-white" pattern="^[A-Za-z0-9\s&/\-.,()]{2,}$" title="Please enter a valid job title (min 2 characters).">
 
                                 </div>
 
@@ -1258,7 +1258,7 @@
 
                                     <label class="form-label text-secondary">IFSC Code</label>
 
-                                    <input type="text" name="ifsc_code" id="edit_ifsc_code" class="form-control bg-dark border-secondary text-white" pattern="^[A-Z]{4}0[A-Z0-9]{6}$" title="Please enter a valid IFSC code (e.g. SBIN0001234).">
+                                    <input type="text" name="ifsc_code" id="edit_ifsc_code" class="form-control bg-dark border-secondary text-white" pattern="^[A-Z]{4}0[A-Z0-9]{6}$" title="Please enter a valid IFSC code (e.g. SBIN0001234)." oninput="this.value = this.value.toUpperCase()">
 
                                 </div>
 
@@ -1764,6 +1764,19 @@ $(document).ready(function() {
     });
 
 
+
+    // Switch to the Bootstrap tab containing an invalid field so Save Changes never fails silently
+    document.querySelectorAll('.needs-validation-account').forEach(function (form) {
+        form.addEventListener('invalid', function (ev) {
+            const pane = ev.target.closest('.tab-pane');
+            if (pane && !pane.classList.contains('active') && pane.id) {
+                const tabBtn = form.querySelector('[data-bs-target="#' + pane.id + '"]');
+                if (tabBtn && window.bootstrap) {
+                    bootstrap.Tab.getOrCreateInstance(tabBtn).show();
+                }
+            }
+        }, true);
+    });
 
     // Client-side validation for account number matching
 
