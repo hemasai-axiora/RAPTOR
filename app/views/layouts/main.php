@@ -2285,50 +2285,44 @@
                     $table.data('paginated', true);
                     var totalPages = Math.ceil(totalRows / limit);
                     
-                    var $nav = $('<nav class="mt-3 table-pagination-nav"><ul class="pagination pagination-sm justify-content-end mb-0"></ul></nav>');
+                    var $nav = $('<nav class="mt-3 px-3 pb-3 table-pagination-nav"><ul class="pagination pagination-sm flex-wrap justify-content-end mb-0"></ul></nav>');
                     var $ul = $nav.find('ul');
-                    
+
+                    function makeBtn(label, pageNum, cls, disabled, active) {
+                        var $li = $('<li class="page-item' + (cls ? ' ' + cls : '') + (disabled ? ' disabled' : '') + (active ? ' active' : '') + '"><a class="page-link" href="#">' + label + '</a></li>');
+                        if (!disabled && pageNum !== null) {
+                            $li.on('click', function(e) { e.preventDefault(); showPage(pageNum); });
+                        } else if (disabled) {
+                            $li.on('click', function(e) { e.preventDefault(); });
+                        }
+                        return $li;
+                    }
+
                     function showPage(page) {
                         var start = (page - 1) * limit;
                         var end = start + limit;
-                        
                         $rows.hide().slice(start, end).show();
-                        
-                        $ul.find('li.page-item').removeClass('active');
-                        $ul.find('li.page-item[data-page="' + page + '"]').addClass('active');
-                        
-                        $ul.find('.prev-btn').toggleClass('disabled', page === 1);
-                        $ul.find('.next-btn').toggleClass('disabled', page === totalPages);
-                        
                         $table.data('current-page', page);
+
+                        $ul.empty();
+                        $ul.append(makeBtn('&laquo;', page - 1, 'prev-btn', page <= 1, false));
+                        if (totalPages <= 9) {
+                            for (var i = 1; i <= totalPages; i++) {
+                                $ul.append(makeBtn(i, i, '', false, i === page));
+                            }
+                        } else {
+                            $ul.append(makeBtn(1, 1, '', false, page === 1));
+                            var winStart = Math.max(2, page - 2);
+                            var winEnd = Math.min(totalPages - 1, page + 2);
+                            if (winStart > 2) $ul.append(makeBtn('&hellip;', null, '', true, false));
+                            for (var i = winStart; i <= winEnd; i++) {
+                                $ul.append(makeBtn(i, i, '', false, i === page));
+                            }
+                            if (winEnd < totalPages - 1) $ul.append(makeBtn('&hellip;', null, '', true, false));
+                            $ul.append(makeBtn(totalPages, totalPages, '', false, page === totalPages));
+                        }
+                        $ul.append(makeBtn('&raquo;', page + 1, 'next-btn', page >= totalPages, false));
                     }
-                    
-                    var $prevLi = $('<li class="page-item prev-btn"><a class="page-link" href="#" aria-label="Previous"><span aria-hidden="true">&laquo;</span></a></li>');
-                    $prevLi.on('click', function(e) {
-                        e.preventDefault();
-                        var cur = $table.data('current-page') || 1;
-                        if (cur > 1) showPage(cur - 1);
-                    });
-                    $ul.append($prevLi);
-                    
-                    for (var i = 1; i <= totalPages; i++) {
-                        var $li = $('<li class="page-item" data-page="' + i + '"><a class="page-link" href="#">' + i + '</a></li>');
-                        $li.on('click', (function(pageNumber) {
-                            return function(e) {
-                                e.preventDefault();
-                                showPage(pageNumber);
-                            };
-                        })(i));
-                        $ul.append($li);
-                    }
-                    
-                    var $nextLi = $('<li class="page-item next-btn"><a class="page-link" href="#" aria-label="Next"><span aria-hidden="true">&raquo;</span></a></li>');
-                    $nextLi.on('click', function(e) {
-                        e.preventDefault();
-                        var cur = $table.data('current-page') || 1;
-                        if (cur < totalPages) showPage(cur + 1);
-                    });
-                    $ul.append($nextLi);
                     
                     var $parent = $table.parent();
                     if ($parent.hasClass('table-responsive')) {
