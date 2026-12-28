@@ -1355,6 +1355,7 @@
         $isTopMgmt = in_array($role, ['admin', 'ceo', 'employer'], true);
         $isItTeam = !$isTopMgmt && (str_contains($userTeamName, 'it team') || str_contains($userDeptName, 'it operations') || $userTeamName === 'it');
         $isMarketingTeam = $isTopMgmt || str_contains($userTeamName, 'marketing') || str_contains($userDeptName, 'marketing') || in_array($role, ['sales_person', 'analyst'], true);
+        $isMarketingOrSales = $isMarketingTeam || str_contains($userTeamName, 'sales') || str_contains($userDeptName, 'sales');
     ?>
     <div id="wrapper">
         <!-- Sidebar Navigation -->
@@ -1372,7 +1373,7 @@
             
             <ul class="sidebar-menu">
                 <!-- 1. Dashboard Accordion Group -->
-                <?php if (!$isItTeam): ?>
+                <?php if ($isMarketingOrSales): ?>
                 <li class="menu-section" data-section="dashboard">
                     <div class="menu-section-header" title="Dashboard">
                         <i class="fa-solid fa-chart-line section-icon"></i>
@@ -1458,7 +1459,7 @@
                             </a>
                         </li>
                         <?php endif; ?>
-                        <?php if (!$isItTeam): ?>
+                        <?php if ($isMarketingOrSales): ?>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'followups') ? 'active' : ''; ?>">
                             <a href="index.php?route=followups/index">
                                 <i class="fa-solid fa-bell"></i><span>My Follow-ups</span>
@@ -1477,7 +1478,8 @@
                 <?php endif; ?>
 
                 <!-- 3. CRM & Sales Accordion Group -->
-                <?php if (!$isItTeam && in_array($role, ['admin', 'ceo', 'employer', 'manager', 'team_leader', 'sales_person', 'analyst', 'employee', 'hr'], true)): ?>
+                <?php if ($isMarketingOrSales): ?>
+                <li class="menu-section" data-section="crm">
                 <li class="menu-section" data-section="crm">
                     <div class="menu-section-header" title="CRM & Sales">
                         <i class="fa-solid fa-crosshairs section-icon"></i>
