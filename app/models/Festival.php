@@ -244,7 +244,8 @@ class Festival extends Model {
             $time, (int) !empty($in['show_in_app']), (int) !empty($in['is_active']), $auto, $audiences, $channels, $approver];
         if ($id) {
             $this->run('UPDATE festivals SET name=?, greeting=?, category=?, region=?, date_rule=?, date_note=?, theme=?, template_id=?, send_time=?, show_in_app=?, is_active=?,
-                        auto_send=?, auto_audiences=?, auto_channels=?, auto_approved_by=? WHERE festival_id=?', [...$values, $id]);
+                        auto_send=?, auto_paused=IF(?=0, 0, auto_paused), auto_audiences=?, auto_channels=?, auto_approved_by=? WHERE festival_id=?',
+                        [...array_slice($values, 0, 12), $auto, ...array_slice($values, 12), $id]);
         } else {
             $code = trim(preg_replace('/[^A-Z0-9]+/', '_', strtoupper($name)), '_') ?: 'FESTIVAL';
             $code = substr($code, 0, 50);
@@ -299,5 +300,69 @@ class Festival extends Model {
 
     public function archivePoster(int $id): void {
         $this->run('UPDATE festival_posters SET is_archived = 1 WHERE poster_id = ?', [$id]);
+    }
+
+    // ── Automated wishes ───────────────────────────────────────────────────
+
+    /** All festivals configured for automatic sending, with their next date and any prepared wish. */
+    public function automaticList(int $year): array {
+        $this->ensureYear($year);
+        $this->ensureYear($year + 1);
+        $today = date('Y-m-d');
+        return $this->run(
+            "SELECT f.*, t.name AS template_name, t.subject AS template_subject, t.body AS template_body,
+                    d.festival_date_id, d.year AS next_year, d.festival_date AS next_date, COALESCE(d.is_confirmed, 0) AS next_confirmed,
+                    w.wish_id, w.status AS wish_status, w.send_at AS wish_send_at
+             FROM festivals f
+             LEFT JOIN wish_templates t ON t.template_id = f.template_id
+             LEFT JOIN festival_dates d ON d.festival_date_id = (
+                 SELECT d2.festival_date_id FROM festival_dates d2
+                 WHERE d2.festival_id = f.festival_id AND d2.festival_date >= ?
+                 ORDER BY d2.festival_date ASC LIMIT 1
+             )
+             LEFT JOIN wishes w ON w.festival_date_id = d.festival_date_id AND w.auto_key = 1
+             WHERE f.auto_send = 1
+             ORDER BY f.auto_paused ASC, d.festival_date IS NULL, d.festival_date ASC, f.name ASC",
+            [$today]
+        )->fetchAll(PDO::FETCH_OBJ);
+    }
+
+    /** Create or edit an automated wish configuration for a festival. */
+    public function saveAutomatic(int $festivalId, array $in, int $userId): ?string {
+        $fest = $this->find($festivalId);
+        if (!$fest) { return 'Choose a valid festival.'; }
+        $templateId = (int) ($in['template_id'] ?? 0);
+        $tpl = $this->template($templateId);
+        if (!$tpl) { return 'Choose a greeting template.'; }
+        $time = substr((string) ($in['send_time'] ?? ''), 0, 5);
+        if ($error = Wish::timeError($time)) { return $error; }
+        $audiences = self::pick($in['auto_audiences'] ?? [], self::AUDIENCES);
+        $channels = self::pick($in['auto_channels'] ?? [], array_diff_key(self::CHANNELS, ['whatsapp' => 1]));
+        if ($audiences === '' || $channels === '') { return 'Choose at least one audience and one channel.'; }
+        if ($channels === 'in_app' && !str_contains($audiences, 'employees')) {
+            return 'In-app notifications reach employees only. Add email for clients and customers.';
+        }
+        $paused = (int) !empty($in['auto_paused']);
+        $this->run(
+            'UPDATE festivals SET auto_send = 1, auto_paused = ?, template_id = ?, send_time = ?, auto_audiences = ?, auto_channels = ?, auto_approved_by = ? WHERE festival_id = ?',
+            [$paused, $templateId, "{$time}:00", $audiences, $channels, $userId, $festivalId]
+        );
+        // Sync any upcoming automatic wish that has not started sending yet.
+        $this->run(
+            "UPDATE wishes w JOIN festival_dates d ON d.festival_date_id = w.festival_date_id
+             SET w.audiences = ?, w.channels = ?, w.subject = ?, w.body = ?, w.send_time = ?,
+                 w.send_at = TIMESTAMP(DATE_SUB(d.festival_date, INTERVAL w.advance_days DAY), ?)
+             WHERE d.festival_id = ? AND d.festival_date >= CURDATE() AND w.auto_key = 1 AND w.status IN ('draft', 'approved')",
+            [$audiences, $channels, $tpl->subject, $tpl->body, "{$time}:00", "{$time}:00", $festivalId]
+        );
+        return null;
+    }
+
+    /** Pause or resume an individual automated wish. */
+    public function setAutomaticPaused(int $festivalId, bool $paused): bool {
+        $fest = $this->find($festivalId);
+        if (!$fest || !$fest->auto_send) { return false; }
+        $this->run('UPDATE festivals SET auto_paused = ? WHERE festival_id = ? AND auto_send = 1', [(int) $paused, $festivalId]);
+        return true;
     }
 }

@@ -39,6 +39,40 @@
         theme.addEventListener('change', show); kind.form.addEventListener('fw:filled', show);
     }
 
+    // Automate Wishes: sync festival defaults on Create, and populate View modal.
+    const autoForm = $('#fw-auto-form');
+    if (autoForm) {
+        const festSel = $('#fa-festival_id', autoForm);
+        let isCreate = false;
+        autoForm.addEventListener('fw:filled', () => {
+            isCreate = $('.modal-title', autoForm.closest('.modal')).textContent.startsWith('Create');
+        });
+        festSel.addEventListener('change', () => {
+            if (!isCreate) { return; }
+            const opt = festSel.selectedOptions[0];
+            if (opt && opt.dataset.template) { $('#fa-template_id', autoForm).value = opt.dataset.template; }
+            if (opt && opt.dataset.time) { $('#fa-send_time', autoForm).value = opt.dataset.time; }
+        });
+    }
+    all('[data-auto-view]').forEach((btn) => btn.addEventListener('click', () => {
+        const d = JSON.parse(btn.dataset.autoView), modal = $('#fw-auto-view');
+        $('#fv-greeting', modal).textContent = d.greeting || d.name;
+        $('#fv-subject', modal).textContent = d.subject || '';
+        $('#fv-body', modal).textContent = d.body || '';
+        $('#fv-name', modal).textContent = d.name;
+        $('#fv-date', modal).textContent = d.date_label;
+        $('#fv-time', modal).textContent = d.time_label;
+        $('#fv-audiences', modal).textContent = d.audiences_label;
+        $('#fv-channels', modal).textContent = d.channels_label;
+        const st = $('#fv-status', modal);
+        st.textContent = d.status_label;
+        st.className = 'fw-tag ' + (d.status_class || 'is-approved');
+        const link = $('#fv-wish-link', modal);
+        if (d.wish_id) { link.href = 'index.php?route=wishes/show/' + d.wish_id; link.hidden = false; } else { link.hidden = true; }
+        window.FestivalScenes.set($('#fv-scene', modal), d.theme || 'confetti');
+        bootstrap.Modal.getOrCreateInstance(modal).show();
+    }));
+
     // Full-screen animation.
     all('button.fw-scene').forEach((b) => b.addEventListener('click', () => {
         const d = document.createElement('dialog'); d.className = 'fw-stage'; d.setAttribute('aria-label', b.getAttribute('aria-label'));

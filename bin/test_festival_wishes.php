@@ -36,10 +36,10 @@ fw_eq([str_contains($html, '<script>'), str_contains($html, '<b>'), str_contains
 fw_eq([str_contains($text, 'Unsubscribe: https://x.test/s'), str_contains(WishSender::emailBody((object) ['theme' => 'x', 'greeting' => 'g', 'recipient_name' => 'n'], 'm', 'c', ['card' => 'u'])[0], 'Unsubscribe')], [true, false], 'unsubscribe link only when given');
 
 // Every scene, template and rule named by the migration must exist.
-$js = file_get_contents(dirname(__DIR__) . '/public/assets/js/festival-scenes.js');
+$js = str_replace("\r\n", "\n", file_get_contents(dirname(__DIR__) . '/public/assets/js/festival-scenes.js'));
 preg_match_all('/^        (\w+)\(w, h, r, f\) \{/m', $js, $scenes);
 fw_eq(array_values(array_diff(array_keys(Festival::THEMES), $scenes[1])), [], 'every theme has an animation');
-$seed = file_get_contents(dirname(__DIR__) . '/migrations/0111_festival_wishes.php');
+$seed = str_replace("\r\n", "\n", file_get_contents(dirname(__DIR__) . '/migrations/0111_festival_wishes.php'));
 preg_match_all("/'(fixed:[\d-]+|nth:[\d-]+|easter:-?\d+|variable)', (null|'(\d\d-\d\d)'), .*?, '(\w+)', '(\w+)'\],$/m", $seed, $rows, PREG_SET_ORDER);
 fw_eq(count($rows), 83, 'all 83 seeded festivals read');
 fw_eq(array_filter($rows, fn($r) => !isset(Festival::THEMES[$r[4]]) || !str_contains($seed, "    ['{$r[5]}', ") || ($r[1] === 'variable' ? Festival::parseDate("2027-{$r[3]}") : Festival::dateFor($r[1], 2028)) === null), [], 'seeded rules, themes and templates are valid');

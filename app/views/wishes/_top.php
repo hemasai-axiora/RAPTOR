@@ -10,7 +10,7 @@ $whenText = fn(int $d) => $d === 0 ? 'Today' : ($d === 1 ? 'Tomorrow' : "In {$d}
 <script src="<?php echo URLROOT; ?>/assets/js/festival-scenes.js?v=1.0.1" defer></script>
 <script src="<?php echo URLROOT; ?>/assets/js/wishes.js?v=1.0.1" defer></script>
 <nav class="fw-tabs" aria-label="Festival and wishes">
-    <?php foreach (['index' => 'Overview', 'festivals' => 'Festivals', 'sent' => 'Wishes', 'templates' => 'Templates', 'posters' => 'Posters', 'animations' => 'Animations'] as $k => $l): ?>
+    <?php foreach (['index' => 'Overview', 'festivals' => 'Festivals', 'sent' => 'Wishes', 'automatic' => 'Automate Wishes', 'templates' => 'Templates', 'posters' => 'Posters', 'animations' => 'Animations'] as $k => $l): ?>
     <a href="index.php?route=wishes/<?php echo $k; ?>" <?php echo $tab === $k ? 'class="active" aria-current="page"' : ''; ?>><?php echo $l; ?></a>
     <?php endforeach; ?>
     <?php if ($can_manage): ?><a class="btn btn-primary fw-new" href="index.php?route=wishes/compose">New wish</a><?php endif; ?>

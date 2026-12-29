@@ -66,6 +66,19 @@ class WishesController extends Controller {
         $this->page('sent', 'Wishes', ['wishes' => $this->wishes->all($status), 'status' => $status]);
     }
 
+    public function automatic() {
+        $this->requirePermission('wishes', 'view');
+        $year = (int) date('Y');
+        $this->page('automatic', 'Automate Wishes', [
+            'auto_wishes' => $this->festivals->automaticList($year),
+            'festivals' => array_values(array_filter($this->festivals->yearList($year), fn($f) => (int) $f->is_active === 1)),
+            'templates' => $this->festivals->templates(true),
+            'paused' => $this->wishes->paused(),
+            'company' => $this->wishes->companyName(),
+            'year' => $year,
+        ]);
+    }
+
     public function templates() {
         $this->requirePermission('wishes', 'view');
         $this->page('templates', 'Greeting Templates', ['templates' => $this->festivals->templates()]);
@@ -243,7 +256,29 @@ class WishesController extends Controller {
         $on = !empty($_POST['paused']);
         $this->wishes->setPaused($on);
         $this->audit($on ? 'Paused all festival wishes' : 'Resumed festival wishes', 'settings');
-        $this->finish(null, $on ? 'All festival wishes are paused.' : 'Sending resumed.', 'index');
+        $to = ($_POST['redirect_to'] ?? '') === 'automatic' ? 'automatic' : 'index';
+        $this->finish(null, $on ? 'All festival wishes are paused.' : 'Sending resumed.', $to);
+    }
+
+    public function saveAutomatic() {
+        $this->post('approve', 'automatic');
+        $id = (int) ($_POST['festival_id'] ?? 0);
+        $error = $this->festivals->saveAutomatic($id, $_POST, (int) $_SESSION['user_id']);
+        if ($error === null) {
+            $this->audit('Saved automated wish', 'festivals', $id, null, array_diff_key($_POST, ['csrf_token' => 1]));
+        }
+        $this->finish($error, 'Automated wish saved.', 'automatic');
+    }
+
+    public function toggleAutomaticPause() {
+        $this->post('approve', 'automatic');
+        $id = (int) ($_POST['festival_id'] ?? 0);
+        $on = !empty($_POST['paused']);
+        $ok = $this->festivals->setAutomaticPaused($id, $on);
+        if ($ok) {
+            $this->audit($on ? 'Paused automated wish' : 'Resumed automated wish', 'festivals', $id);
+        }
+        $this->finish($ok ? null : 'Automated wish not found.', $on ? 'Automated wish paused.' : 'Automated wish resumed.', 'automatic');
     }
 
     // ── Public, by token ───────────────────────────────────────────────────
