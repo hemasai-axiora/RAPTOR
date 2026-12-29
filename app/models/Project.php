@@ -8,11 +8,14 @@
 if (!class_exists('CheckinService')) {
     require_once APPROOT . '/services/CheckinService.php';
 }
+if (!class_exists('ProjectFinance')) {
+    require_once APPROOT . '/models/ProjectFinance.php';
+}
 
 class Project extends Model {
 
-    /** Roles that see every project. */
-    public const ALL_ACCESS_ROLES = ['admin', 'ceo', 'employer', 'hr'];
+    /** Roles that see every project (finance: read only, to follow budgets and costs). */
+    public const ALL_ACCESS_ROLES = ['admin', 'ceo', 'employer', 'hr', 'finance'];
     /** Roles that may create projects. */
     public const CREATOR_ROLES = ['admin', 'ceo', 'employer', 'manager', 'team_leader'];
 
@@ -70,8 +73,7 @@ class Project extends Model {
         $sql = 'SELECT p.*, m.name AS manager_name, tm.name AS team_name,
                        (SELECT COUNT(*) FROM project_members pm WHERE pm.project_id = p.project_id) AS member_count,
                        (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.project_id) AS task_total,
-                       (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.project_id AND t.status = \'completed\') AS task_done,
-                       (SELECT COALESCE(SUM(c.minutes), 0) FROM task_checkins c WHERE c.project_id = p.project_id) AS logged_minutes
+                       (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.project_id AND t.status = \'completed\') AS task_done
                 FROM projects p
                 LEFT JOIN users m ON p.manager_user_id = m.user_id
                 LEFT JOIN teams tm ON p.team_id = tm.team_id
@@ -90,7 +92,10 @@ class Project extends Model {
         $sql .= " ORDER BY FIELD(p.status, 'active', 'planning', 'on_hold', 'completed', 'cancelled'), p.end_date IS NULL, p.end_date ASC, p.name ASC";
         $this->query($sql);
         foreach ($params as $k => $v) { $this->bind($k, $v); }
-        return $this->resultSet();
+        $projects = $this->resultSet();
+        $minutes = $projects ? (new ProjectFinance())->minutesByProject(array_map(fn($p) => (int) $p->project_id, $projects)) : [];
+        foreach ($projects as $p) { $p->logged_minutes = $minutes[(int) $p->project_id] ?? 0; }
+        return $projects;
     }
 
     public function getProject(int $id) {
@@ -156,7 +161,6 @@ class Project extends Model {
 
     public function getMembers(int $projectId): array {
         $this->query('SELECT pm.*, u.name, u.email, r.role_name,
-                             (SELECT COALESCE(SUM(c.minutes), 0) FROM task_checkins c WHERE c.project_id = pm.project_id AND c.user_id = pm.user_id) AS logged_minutes,
                              (SELECT COUNT(*) FROM tasks t WHERE t.project_id = pm.project_id AND t.assigned_to_user_id = pm.user_id AND t.status <> \'completed\') AS open_tasks
                       FROM project_members pm
                       JOIN users u ON pm.user_id = u.user_id
@@ -164,7 +168,10 @@ class Project extends Model {
                       WHERE pm.project_id = :p
                       ORDER BY u.name ASC');
         $this->bind(':p', $projectId);
-        return $this->resultSet();
+        $members = $this->resultSet();
+        $minutes = (new ProjectFinance())->minutesInProject($projectId, 'user_id');
+        foreach ($members as $m) { $m->logged_minutes = $minutes[(int) $m->user_id] ?? 0; }
+        return $members;
     }
 
     public function addMember(int $projectId, int $userId, ?string $label, ?int $addedBy): bool {
@@ -202,7 +209,6 @@ class Project extends Model {
 
     public function getTasks(int $projectId): array {
         $this->query('SELECT t.*, a.name AS assignee_name,
-                             (SELECT COALESCE(SUM(c.minutes), 0) FROM task_checkins c WHERE c.task_id = t.task_id) AS logged_minutes,
                              (SELECT MAX(c.created_at) FROM task_checkins c WHERE c.task_id = t.task_id) AS last_checkin_at,
                              (SELECT c.work_status FROM task_checkins c WHERE c.task_id = t.task_id ORDER BY c.created_at DESC, c.checkin_id DESC LIMIT 1) AS last_work_status
                       FROM tasks t
@@ -210,7 +216,10 @@ class Project extends Model {
                       WHERE t.project_id = :p
                       ORDER BY FIELD(t.status, \'in_progress\', \'pending\', \'completed\'), t.deadline ASC, t.task_id ASC');
         $this->bind(':p', $projectId);
-        return $this->resultSet();
+        $tasks = $this->resultSet();
+        $minutes = (new ProjectFinance())->minutesInProject($projectId, 'task_id');
+        foreach ($tasks as $t) { $t->logged_minutes = $minutes[(int) $t->task_id] ?? 0; }
+        return $tasks;
     }
 
     public function addTask(int $projectId, array $d, int $creatorId) {

@@ -18,14 +18,19 @@ class TasksController extends Controller {
             'review_status' => $_GET['review_status'] ?? '',
             'start_date' => $_GET['start_date'] ?? '',
             'end_date' => $_GET['end_date'] ?? '',
-        ];
+        ] + $this->deadlineFilters();
         if (Policy::isEmployee() && empty($_GET['assigned_to_user_id'])) {
             // Employee sees tasks assigned to them or their team via $visibleUserIds scoping
         }
 
         $teamModel = $this->model('Team');
         $visible = $this->visibleUserIds();
+        $projects = $this->projects();
         $data = [
+            'task_view' => ($_GET['view'] ?? '') === 'deadlines' ? 'deadlines' : 'board',
+            'projects' => $projects,
+            'own_projects' => array_filter($projects, fn($p) => $this->model('Project')->canManage($p, (string) $_SESSION['user_role'], (int) $_SESSION['user_id'])),
+            'milestones' => $this->milestones($filters, null, date('Y-m-d', strtotime('+60 days')), true),
             'title' => 'Task Board | Raptor CRM',
             'active_tab' => 'operations',
             'tasks' => $this->taskModel->getTasks($visible, $filters),
@@ -55,7 +60,7 @@ class TasksController extends Controller {
             'team_id'             => $_GET['team_id'] ?? '',
             'start_date'          => $monthStart,
             'end_date'            => $monthEnd,
-        ];
+        ] + $this->deadlineFilters();
 
         $role = strtolower(trim((string)($_SESSION['user_role'] ?? $_SESSION['role_name'] ?? '')));
         $visible = in_array($role, ['admin', 'manager', 'hr', 'ceo', 'employer'], true)
@@ -74,10 +79,43 @@ class TasksController extends Controller {
             'prev_month'  => date('Y-m', strtotime($monthStart . ' -1 month')),
             'next_month'  => date('Y-m', strtotime($monthStart . ' +1 month')),
             'tasks'       => $allTasks,
+            'projects'    => $this->projects(),
+            'milestones'  => $this->milestones($filters, $monthStart, $monthEnd, false),
             'assignees'   => $this->getAssignees(),
             'teams'       => $teamModel->getTeams(),
             'filters'     => $filters,
         ]);
+    }
+
+    /** Project, priority, status and due filters shared by the board, the deadline list and the calendar. */
+    private function deadlineFilters(): array {
+        $pick = fn(string $key, array $allowed) => in_array($_GET[$key] ?? '', $allowed, true) ? $_GET[$key] : '';
+        return [
+            'project_id' => (int) ($_GET['project_id'] ?? 0) ?: '',
+            'priority'   => $pick('priority', ['high', 'medium', 'low']),
+            'status'     => $pick('status', Task::STATUSES),
+            'due'        => $pick('due', ['overdue', 'today', 'upcoming']),
+        ];
+    }
+
+    private function projects(): array {
+        return $this->model('Project')->getProjects((string) ($_SESSION['user_role'] ?? ''), (int) $_SESSION['user_id']);
+    }
+
+    /** Milestones of visible projects. They have no employee, team, priority or task status, so those filters hide them. */
+    private function milestones(array $filters, ?string $from, string $to, bool $openOnly): array {
+        foreach (['assigned_to_user_id', 'team_id', 'priority', 'status', 'review_status'] as $k) {
+            if (!empty($filters[$k])) { return []; }
+        }
+        $ids = array_map(fn($p) => (int) $p->project_id, $this->projects());
+        if ($filters['project_id']) { $ids = array_intersect($ids, [$filters['project_id']]); }
+        $today = date('Y-m-d');
+        return array_values(array_filter($this->model('ProjectDeadline')->between($ids, $from, $to, $openOnly), fn($m) => match ($filters['due']) {
+            'overdue'  => !$m->completed_at && $m->due_date < $today,
+            'today'    => $m->due_date === $today,
+            'upcoming' => !$m->completed_at && $m->due_date >= $today && $m->due_date <= date('Y-m-d', strtotime('+7 days')),
+            default    => true,
+        } && (empty($filters['start_date']) || $m->due_date >= $filters['start_date']) && (empty($filters['end_date']) || $m->due_date <= $filters['end_date'])));
     }
 
     public function add() {
@@ -138,7 +176,19 @@ class TasksController extends Controller {
                 return;
             }
 
+            $projectId = (int) ($_POST['project_id'] ?? 0);
+            if ($projectId > 0) {
+                $projectModel = $this->model('Project');
+                if (!$projectModel->canManage($projectModel->getProject($projectId), (string) $_SESSION['user_role'], (int) $_SESSION['user_id'])
+                    || ($assignedTo !== '' && !$projectModel->isMember($projectId, (int) $assignedTo))) {
+                    $_SESSION['task_error'] = 'Choose a project you manage, and an employee who is a member of it.';
+                    $this->redirect('index.php?route=tasks/index');
+                    return;
+                }
+            }
+
             $data = [
+                'project_id' => $projectId ?: null,
                 'assigned_to_user_id' => $assignedTo ?: null,
                 'team_id' => $teamId ?: null,
                 'created_by_user_id' => $_SESSION['user_id'],

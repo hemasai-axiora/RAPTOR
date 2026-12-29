@@ -162,7 +162,8 @@ class CheckinsController extends Controller {
         if ($err !== null) {
             return 'Not added to your timesheet: ' . $err;
         }
-        $entryId = $this->timesheets->addOrMergeAutoEntry((int) $sheet->timesheet_id, $today, (int) $task->task_id, $project, $task->title, $minutes, $note);
+        $entryId = $this->timesheets->addOrMergeAutoEntry((int) $sheet->timesheet_id, $today, (int) $task->task_id, $project, $task->title, $minutes, $note,
+            $task->project_id ? (int) $task->project_id : null);
         if ($entryId) {
             $this->checkins->linkTimesheetEntry($checkinId, $entryId);
             return TimesheetService::formatMinutes($minutes) . ' added to your timesheet.';

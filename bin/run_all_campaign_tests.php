@@ -40,6 +40,7 @@ $suites = [
     'HRMS: Timesheet Rules'              => 'bin/test_timesheets.php',
     'HRMS: Leave & Attendance Fixes'     => 'bin/test_leave_fixes.php',
     'HRMS: Projects & Hourly Check-ins'  => 'bin/test_task_checkins.php',
+    'Projects: Costing, OPEX & Deadlines' => 'bin/test_project_costing.php',
     'Work Board: Kanban Rules'           => 'bin/test_task_board.php',
     'HRMS: Attendance Report & LOP'      => 'bin/test_attendance_report.php',
     'HRMS: Shifts, Deductions & Leave Policy' => 'bin/test_attendance_management.php',

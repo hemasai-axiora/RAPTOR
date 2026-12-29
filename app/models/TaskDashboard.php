@@ -71,6 +71,7 @@ class TaskDashboard extends Model {
                 SUM(t.status = 'completed') AS completed_all,
                 SUM(t.status <> 'completed' AND t.deadline < :now1) AS overdue,
                 SUM(t.status <> 'completed' AND t.deadline BETWEEN :now2 AND :wk) AS due_week,
+                SUM(t.status <> 'completed' AND t.priority = 'high') AS high_pending,
                 SUM(t.status = 'completed' AND t.completed_at >= :f1) AS completed_period,
                 SUM(t.status = 'completed' AND t.completed_at >= :f2 AND t.completed_at <= t.deadline) AS on_time_period
             FROM tasks t WHERE {$this->scopeSql}",
@@ -81,7 +82,7 @@ class TaskDashboard extends Model {
                              WHERE {$this->scopeSql} AND c.created_at >= :f", [':f' => $from . ' 00:00:00'], true);
 
         $out = [];
-        foreach (['open_tasks', 'pending', 'in_progress', 'blocked', 'completed_all', 'overdue', 'due_week', 'completed_period', 'on_time_period'] as $k) {
+        foreach (['open_tasks', 'pending', 'in_progress', 'blocked', 'completed_all', 'overdue', 'due_week', 'high_pending', 'completed_period', 'on_time_period'] as $k) {
             $out[$k] = (int) ($row->$k ?? 0);
         }
         $out['logged_minutes'] = (int) ($hours->m ?? 0);

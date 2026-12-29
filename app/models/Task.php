@@ -41,12 +41,13 @@ class Task extends Model {
     public function getTasks(?array $visibleUserIds = null, array $filters = []) {
         [$where, $params] = $this->buildWhere($visibleUserIds, $filters);
         $this->query('SELECT t.*, u_assignee.name AS assignee_name, u_creator.name AS creator_name,
-                             u_reviewer.name AS reviewer_name, tm.name AS team_name
+                             u_reviewer.name AS reviewer_name, tm.name AS team_name, p.name AS project_name
                       FROM tasks t
                       LEFT JOIN users u_assignee ON t.assigned_to_user_id = u_assignee.user_id
                       LEFT JOIN users u_creator ON t.created_by_user_id = u_creator.user_id
                       LEFT JOIN users u_reviewer ON t.reviewed_by = u_reviewer.user_id
                       LEFT JOIN teams tm ON t.team_id = tm.team_id
+                      LEFT JOIN projects p ON t.project_id = p.project_id
                       ' . $where . '
                       ORDER BY t.deadline ASC, t.task_id ASC');
         $this->bindParams($params);
@@ -60,14 +61,15 @@ class Task extends Model {
 
     public function addTask($data) {
         $this->query('INSERT INTO tasks
-            (assigned_to_user_id, team_id, created_by_user_id, title, description, start_date, priority, deadline,
+            (assigned_to_user_id, team_id, project_id, created_by_user_id, title, description, start_date, priority, deadline,
              status, progress_percent, estimated_hours, remarks)
             VALUES
-            (:assigned, :team_id, :creator, :title, :desc, :start_date, :priority, :deadline,
+            (:assigned, :team_id, :project_id, :creator, :title, :desc, :start_date, :priority, :deadline,
              :status, :progress, :estimated, :remarks)');
 
         $this->bind(':assigned', !empty($data['assigned_to_user_id']) ? (int) $data['assigned_to_user_id'] : null);
         $this->bind(':team_id', !empty($data['team_id']) ? (int) $data['team_id'] : null);
+        $this->bind(':project_id', !empty($data['project_id']) ? (int) $data['project_id'] : null);
         $this->bind(':creator', (int) $data['created_by_user_id']);
         $this->bind(':title', $data['title']);
         $this->bind(':desc', $data['description'] ?? null);
@@ -210,6 +212,8 @@ class Task extends Model {
                       FROM tasks t
                       WHERE t.status <> "completed"
                         AND COALESCE(t.is_archived, 0) = 0
+                        -- A project task stays on its project as overdue; a copy would leave the project and take its hours along.
+                        AND t.project_id IS NULL
                         AND DATE(t.deadline) < :date
                         AND NOT EXISTS (
                             SELECT 1 FROM tasks c
@@ -323,7 +327,18 @@ class Task extends Model {
             $params[':team_id'] = (int)$filters['team_id'];
         }
 
-        foreach (['task_id', 'assigned_to_user_id', 'status', 'review_status'] as $field) {
+        $now = date('Y-m-d H:i:s');
+        $due = [
+            'overdue'  => ['t.status <> "completed" AND t.deadline < :due_a', [$now]],
+            'today'    => ['DATE(t.deadline) = :due_a', [date('Y-m-d')]],
+            'upcoming' => ['t.status <> "completed" AND t.deadline BETWEEN :due_a AND :due_b', [$now, date('Y-m-d H:i:s', strtotime('+7 days'))]],
+        ][$filters['due'] ?? ''] ?? null;
+        if ($due) {
+            $where[] = $due[0];
+            $params += array_combine(array_slice([':due_a', ':due_b'], 0, count($due[1])), $due[1]);
+        }
+
+        foreach (['task_id', 'assigned_to_user_id', 'project_id', 'priority', 'status', 'review_status'] as $field) {
             if (isset($filters[$field]) && $filters[$field] !== '') {
                 $where[] = 't.' . $field . ' = :' . $field;
                 $params[':' . $field] = $filters[$field];

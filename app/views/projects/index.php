@@ -9,9 +9,9 @@ $pjStatuses = ['' => 'All', 'active' => 'Active', 'planning' => 'Planning', 'on_
     <div class="ts-header">
         <i class="fa-solid fa-diagram-project"></i>
         <h4>Projects</h4>
-        <div class="ms-auto d-flex gap-2">
+        <div class="ms-auto d-flex flex-wrap justify-content-end gap-2">
             <a href="index.php?route=board/index" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-table-columns me-1"></i>Work Board</a>
-            <a href="index.php?route=projects/dashboard" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-chart-pie me-1"></i>Dashboard</a>
+            <a href="index.php?route=projects/dashboard" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-chart-pie me-1"></i>Projects Workboard</a>
             <a href="index.php?route=checkins/index" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-list-check me-1"></i>My Tasks</a>
             <?php if ($can_create): ?>
                 <button class="btn btn-sm btn-primary" type="button" data-bs-toggle="collapse" data-bs-target="#pj-create"><i class="fa-solid fa-plus me-1"></i>New Project</button>

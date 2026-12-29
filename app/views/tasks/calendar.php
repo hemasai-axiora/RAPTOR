@@ -31,7 +31,11 @@ foreach ($tasks as $t) {
 $monthPct = $monthTotal > 0 ? (int) round(($monthDone / $monthTotal) * 100) : 0;
 
 $filterQs = '&assigned_to_user_id=' . urlencode((string)($filters['assigned_to_user_id'] ?? ''))
-          . '&team_id=' . urlencode((string)($filters['team_id'] ?? ''));
+          . '&team_id=' . urlencode((string)($filters['team_id'] ?? ''))
+          . '&' . http_build_query(['project_id' => $filters['project_id'], 'priority' => $filters['priority'], 'status' => $filters['status']]);
+
+$milestonesByDate = [];
+foreach ($milestones as $ms) { $milestonesByDate[$ms->due_date][] = $ms; }
 
 $dayPayloads = [];
 ?>
@@ -44,6 +48,9 @@ $dayPayloads = [];
     padding: 1.25rem;
     box-shadow: 0 4px 20px rgba(15, 23, 42, 0.04);
 }
+.tc-milestone { display: block; margin-top: .25rem; padding: .05rem .35rem; border-radius: 6px; font-size: .68rem; font-weight: 700; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--primary-soft); color: var(--primary); }
+.tc-milestone.is-late { background: rgba(239, 68, 68, .12); color: var(--danger); }
+.tc-milestone.is-done { background: rgba(16, 185, 129, .12); color: var(--success); }
 .tc-header-bar {
     display: flex;
     flex-wrap: wrap;
@@ -289,6 +296,9 @@ $dayPayloads = [];
         <a href="index.php?route=board/index" class="btn btn-sm btn-primary">
             <i class="fa-solid fa-table-columns me-1"></i>Work Board
         </a>
+        <a href="index.php?route=tasks/index&amp;view=deadlines" class="btn btn-sm btn-outline-primary ms-1">
+            <i class="fa-solid fa-hourglass-half me-1"></i>Deadlines
+        </a>
     </div>
 </div>
 
@@ -322,6 +332,27 @@ $dayPayloads = [];
                 <?php endforeach; ?>
             </select>
         </div>
+        <div class="col-6 col-md-3">
+            <label class="form-label small fw-semibold mb-1">Project</label>
+            <select name="project_id" class="form-select form-select-sm">
+                <option value="">All Projects</option>
+                <?php foreach ($projects as $fpP): ?>
+                    <option value="<?php echo (int) $fpP->project_id; ?>" <?php echo (int) $filters['project_id'] === (int) $fpP->project_id ? 'selected' : ''; ?>><?php echo htmlspecialchars($fpP->name); ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <?php foreach ([
+            'priority' => ['Priority', 'All Priorities', ['high' => 'High', 'medium' => 'Medium', 'low' => 'Low']],
+            'status'   => ['Status', 'All Statuses', ['pending' => 'Pending', 'in_progress' => 'In progress', 'completed' => 'Completed']],
+        ] as $fpK => [$fpL, $fpAll, $fpOpts]): ?>
+        <div class="col-6 col-md-3">
+            <label class="form-label small fw-semibold mb-1"><?php echo $fpL; ?></label>
+            <select name="<?php echo $fpK; ?>" class="form-select form-select-sm">
+                <option value=""><?php echo $fpAll; ?></option>
+                <?php foreach ($fpOpts as $fpV => $fpT): ?><option value="<?php echo $fpV; ?>" <?php echo $filters[$fpK] === $fpV ? 'selected' : ''; ?>><?php echo $fpT; ?></option><?php endforeach; ?>
+            </select>
+        </div>
+        <?php endforeach; ?>
         <div class="col-md-3 d-flex gap-2">
             <button type="submit" class="btn btn-sm btn-primary flex-fill">Apply</button>
             <a href="index.php?route=tasks/calendar" class="btn btn-sm btn-outline-secondary">Reset</a>
@@ -389,6 +420,7 @@ $dayPayloads = [];
             <span class="tc-legend-item"><span class="tc-dot tc-dot-progress"></span>In Progress</span>
             <span class="tc-legend-item"><span class="tc-dot tc-dot-overdue"></span>Overdue</span>
             <span class="tc-legend-item"><span class="tc-dot tc-dot-planned"></span>Planned</span>
+            <span class="tc-legend-item"><i class="fa-solid fa-flag text-primary"></i>Milestone</span>
         </div>
     </div>
 
@@ -527,6 +559,10 @@ $dayPayloads = [];
                         </span>
                     </div>
                 <?php endif; ?>
+                <?php foreach ($milestonesByDate[$ymd] ?? [] as $ms): ?>
+                    <a class="tc-milestone <?php echo $ms->completed_at ? 'is-done' : ($ymd < $todayYmd ? 'is-late' : ''); ?>" href="index.php?route=projects/show/<?php echo (int) $ms->project_id; ?>#milestones" onclick="event.stopPropagation()"
+                       title="<?php echo htmlspecialchars('Milestone: ' . $ms->title . ' (' . $ms->project_name . ')'); ?>"><i class="fa-solid fa-flag"></i> <span><?php echo htmlspecialchars($ms->title); ?></span></a>
+                <?php endforeach; ?>
             </div>
         <?php endfor; ?>
 

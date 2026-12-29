@@ -9,11 +9,11 @@ $pjMemberIds = array_map(fn($m) => (int) $m->user_id, $members);
 ?>
 
 <div class="ts-card mb-4">
-    <div class="ts-header">
+    <div class="ts-header flex-wrap">
         <i class="fa-solid fa-diagram-project"></i>
         <h4><?php echo htmlspecialchars($project->name); ?><?php if ($project->code): ?> <span class="pj-meta">· <?php echo htmlspecialchars($project->code); ?></span><?php endif; ?></h4>
         <span class="ts-status ts-status-<?php echo htmlspecialchars($project->status); ?> ms-2"><?php echo htmlspecialchars(str_replace('_', ' ', $project->status)); ?></span>
-        <div class="ms-auto d-flex gap-2">
+        <div class="ms-auto d-flex flex-wrap gap-2">
             <?php if ($can_manage): ?>
                 <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#pj-edit"><i class="fa-solid fa-pen me-1"></i>Edit</button>
             <?php endif; ?>
@@ -80,8 +80,12 @@ $pjMemberIds = array_map(fn($m) => (int) $m->user_id, $members);
     <?php endif; ?>
 </div>
 
+<?php if ($finance !== null) { require APPROOT . '/views/projects/_finance.php'; } ?>
+
 <div class="row g-4">
     <div class="col-xl-8">
+        <?php require APPROOT . '/views/projects/_milestones.php'; ?>
+
         <!-- Tasks -->
         <div class="ts-card mb-4">
             <h6 class="fw-bold mb-3"><i class="fa-solid fa-list-check me-2 text-primary"></i>Tasks</h6>

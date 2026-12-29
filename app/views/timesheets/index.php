@@ -110,6 +110,7 @@ $tsDefault = ($tsToday >= $week_start && $tsToday <= $week_end) ? $tsToday : $we
                             <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
                             <input type="hidden" name="week_start" value="<?php echo htmlspecialchars($week_start); ?>">
                             <input type="hidden" name="entry_id" id="ts-entry-id" value="">
+                            <input type="hidden" name="task_id" id="ts-task-id" value="">
 
                             <div class="col-12">
                                 <label class="ts-label" for="ts-date">Select Date</label>
@@ -124,6 +125,7 @@ $tsDefault = ($tsToday >= $week_start && $tsToday <= $week_end) ? $tsToday : $we
                                     <option value="">-- No Specific Task / General Work --</option>
                                     <?php foreach (($user_tasks ?? []) as $ut): ?>
                                         <option value="<?php echo htmlspecialchars($ut->title); ?>"
+                                                data-id="<?php echo (int) $ut->task_id; ?>"
                                                 data-project="<?php echo htmlspecialchars($ut->project_name ?: 'General Work'); ?>">
                                             <?php echo htmlspecialchars($ut->title . (!empty($ut->project_name) ? ' (' . $ut->project_name . ')' : '')); ?>
                                         </option>
@@ -169,7 +171,7 @@ $tsDefault = ($tsToday >= $week_start && $tsToday <= $week_end) ? $tsToday : $we
 
                             <datalist id="ts-project-list">
                                 <option value="General Work">
-                                <?php foreach (array_unique(array_map(fn($e) => $e->project, $entries)) as $tsP): ?>
+                                <?php foreach (array_unique([...array_map(fn($p) => $p->name, $projects), ...array_map(fn($e) => $e->project, $entries)]) as $tsP): ?>
                                     <option value="<?php echo htmlspecialchars($tsP); ?>">
                                 <?php endforeach; ?>
                             </datalist>
@@ -214,7 +216,7 @@ $tsDefault = ($tsToday >= $week_start && $tsToday <= $week_end) ? $tsToday : $we
                         ?>
                         <tr>
                             <td class="text-nowrap"><?php echo date('D, M d', strtotime($tsE->work_date)); ?></td>
-                            <td><?php echo htmlspecialchars($tsE->project); ?></td>
+                            <td><?php echo htmlspecialchars($tsE->project); ?><?php if (!empty($tsE->project_id)): ?> <i class="fa-solid fa-link text-primary small" title="Counted in the man-hours of this project"></i><?php endif; ?></td>
                             <td>
                                 <div class="fw-semibold"><?php echo htmlspecialchars($tsE->task); ?><?php if (!empty($tsE->is_auto)): ?> <span class="ts-tag ts-tag-leave" title="Written automatically from hourly task updates"><i class="fa-solid fa-robot me-1"></i>From updates</span><?php endif; ?></div>
                                 <?php if (!empty($tsE->description)): ?><div class="ts-desc"><?php echo htmlspecialchars($tsE->description); ?></div><?php endif; ?>
@@ -322,6 +324,7 @@ document.addEventListener('DOMContentLoaded', function () {
     var assocSel = document.getElementById('ts-assoc-task');
     var projField = document.getElementById('ts-project');
     var taskField = document.getElementById('ts-task');
+    var taskIdField = document.getElementById('ts-task-id');
     var dayBadge = document.getElementById('ts-day-badge');
     var dayWrap = document.getElementById('ts-day-entries');
     var defaults = { date: dateField.value };
@@ -389,6 +392,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (assocSel) {
         assocSel.addEventListener('change', function () {
             var opt = assocSel.options[assocSel.selectedIndex];
+            taskIdField.value = assocSel.value && opt ? opt.dataset.id : '';
             if (assocSel.value) {
                 taskField.value = assocSel.value;
                 projField.value = (opt && opt.dataset.project) ? opt.dataset.project : 'General Work';
@@ -404,6 +408,7 @@ document.addEventListener('DOMContentLoaded', function () {
     document.querySelectorAll('.ts-edit-btn').forEach(function (btn) {
         btn.addEventListener('click', function () {
             idField.value = btn.dataset.id;
+            taskIdField.value = '';
             dateField.value = btn.dataset.date;
             projField.value = btn.dataset.project;
             taskField.value = btn.dataset.task;
@@ -420,6 +425,7 @@ document.addEventListener('DOMContentLoaded', function () {
     cancelBtn.addEventListener('click', function () {
         form.reset();
         idField.value = '';
+        taskIdField.value = '';
         dateField.value = defaults.date;
         saveBtn.innerHTML = '<i class="fa-solid fa-plus me-1"></i>Log Hours';
         cancelBtn.classList.add('d-none');

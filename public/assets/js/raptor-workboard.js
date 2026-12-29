@@ -28,6 +28,8 @@
         skewMs: (boot.now * 1000) - Date.now(),
         filterText: '',
         filterAssignee: '',
+        filterPriority: '',
+        filterDue: '',
         selected: 0,
         dragId: 0,
         pending: new Set(),
@@ -238,6 +240,9 @@
 
     function matches(c) {
         if (state.filterAssignee && String(c.assignee_id) !== state.filterAssignee) { return false; }
+        if (state.filterPriority && c.priority !== state.filterPriority) { return false; }
+        if (state.filterDue === 'overdue' && !c.overdue) { return false; }
+        if (state.filterDue === 'week' && (c.column === 'done' || c.overdue || c.due_ts > nowSec() + 7 * 86400)) { return false; }
         if (!state.filterText) { return true; }
         var hay = (c.key + ' ' + c.title + ' ' + c.assignee_name + ' ' + (c.project_name || '')).toLowerCase();
         return hay.indexOf(state.filterText) !== -1;
@@ -271,7 +276,7 @@
                 frag.append(renderCard(c, i, !firstRender && prevRects.has(c.id)));
             });
             if (!list.length) {
-                frag.append(el('div', 'wb-empty', state.filterText || state.filterAssignee ? 'No matching tasks' : 'No tasks'));
+                frag.append(el('div', 'wb-empty', state.filterText || state.filterAssignee || state.filterPriority || state.filterDue ? 'No matching tasks' : 'No tasks'));
             }
             ref.body.replaceChildren(frag);
 
@@ -345,6 +350,11 @@
             render([]);
         });
     }
+    [['wb-filter-priority', 'filterPriority'], ['wb-filter-due', 'filterDue']].forEach(function (f) {
+        var select = document.getElementById(f[0]);
+        select.value = '';
+        select.addEventListener('change', function () { state[f[1]] = select.value; render([]); });
+    });
     var filterSig = '';
     function refreshAssigneeFilter() {
         if (!assigneeFilter) { return; }

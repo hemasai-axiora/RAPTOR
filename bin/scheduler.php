@@ -56,6 +56,16 @@ $jobs = [
         'file' => 'cron_task_carry_forward.php',
         'desc' => 'Carry forward pending tasks'
     ],
+    'cron_project_deadlines' => [
+        'schedule' => '25 * * * *',
+        'file' => 'cron_project_deadlines.php',
+        'desc' => 'Notify about approaching and missed deadlines'
+    ],
+    'cron_recurring_expenses' => [
+        'schedule' => '20 0 * * *',
+        'file' => 'cron_recurring_expenses.php',
+        'desc' => 'Post recurring expenses that are due'
+    ],
     'cron_target_progress' => [
         'schedule' => '0 1 * * *',
         'file' => 'cron_target_progress.php',
