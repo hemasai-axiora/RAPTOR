@@ -10,7 +10,17 @@ $fRevenueNote = $f['agreed_price'] !== null ? 'agreed price' : 'quoted price';
 ?>
 <div class="ts-card mb-4" id="finance">
     <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
-        <h6 class="fw-bold mb-0"><i class="fa-solid fa-coins me-2 text-primary"></i>Budget, cost and profit</h6>
+        <h6 class="fw-bold mb-0"><i class="fa-solid fa-coins me-2 text-primary"></i>Budget, man-hours, cost and profit</h6>
+        <?php
+            $fBadges = [
+                'exceeding' => ['Exceeding Limit', 'bg-danger-subtle text-danger'],
+                'near'      => ['Near Limit', 'bg-warning-subtle text-warning-emphasis'],
+                'within'    => ['Running Within Limit', 'bg-success-subtle text-success'],
+                'unset'     => ['No Limit Set', 'bg-secondary-subtle text-secondary'],
+            ];
+            [$fBLabel, $fBCls] = $fBadges[$f['limit_status'] ?? 'unset'];
+        ?>
+        <span class="badge <?php echo $fBCls; ?>"><?php echo $fBLabel; ?></span>
         <?php if ($can_edit_finance): ?>
             <button class="btn btn-sm btn-outline-primary ms-auto" type="button" data-bs-toggle="collapse" data-bs-target="#pj-finance-form"><i class="fa-solid fa-pen me-1"></i>Budget and pricing</button>
         <?php endif; ?>
@@ -19,10 +29,11 @@ $fRevenueNote = $f['agreed_price'] !== null ? 'agreed price' : 'quoted price';
     <?php if ($can_edit_finance): ?>
     <form method="POST" action="index.php?route=projects/saveFinance/<?php echo $pjId; ?>" class="row g-2 align-items-end mb-4 collapse" id="pj-finance-form">
         <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
-        <div class="col-6 col-md-3"><label class="ts-label" for="fin-budget">Initial budget (₹)</label><input class="form-control form-control-sm" id="fin-budget" name="budget" inputmode="decimal" value="<?php echo $fInput($project->budget_amount); ?>"></div>
+        <div class="col-6 col-md-2"><label class="ts-label" for="fin-budget">Initial budget (₹)</label><input class="form-control form-control-sm" id="fin-budget" name="budget" inputmode="decimal" value="<?php echo $fInput($project->budget_amount); ?>"></div>
+        <div class="col-6 col-md-2"><label class="ts-label" for="fin-hours">Est. man-hours</label><input class="form-control form-control-sm" id="fin-hours" name="budget_hours" inputmode="decimal" value="<?php echo $fInput($project->budget_hours); ?>"></div>
         <div class="col-6 col-md-3"><label class="ts-label" for="fin-est">Estimated cost (₹)</label><input class="form-control form-control-sm" id="fin-est" name="estimated_cost" inputmode="decimal" placeholder="Same as budget" value="<?php echo $fInput($project->estimated_cost); ?>"></div>
         <div class="col-6 col-md-2"><label class="ts-label" for="fin-mk">Markup (%)</label><input class="form-control form-control-sm" id="fin-mk" name="markup" inputmode="decimal" value="<?php echo $fInput($project->markup_percent); ?>"></div>
-        <div class="col-6 col-md-3"><label class="ts-label" for="fin-price">Agreed price (₹)</label><input class="form-control form-control-sm" id="fin-price" name="agreed_price" inputmode="decimal" placeholder="Same as quoted price" value="<?php echo $fInput($project->agreed_price); ?>"></div>
+        <div class="col-6 col-md-2"><label class="ts-label" for="fin-price">Agreed price (₹)</label><input class="form-control form-control-sm" id="fin-price" name="agreed_price" inputmode="decimal" placeholder="Same as quoted price" value="<?php echo $fInput($project->agreed_price); ?>"></div>
         <div class="col-md-1"><button class="btn btn-sm btn-success w-100" type="submit">Save</button></div>
     </form>
     <?php endif; ?>
@@ -33,9 +44,9 @@ $fRevenueNote = $f['agreed_price'] !== null ? 'agreed price' : 'quoted price';
 
     <div class="row g-3 mb-2">
         <div class="col-6 col-md-3 pj-stat"><div class="v"><?php echo $fM($f['budget']); ?></div><div class="l">Budget</div></div>
-        <div class="col-6 col-md-3 pj-stat"><div class="v"><?php echo $fM($f['actual_cost']); ?></div><div class="l">Total project cost</div></div>
+        <div class="col-6 col-md-3 pj-stat"><div class="v"><?php echo $fM($f['actual_cost']); ?></div><div class="l">Total project cost (Salaries + Expenses)</div></div>
         <div class="col-6 col-md-3 pj-stat"><div class="v <?php echo $f['over_budget'] ? 'pj-overdue' : ''; ?>"><?php echo $fM($f['remaining']); ?></div><div class="l">Remaining budget</div></div>
-        <div class="col-6 col-md-3 pj-stat"><div class="v <?php echo $f['over_budget'] ? 'pj-overdue' : ''; ?>"><?php echo $fP($f['utilization']); ?></div><div class="l">Budget used</div></div>
+        <div class="col-6 col-md-3 pj-stat"><div class="v <?php echo !empty($f['over_hours']) ? 'pj-overdue' : ''; ?>"><?php echo ProjectCostService::hours($f['minutes']); ?><?php echo $f['budget_hours'] !== null ? ' / ' . round($f['budget_hours'], 1) . 'h' : ''; ?></div><div class="l">Man-hours<?php echo $f['hours_utilization'] !== null ? ' (' . $fP($f['hours_utilization']) . ' used)' : ''; ?></div></div>
     </div>
     <?php if ($f['utilization'] !== null): ?><div class="pj-bar pj-bar-hours mb-3 <?php echo $f['over_budget'] ? 'pj-bar-over' : ''; ?>"><span style="width: <?php echo min(100, $f['utilization']); ?>%"></span></div><?php endif; ?>
 

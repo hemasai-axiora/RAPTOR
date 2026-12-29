@@ -372,6 +372,14 @@ class ProjectsController extends Controller {
             $this->flash('error', $err, $this->back($project));
             return;
         }
+        if (array_key_exists('budget_hours', $_POST)) {
+            $bh = ProjectCostService::parseAmount((string) $_POST['budget_hours']);
+            if ($bh === false || ($bh !== null && $bh < 0)) {
+                $this->flash('error', 'Estimated man-hours must be zero or a positive number.', $this->back($project));
+                return;
+            }
+            $f['budget_hours'] = $bh;
+        }
         $this->model('ProjectFinance')->saveFinance((int) $project->project_id, $f);
         $this->audit("Updated budget and pricing of project #{$project->project_id}", 'projects', (int) $project->project_id,
             ['budget' => $project->budget_amount, 'estimated_cost' => $project->estimated_cost, 'markup' => $project->markup_percent, 'agreed_price' => $project->agreed_price], $f);
@@ -420,21 +428,22 @@ class ProjectsController extends Controller {
 
         if (in_array($_GET['format'] ?? '', ['xlsx', 'csv', 'pdf'], true)) {
             $keys = ['budget', 'estimated_cost', 'labour', 'expenses', 'actual_cost', 'utilization', 'markup', 'revenue', 'estimated_profit', 'actual_profit', 'actual_margin'];
+            $statusLabels = ['exceeding' => 'Exceeding limit', 'near' => 'Near limit', 'within' => 'Within limit', 'unset' => 'No limit set'];
             $rows = [];
             foreach ($projects as $p) {
                 $f = $figures[(int) $p->project_id];
-                $rows[] = [$p->name, str_replace('_', ' ', $p->status), round($f['minutes'] / 60, 2), ...array_map(fn($k) => $f[$k] ?? '', $keys)];
+                $rows[] = [$p->name, str_replace('_', ' ', $p->status), $statusLabels[$f['limit_status']] ?? '', $f['budget_hours'] ?? '', round($f['minutes'] / 60, 2), ...array_map(fn($k) => $f[$k] ?? '', $keys)];
             }
-            $rows[] = ['Total', '', round(array_sum(array_column($figures, 'minutes')) / 60, 2), ...array_map(fn($k) => $totals[$k] ?? '', $keys)];
+            $rows[] = ['Total', '', '', '', round(array_sum(array_column($figures, 'minutes')) / 60, 2), ...array_map(fn($k) => $totals[$k] ?? '', $keys)];
             if ($opex !== null) {
                 $pad = array_fill(0, 11, '');
-                $rows[] = ['Company OPEX', '', '', ...array_replace($pad, [9 => -$opex])];
-                $rows[] = ['Profit after OPEX', '', '', ...array_replace($pad, [9 => round($totals['actual_profit'] - $opex, 2)])];
+                $rows[] = ['Company OPEX', '', '', '', '', ...array_replace($pad, [9 => -$opex])];
+                $rows[] = ['Profit after OPEX', '', '', '', '', ...array_replace($pad, [9 => round($totals['actual_profit'] - $opex, 2)])];
             }
             $this->audit('Exported the project profitability report', 'projects');
             TableExportService::send($_GET['format'], 'project_profitability_' . date('Y-m-d'), 'Project profitability on ' . date('M d, Y'),
-                ['Project', 'Status', 'Man-hours', 'Budget', 'Estimated cost', 'Employee cost', 'Expenses', 'Total cost', 'Budget used %', 'Markup %', 'Revenue', 'Estimated profit', 'Actual profit', 'Margin %'],
-                $rows, [28, 11, 10, 13, 13, 13, 13, 13, 9, 9, 13, 13, 13, 9]);
+                ['Project', 'Status', 'Limit Status', 'Est. Hours', 'Actual Hours', 'Budget', 'Estimated cost', 'Salaries cost', 'Expenses', 'Total cost', 'Budget used %', 'Markup %', 'Revenue', 'Estimated profit', 'Actual profit', 'Margin %'],
+                $rows, [26, 11, 14, 10, 10, 13, 13, 13, 13, 13, 9, 9, 13, 13, 13, 9]);
         }
         $this->viewWithLayout('projects/profitability', 'main', [
             'title' => 'Project Profitability | Raptor CRM', 'active_tab' => 'profitability',
