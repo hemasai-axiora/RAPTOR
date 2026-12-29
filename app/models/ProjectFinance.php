@@ -185,18 +185,43 @@ class ProjectFinance extends Model {
         foreach ($projects as $p) {
             $id = (int) $p->project_id;
             $l = $labour[$id] ?? ['minutes' => 0, 'cost' => 0.0, 'unrated_minutes' => 0, 'people' => []];
-            $out[$id] = ProjectCostService::figures([
+            $budgetHours = isset($p->budget_hours) && $p->budget_hours !== null && (float) $p->budget_hours > 0 ? (float) $p->budget_hours : null;
+            $actualHours = round($l['minutes'] / 60, 2);
+            $hoursUtil = ProjectCostService::ratio($actualHours, $budgetHours);
+            $overHours = $budgetHours !== null && $actualHours > $budgetHours;
+            $fig = ProjectCostService::figures([
                 'budget'         => $num($p->budget_amount),
                 'estimated_cost' => $num($p->estimated_cost),
                 'markup'         => $num($p->markup_percent),
                 'agreed_price'   => $num($p->agreed_price),
-            ], $l['cost'], $expenses[$id] ?? 0.0) + ['minutes' => $l['minutes'], 'unrated_minutes' => $l['unrated_minutes'], 'people' => $l['people']];
+            ], $l['cost'], $expenses[$id] ?? 0.0);
+            $limitStatus = ($fig['over_budget'] || $overHours)
+                ? 'exceeding'
+                : ((($fig['utilization'] !== null && $fig['utilization'] >= 85) || ($hoursUtil !== null && $hoursUtil >= 85))
+                    ? 'near'
+                    : (($fig['budget'] !== null || $budgetHours !== null) ? 'within' : 'unset'));
+            $out[$id] = $fig + [
+                'minutes'           => $l['minutes'],
+                'unrated_minutes'   => $l['unrated_minutes'],
+                'people'            => $l['people'],
+                'budget_hours'      => $budgetHours,
+                'actual_hours'      => $actualHours,
+                'hours_remaining'   => $budgetHours !== null ? round($budgetHours - $actualHours, 2) : null,
+                'hours_utilization' => $hoursUtil,
+                'over_hours'        => $overHours,
+                'limit_status'      => $limitStatus,
+            ];
         }
         return $out;
     }
 
-    /** @param array{budget: ?float, estimated_cost: ?float, markup: ?float, agreed_price: ?float} $f */
+    /** @param array{budget: ?float, estimated_cost: ?float, markup: ?float, agreed_price: ?float, budget_hours?: ?float} $f */
     public function saveFinance(int $projectId, array $f): void {
+        if (array_key_exists('budget_hours', $f)) {
+            $this->run('UPDATE projects SET budget_amount = ?, estimated_cost = ?, markup_percent = ?, agreed_price = ?, budget_hours = ? WHERE project_id = ?',
+                [$f['budget'], $f['estimated_cost'], $f['markup'], $f['agreed_price'], $f['budget_hours'], $projectId]);
+            return;
+        }
         $this->run('UPDATE projects SET budget_amount = ?, estimated_cost = ?, markup_percent = ?, agreed_price = ? WHERE project_id = ?',
             [$f['budget'], $f['estimated_cost'], $f['markup'], $f['agreed_price'], $projectId]);
     }
