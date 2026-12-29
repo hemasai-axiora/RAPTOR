@@ -1,4 +1,5 @@
 <?php /** Birthday and holiday wishes banner + once-per-day popup. Expects: $birthdays_today, $upcoming_holidays */
+include __DIR__ . '/_festival.php';
 $holidayToday = array_values(array_filter($upcoming_holidays ?? [], fn($o) => (int) ($o->days ?? -1) === 0));
 $holidayTomorrow = array_values(array_filter($upcoming_holidays ?? [], fn($o) => (int) ($o->days ?? -1) === 1));
 $hasBirthdays = !empty($birthdays_today);
@@ -35,6 +36,7 @@ if (!$hasBirthdays && !$hasHolidays) { return; }
         $isXmas = stripos($hObj->holiday_name, 'christmas') !== false;
         $icon = $isXmas ? 'fa-tree' : 'fa-champagne-glasses';
         $popupCards[] = ['title' => "Happy {$hName}!", 'sub' => "Today (" . date('l, j M Y', strtotime($hObj->holiday_date)) . ") is a company holiday. Wishing everyone a wonderful {$hName}!", 'icon' => $icon, 'key' => 'today-' . $hObj->holiday_date];
+        if (!empty($festivals_today)) { continue; } // The festival banner already says it is a holiday.
 ?>
 <section class="cel-banner cel-holiday-banner" aria-label="Holiday wishes">
     <?php for ($i = 0; $i < 14; $i++): ?><span class="cel-confetti" aria-hidden="true"></span><?php endfor; ?>

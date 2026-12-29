@@ -1648,6 +1648,13 @@
                             </a>
                         </li>
                         <?php endif; ?>
+                        <?php if (Policy::can('wishes', 'view')): ?>
+                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'wishes') ? 'active' : ''; ?>">
+                            <a href="index.php?route=wishes/index">
+                                <i class="fa-solid fa-champagne-glasses"></i><span>Festival & Wishes</span>
+                            </a>
+                        </li>
+                        <?php endif; ?>
                         <?php if (Policy::canApproveDataEdit() || Policy::canRequestDataEdit()): ?>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'edit_requests') ? 'active' : ''; ?>">
                             <a href="index.php?route=editrequests/index">
