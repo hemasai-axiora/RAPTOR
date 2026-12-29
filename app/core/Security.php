@@ -23,7 +23,7 @@ class Security {
             $stmt = self::db()->prepare('SELECT setting_value FROM settings WHERE setting_key = :key');
             $stmt->execute([':key' => $key]);
             $value = $stmt->fetchColumn();
-            return $value === false ? $default : $value;
+            return ($value === false || $value === null || trim((string) $value) === '') ? $default : $value;
         } catch (Exception $e) {
             return $default;
         }
