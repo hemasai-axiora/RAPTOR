@@ -36,6 +36,11 @@ $jobs = [
         'file' => 'cron_celebrations.php',
         'desc' => 'Day-before birthday and holiday notifications'
     ],
+    'cron_wishes' => [
+        'schedule' => '* * * * *',
+        'file' => 'cron_wishes.php',
+        'desc' => 'Send approved festival wishes'
+    ],
     'cron_attendance_daily' => [
         'schedule' => '10 1 * * *',
         'file' => 'cron_attendance_daily.php',

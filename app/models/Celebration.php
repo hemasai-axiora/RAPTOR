@@ -61,12 +61,31 @@ class Celebration extends Model {
     /** Data for the page. A failure here must never stop anyone from checking in. */
     public function forPage(): array {
         $today = date('Y-m-d');
+        $festivals = ['festivals_today' => $this->festivals($today)];
         try {
             $birthdays = $this->birthdays($today);
-            return ['birthdays' => $birthdays, 'birthdays_today' => array_values(array_filter($birthdays, fn($b) => $b->days === 0)), 'upcoming_holidays' => $this->holidays($today)];
+            return $festivals + ['birthdays' => $birthdays, 'birthdays_today' => array_values(array_filter($birthdays, fn($b) => $b->days === 0)), 'upcoming_holidays' => $this->holidays($today)];
         } catch (Throwable $e) {
             error_log('Celebrations failed: ' . $e->getMessage());
-            return ['birthdays' => [], 'birthdays_today' => [], 'upcoming_holidays' => []];
+            return $festivals + ['birthdays' => [], 'birthdays_today' => [], 'upcoming_holidays' => []];
+        }
+    }
+
+    /** Today's festivals with their greeting text. Empty until migration 0111 has run. */
+    private function festivals(string $today): array {
+        try {
+            require_once APPROOT . '/models/Festival.php';
+            require_once APPROOT . '/models/Wish.php';
+            require_once APPROOT . '/services/EmailService.php';
+            $model = new Festival();
+            $list = $model->today($today);
+            $company = $list ? (new Wish())->companyName() : '';
+            foreach ($list as $f) {
+                $f->message = Wish::render((string) ($model->template((int) $f->template_id)->body ?? ''), ['name' => $_SESSION['user_name'] ?? 'team', 'festival' => Wish::shortName($f->name), 'company_name' => $company, 'year' => $f->year]);
+            }
+            return $list;
+        } catch (Throwable $e) {
+            return [];
         }
     }
 

@@ -44,7 +44,8 @@ $suites = [
     'HRMS: Attendance Report & LOP'      => 'bin/test_attendance_report.php',
     'HRMS: Shifts, Deductions & Leave Policy' => 'bin/test_attendance_management.php',
     'HRMS: Holiday & Leave Policy 2027'  => 'bin/test_leave_policy_2027.php',
-    'HRMS: Birthdays & Holidays'         => 'bin/test_celebrations.php'
+    'HRMS: Birthdays & Holidays'         => 'bin/test_celebrations.php',
+    'HRMS: Festivals & Wishes'          => 'bin/test_festival_wishes.php'
 ];
 
 echo "====================================================================\n";
