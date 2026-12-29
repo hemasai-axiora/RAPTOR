@@ -32,6 +32,28 @@ $tdbHealth = [
     'at_risk'   => ['label' => 'At risk',   'icon' => 'fa-triangle-exclamation'],
     'off_track' => ['label' => 'Off track', 'icon' => 'fa-circle-xmark'],
 ];
+$tdbMoney = fn($v) => ProjectCostService::money($v);
+$tdbN = fn(int $n, string $word) => $n . ' ' . $word . ($n === 1 ? '' : 's');
+$tdbDue = $s['due_week'] + $kpi['milestones'] + $kpi['ends'];
+$tdbTaskHref = fn(string $q) => 'index.php?route=tasks/index&' . $q . ($project_id ? '&project_id=' . $project_id : '');
+$tdbReport = 'index.php?route=projects/profitability';
+// Each tile: extra class, icon, label, value, small print, link. Money tiles exist only when the controller sent the figures.
+$tdbKpi = [['', 'fa-diagram-project', 'Total projects', $kpi['projects'], $kpi['active'] . ' active', 'index.php?route=projects/index']];
+if ($money) {
+    $tdbKpi[] = ['', 'fa-wallet', 'Total project budget', $tdbMoney($money['budget']), $money['without_budget'] ? $tdbN($money['without_budget'], 'project') . ' without a budget' : 'All projects budgeted', $tdbReport];
+    $tdbKpi[] = ['', 'fa-coins', 'Total actual project cost', $tdbMoney($money['actual_cost']), $tdbMoney($money['labour']) . ' people + ' . $tdbMoney($money['expenses']) . ' expenses', $tdbReport];
+}
+$tdbKpi[] = ['', 'fa-user-clock', 'Total man-hours', ProjectCostService::hours($kpi['minutes']), 'Recorded on projects, all time', 'index.php?route=timesheets/report&group=project'];
+if ($opex) {
+    $tdbKpi[] = ['', 'fa-building', 'Total OPEX', $tdbMoney($opex['total']), 'Whole company · ' . $tdbMoney($opex['month']) . ' this month', 'index.php?route=opex/index'];
+}
+if ($money) {
+    $tdbKpi[] = [$money['estimated_profit'] < 0 ? 'crit' : 'good', 'fa-arrow-trend-up', 'Estimated project profit', $tdbMoney($money['estimated_profit']), $money['without_estimate'] ? $tdbN($money['without_estimate'], 'project') . ' not priced yet' : 'All projects priced', $tdbReport];
+    $tdbKpi[] = [$money['utilization'] === null ? '' : ($money['utilization'] > 100 ? 'crit hot' : ($money['utilization'] > 90 ? 'warn' : 'good')), 'fa-gauge-high', 'Budget utilization', ProjectCostService::percent($money['utilization']), $money['utilization'] === null ? 'No budgets set' : 'Actual cost against budget', $tdbReport];
+}
+$tdbKpi[] = ['crit' . ($s['overdue'] > 0 ? ' hot' : ''), 'fa-calendar-xmark', 'Overdue tasks', $s['overdue'], $s['overdue'] > 0 ? 'Past deadline, still open' : 'Nothing late', $tdbTaskHref('view=deadlines&due=overdue')];
+$tdbKpi[] = ['warn', 'fa-clock', 'Upcoming deadlines', $tdbDue, 'Next 7 days: ' . $tdbN($s['due_week'], 'task') . ', ' . $tdbN($kpi['milestones'], 'milestone') . ', ' . $tdbN($kpi['ends'], 'project end'), $tdbTaskHref('view=deadlines&due=upcoming')];
+$tdbKpi[] = [$s['high_pending'] > 0 ? 'crit' : 'good', 'fa-fire', 'High-priority pending', $s['high_pending'], 'Open tasks marked high', $tdbTaskHref('view=deadlines&priority=high')];
 $tdbQs = fn(array $over) => 'index.php?' . http_build_query(array_merge(['route' => 'projects/dashboard', 'days' => $days, 'project' => $project_id ?: null], $over));
 ?>
 <style>
@@ -70,6 +92,10 @@ $tdbQs = fn(array $over) => 'index.php?' . http_build_query(array_merge(['route'
 .tdb-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .85rem; margin-bottom: 1.25rem; }
 @media (max-width: 1199px) { .tdb-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 575px)  { .tdb-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tdb-tiles.tdb-kpi { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.tdb-tiles.tdb-four { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.tdb-kpi .tdb-tile .val { font-size: 1.35rem; overflow-wrap: anywhere; }
+@media (max-width: 575px) { .tdb-tiles.tdb-kpi, .tdb-tiles.tdb-four { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tdb-kpi .tdb-tile .val { font-size: 1.1rem; } }
 .tdb-tile { background: var(--panel-dark); border: 1px solid var(--border-color); border-radius: var(--raptor-radius-xl, 16px); padding: 1rem 1.05rem; box-shadow: var(--shadow-soft);
     transition: transform var(--raptor-transition-base, 180ms ease), box-shadow var(--raptor-transition-base, 180ms ease); text-decoration: none; display: block; color: inherit; }
 a.tdb-tile:hover { transform: translateY(-2px); box-shadow: var(--shadow-hover); color: inherit; }
@@ -201,26 +227,26 @@ a.tdb-tile:hover { transform: translateY(-2px); box-shadow: var(--shadow-hover);
         </div>
     </div>
 
-    <!-- Stat tiles -->
-    <div class="tdb-tiles">
+    <!-- Workboard figures -->
+    <div class="tdb-tiles tdb-kpi">
+        <?php foreach ($tdbKpi as [$tdbCls, $tdbIcon, $tdbLbl, $tdbVal, $tdbSub, $tdbHref]): ?>
+        <<?php echo $tdbHref ? 'a href="' . htmlspecialchars($tdbHref) . '"' : 'div'; ?> class="tdb-tile <?php echo $tdbCls; ?>">
+            <span class="ic"><i class="fa-solid <?php echo $tdbIcon; ?>"></i></span>
+            <div class="lbl"><?php echo $tdbLbl; ?></div>
+            <div class="val"><?php echo htmlspecialchars((string) $tdbVal); ?></div>
+            <div class="sub"><?php echo htmlspecialchars($tdbSub); ?></div>
+        </<?php echo $tdbHref ? 'a' : 'div'; ?>>
+        <?php endforeach; ?>
+    </div>
+
+    <!-- Task activity -->
+    <div class="tdb-tiles tdb-four">
         <a class="tdb-tile" href="index.php?route=checkins/index">
             <span class="ic"><i class="fa-solid fa-list-check"></i></span>
             <div class="lbl">Open tasks</div>
             <div class="val"><?php echo (int) $s['open_tasks']; ?></div>
             <div class="sub"><?php echo (int) $s['in_progress']; ?> in progress · <?php echo (int) $s['pending']; ?> not started</div>
         </a>
-        <div class="tdb-tile crit <?php echo $s['overdue'] > 0 ? 'hot' : ''; ?>">
-            <span class="ic"><i class="fa-solid fa-calendar-xmark"></i></span>
-            <div class="lbl">Overdue</div>
-            <div class="val"><?php echo (int) $s['overdue']; ?></div>
-            <div class="sub"><?php echo $s['overdue'] > 0 ? 'Past deadline, still open' : 'Nothing late'; ?></div>
-        </div>
-        <div class="tdb-tile warn">
-            <span class="ic"><i class="fa-solid fa-clock"></i></span>
-            <div class="lbl">Due in 7 days</div>
-            <div class="val"><?php echo (int) $s['due_week']; ?></div>
-            <div class="sub">Upcoming deadlines</div>
-        </div>
         <div class="tdb-tile good">
             <span class="ic"><i class="fa-solid fa-circle-check"></i></span>
             <div class="lbl">Completed</div>
@@ -391,6 +417,22 @@ a.tdb-tile:hover { transform: translateY(-2px); box-shadow: var(--shadow-hover);
             </div>
         </div>
     </div>
+
+    <?php if ($milestones): ?>
+    <div class="tdb-card h-auto mb-3">
+        <div class="tdb-card-head"><div><h6>Project milestones</h6><div class="hint">Overdue and due in the next 30 days</div></div></div>
+        <ul class="tdb-list">
+            <?php foreach (array_slice($milestones, 0, 10) as $tdbM): ?>
+                <?php $tdbLate = $tdbM->due_date < date('Y-m-d'); ?>
+                <li>
+                    <span class="tdb-dot <?php echo $tdbLate ? 'high' : ''; ?>"></span>
+                    <div><a class="t text-decoration-none" href="index.php?route=projects/show/<?php echo (int) $tdbM->project_id; ?>#milestones"><?php echo htmlspecialchars($tdbM->title); ?></a><div class="m"><?php echo htmlspecialchars($tdbM->project_name); ?></div></div>
+                    <span class="when <?php echo $tdbLate ? 'late' : ''; ?>"><?php echo date('D, M j', strtotime($tdbM->due_date)) . ($tdbLate ? ' · overdue' : ''); ?></span>
+                </li>
+            <?php endforeach; ?>
+        </ul>
+    </div>
+    <?php endif; ?>
 
     <div class="row g-3">
         <?php

@@ -57,7 +57,7 @@ class Timesheet extends Model {
     /** Active tasks assigned to the user for optional selection when logging hours. */
     public function getUserTasks(int $userId, int $limit = 50): array {
         try {
-            $this->query("SELECT t.task_id, t.title, t.status, COALESCE(p.name, '') AS project_name
+            $this->query("SELECT t.task_id, t.title, t.status, t.project_id, COALESCE(p.name, '') AS project_name
                           FROM tasks t
                           LEFT JOIN projects p ON t.project_id = p.project_id
                           WHERE t.assigned_to_user_id = :uid
@@ -129,9 +129,11 @@ class Timesheet extends Model {
     }
 
     public function addEntry(int $sheetId, array $e): bool {
-        $this->query('INSERT INTO timesheet_entries (timesheet_id, work_date, project, task, description, minutes, billable)
-                      VALUES (:sid, :d, :p, :t, :desc, :m, :b)');
+        $this->query('INSERT INTO timesheet_entries (timesheet_id, task_id, project_id, work_date, project, task, description, minutes, billable)
+                      VALUES (:sid, :tid, :pid, :d, :p, :t, :desc, :m, :b)');
         $this->bind(':sid', $sheetId);
+        $this->bind(':tid', $e['task_id'] ?? null);
+        $this->bind(':pid', $e['project_id'] ?? null);
         $this->bind(':d', $e['work_date']);
         $this->bind(':p', $e['project']);
         $this->bind(':t', $e['task']);
@@ -145,8 +147,9 @@ class Timesheet extends Model {
 
     public function updateEntry(int $entryId, int $sheetId, array $e): bool {
         $this->query('UPDATE timesheet_entries
-                      SET work_date = :d, project = :p, task = :t, description = :desc, minutes = :m, billable = :b
+                      SET work_date = :d, project_id = :pid, project = :p, task = :t, description = :desc, minutes = :m, billable = :b
                       WHERE entry_id = :id AND timesheet_id = :sid');
+        $this->bind(':pid', $e['project_id'] ?? null);
         $this->bind(':d', $e['work_date']);
         $this->bind(':p', $e['project']);
         $this->bind(':t', $e['task']);
@@ -175,7 +178,7 @@ class Timesheet extends Model {
      * append their note, so the sheet stays readable.
      * @return int Entry ID, or 0 on failure
      */
-    public function addOrMergeAutoEntry(int $sheetId, string $date, int $taskId, string $project, string $task, int $minutes, string $note): int {
+    public function addOrMergeAutoEntry(int $sheetId, string $date, int $taskId, string $project, string $task, int $minutes, string $note, ?int $projectId = null): int {
         $stamp = date('H:i') . ' — ' . $note;
         $this->query('SELECT entry_id FROM timesheet_entries
                       WHERE timesheet_id = :sid AND work_date = :d AND task_id = :t AND is_auto = 1
@@ -196,8 +199,9 @@ class Timesheet extends Model {
             $ok = $this->execute();
             $entryId = (int) $existing->entry_id;
         } else {
-            $this->query('INSERT INTO timesheet_entries (timesheet_id, task_id, work_date, project, task, description, minutes, billable, is_auto)
-                          VALUES (:sid, :t, :d, :p, :task, :descr, :m, 0, 1)');
+            $this->query('INSERT INTO timesheet_entries (timesheet_id, task_id, project_id, work_date, project, task, description, minutes, billable, is_auto)
+                          VALUES (:sid, :t, :pid, :d, :p, :task, :descr, :m, 0, 1)');
+            $this->bind(':pid', $projectId);
             $this->bind(':sid', $sheetId);
             $this->bind(':t', $taskId);
             $this->bind(':d', $date);

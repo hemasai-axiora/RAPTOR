@@ -24,10 +24,11 @@ $reviewEmoji = [
 ][$task->review_status] ?? '⏳';
 
 $pct = (int) $task->progress_percent;
+$isOverdue = $task->status !== 'completed' && strtotime($task->deadline) < time();
 $fillGradient = ($pct >= 100 || $task->status === 'completed') ? 'linear-gradient(90deg, #10b981, #06b6d4)' : 'linear-gradient(90deg, #f59e0b, #10b981)';
 ?>
 
-<div class="task-card <?php echo $priorityClass; ?> d-flex flex-column gap-2 shadow-sm">
+<div class="task-card <?php echo $priorityClass; ?> <?php echo $isOverdue ? 'is-overdue' : ''; ?> d-flex flex-column gap-2 shadow-sm">
     <!-- Card Header Badges & Actions -->
     <div class="d-flex justify-content-between align-items-center gap-2">
         <div class="d-flex align-items-center gap-2">
@@ -62,6 +63,7 @@ $fillGradient = ($pct >= 100 || $task->status === 'completed') ? 'linear-gradien
         <h6 class="fw-bold mb-1" style="color: var(--text-primary, #0f172a); font-size: 0.98rem;">
             <?php echo htmlspecialchars($task->title); ?>
         </h6>
+        <?php if (!empty($task->project_name)): ?><div class="text-secondary small mb-1"><i class="fa-solid fa-diagram-project me-1"></i><?php echo htmlspecialchars($task->project_name); ?></div><?php endif; ?>
         <?php if (!empty($task->description)): ?>
             <?php
                 $cleanDesc = html_entity_decode($task->description, ENT_QUOTES | ENT_HTML5, 'UTF-8');
@@ -102,7 +104,7 @@ $fillGradient = ($pct >= 100 || $task->status === 'completed') ? 'linear-gradien
         </div>
 
         <div class="d-flex align-items-center gap-1 text-secondary small">
-            <span>📅 <?php echo htmlspecialchars(date('M d', strtotime($task->deadline))); ?></span>
+            <span class="<?php echo $isOverdue ? 'task-overdue' : ''; ?>">📅 <?php echo htmlspecialchars(date('M d', strtotime($task->deadline))); ?><?php echo $isOverdue ? ' · Overdue' : ''; ?></span>
         </div>
     </div>
 

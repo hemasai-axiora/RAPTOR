@@ -42,6 +42,53 @@ class TimesheetService {
     }
 
     /**
+     * Columns of a report: the 7 days of a week, or the Mon-Sun weeks of a month cut at the month's ends.
+     * @return array<int, array{label: string, from: string, to: string}>
+     */
+    public static function reportColumns(string $period, string $date): array {
+        if ($period !== 'month') {
+            return array_map(fn($d) => ['label' => date('D j', strtotime($d)), 'from' => $d, 'to' => $d], self::weekDates(self::weekBounds($date)[0]));
+        }
+        $columns = [];
+        $last = date('Y-m-t', strtotime($date));
+        for ($from = date('Y-m-01', strtotime($date)); $from <= $last; $from = date('Y-m-d', strtotime($to . ' +1 day'))) {
+            $to = min(self::weekBounds($from)[1], $last);
+            $columns[] = ['label' => date('M j', strtotime($from)) . '-' . date('j', strtotime($to)), 'from' => $from, 'to' => $to];
+        }
+        return $columns;
+    }
+
+    /**
+     * Pivot timesheet lines into groups (employee or project) with the other dimension as rows. All cells are minutes.
+     * @param object[] $lines each with user_id, employee_name, project_id, project_name, work_date, minutes
+     */
+    public static function reportTable(array $lines, array $columns, string $group): array {
+        $empty = array_fill(0, count($columns), 0);
+        $table = ['groups' => [], 'cells' => $empty, 'total' => 0];
+        foreach ($lines as $l) {
+            $employee = ['u' . $l->user_id, $l->employee_name];
+            $project = [$l->project_id ? 'p' . $l->project_id : 't' . mb_strtolower($l->project_name), $l->project_name];
+            [$outer, $inner] = $group === 'project' ? [$project, $employee] : [$employee, $project];
+            foreach ($columns as $i => $c) {
+                if ($l->work_date < $c['from'] || $l->work_date > $c['to']) { continue; }
+                $m = (int) $l->minutes;
+                $g = &$table['groups'][$outer[0]];
+                $g ??= ['name' => $outer[1], 'cells' => $empty, 'total' => 0, 'rows' => []];
+                $g['rows'][$inner[0]] ??= ['name' => $inner[1], 'cells' => $empty, 'total' => 0];
+                foreach ([&$table, &$g, &$g['rows'][$inner[0]]] as &$target) {
+                    $target['cells'][$i] += $m;
+                    $target['total'] += $m;
+                }
+                unset($g, $target);
+            }
+        }
+        $byName = fn($a, $b) => strcasecmp($a['name'], $b['name']);
+        uasort($table['groups'], $byName);
+        foreach ($table['groups'] as &$g) { uasort($g['rows'], $byName); }
+        return $table;
+    }
+
+    /**
      * Parse a duration typed by the employee into minutes.
      * Accepts "2:30", "2h 30m", "2h", "45m", "2.5" (hours), "2,5".
      * Returns null when the input cannot be understood.

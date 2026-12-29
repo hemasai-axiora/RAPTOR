@@ -62,6 +62,12 @@ $wbJson = json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_
                         <option value="">Everyone</option>
                     </select>
                 <?php endif; ?>
+                <select class="form-select form-select-sm wb-filter" id="wb-filter-priority" aria-label="Filter by priority">
+                    <option value="">Any priority</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option>
+                </select>
+                <select class="form-select form-select-sm wb-filter" id="wb-filter-due" aria-label="Filter by deadline">
+                    <option value="">Any deadline</option><option value="overdue">Overdue</option><option value="week">Next 7 days</option>
+                </select>
                 <?php if ($scope === 'project'): ?>
                     <a class="btn btn-sm btn-outline-secondary" href="index.php?route=projects/show/<?php echo $wbProjectId; ?>" title="Project details, members and hours">
                         <i class="fa-solid fa-<?php echo $can_manage_project ? 'gear' : 'circle-info'; ?>"></i>
@@ -166,4 +172,4 @@ $wbJson = json_encode($boot, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_
 <div class="wb-toasts" id="wb-toasts" aria-live="polite"></div>
 
 <script type="application/json" id="wb-boot"><?php echo $wbJson; ?></script>
-<script src="<?php echo URLROOT; ?>/assets/js/raptor-workboard.js?v=1.0.0"></script>
+<script src="<?php echo URLROOT; ?>/assets/js/raptor-workboard.js?v=1.1.0"></script>

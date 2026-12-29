@@ -25,8 +25,9 @@
 .pj-prio-high { color: var(--danger); font-weight: 700; }
 .pj-prio-medium { color: var(--warning); font-weight: 700; }
 .pj-prio-low { color: var(--text-secondary); font-weight: 700; }
-.pj-overdue { color: var(--danger); font-weight: 700; }
+.pj-overdue, .ts-table td.pj-overdue { color: var(--danger); font-weight: 700; }
 .pj-progress-cell { min-width: 110px; }
+.pj-rate-input { width: 135px; }
 .pj-feed { list-style: none; margin: 0; padding: 0; max-height: 520px; overflow-y: auto; }
 .pj-feed li { border-left: 3px solid var(--border-strong); padding: .35rem 0 .45rem .75rem; margin-bottom: .55rem; font-size: .84rem; color: var(--text-primary); }
 .pj-feed li.pj-f-blocked { border-left-color: var(--danger); }

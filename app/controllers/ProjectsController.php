@@ -10,6 +10,14 @@
  *   projects/removeMember/{id} POST remove member
  *   projects/addTask/{id}     POST  create + assign a task (notifies assignee)
  *   projects/reassign/{id}    POST  reassign a task to another member
+ *   projects/addMilestone|toggleMilestone|deleteMilestone/{id}  POST  project milestones
+ *
+ * Money (needs project_finance.* or pay_rates.manage, checked here and never only in the view):
+ *   projects/saveFinance/{id}  POST  budget, estimated cost, markup, agreed price
+ *   projects/addExpense/{id}   POST  expense that belongs to this project
+ *   projects/voidExpense/{id}  POST  take an expense out of the totals
+ *   projects/profitability     report over all visible projects (+ export)
+ *   projects/rates             hourly cost rates
  *
  * Note: no route is named "edit" — Controller::requireAuth() routes those POSTs
  * through the data-edit-request governance flow.
@@ -17,6 +25,9 @@
 
 if (!class_exists('CheckinService')) {
     require_once APPROOT . '/services/CheckinService.php';
+}
+if (!class_exists('ProjectCostService')) {
+    require_once APPROOT . '/services/ProjectCostService.php';
 }
 
 class ProjectsController extends Controller {
@@ -83,8 +94,30 @@ class ProjectsController extends Controller {
         $rank = ['off_track' => 0, 'at_risk' => 1, 'on_track' => 2];
         usort($health, fn($a, $b) => $rank[$a->health] <=> $rank[$b->health] ?: strcmp($a->name, $b->name));
 
+        // Headline figures cover the visible projects, or the chosen one.
+        $kpiProjects = array_values(array_filter($visibleProjects, fn($p) => !$projectId || (int) $p->project_id === $projectId));
+        $today = date('Y-m-d');
+        $inWeek = date('Y-m-d', strtotime('+7 days'));
+        $openMilestones = $this->model('ProjectDeadline')->between(array_map(fn($p) => (int) $p->project_id, $kpiProjects), null, date('Y-m-d', strtotime('+30 days')), true);
+        $money = PermissionService::can('project_finance', 'view') ? ProjectCostService::totals($this->model('ProjectFinance')->figuresFor($kpiProjects)) : null;
+        $opex = null;
+        if (PermissionService::can('opex', 'view')) {
+            $expenses = $this->model('Expense');
+            $opex = ['total' => $expenses->opexTotal(), 'month' => $expenses->opexTotal(date('Y-m-01'), date('Y-m-t'))];
+        }
+
         $data = [
-            'title'      => 'Task Dashboard | Raptor CRM',
+            'kpi'        => [
+                'projects'   => count($kpiProjects),
+                'active'     => count(array_filter($kpiProjects, fn($p) => $p->status === 'active')),
+                'minutes'    => array_sum(array_map(fn($p) => (int) $p->logged_minutes, $kpiProjects)),
+                'milestones' => count(array_filter($openMilestones, fn($m) => $m->due_date >= $today && $m->due_date <= $inWeek)),
+                'ends'       => count(array_filter($kpiProjects, fn($p) => $p->end_date && $p->end_date >= $today && $p->end_date <= $inWeek && !in_array($p->status, ['completed', 'cancelled'], true))),
+            ],
+            'money'      => $money,
+            'opex'       => $opex,
+            'milestones' => $openMilestones,
+            'title'      => 'Projects Workboard | Raptor CRM',
             'active_tab' => 'task_dashboard',
             'days'       => $days,
             'from'       => $from,
@@ -114,7 +147,13 @@ class ProjectsController extends Controller {
         $members = $this->projects->getMembers((int) $project->project_id);
         $logged = array_sum(array_map(fn($m) => (int) $m->logged_minutes, $members));
 
+        $canFinance = PermissionService::can('project_finance', 'view');
         $data = [
+            'finance'          => $canFinance ? $this->model('ProjectFinance')->figuresFor([$project])[(int) $project->project_id] : null,
+            'project_expenses' => $canFinance ? $this->model('Expense')->search(['project' => (int) $project->project_id], [(int) $project->project_id]) : [],
+            'can_edit_finance' => $canFinance && PermissionService::can('project_finance', 'manage'),
+            'can_see_rates'    => $canFinance && PermissionService::can('pay_rates', 'manage'),
+            'milestones'       => $this->model('ProjectDeadline')->milestones((int) $project->project_id),
             'title'      => $project->name . ' | Projects | Raptor CRM',
             'active_tab' => 'projects',
             'project'    => $project,
@@ -287,7 +326,170 @@ class ProjectsController extends Controller {
         $this->flash('success', 'Task reassigned.', $this->back($project));
     }
 
+    // ================= Milestones =================
+
+    public function addMilestone($id = 0) {
+        $project = $this->requireManage((int) $id);
+        if (!$project) { return; }
+        $title = trim(strip_tags((string) ($_POST['title'] ?? '')));
+        $due = trim((string) ($_POST['due_date'] ?? ''));
+        if ($title === '' || mb_strlen($title) > 150 || !ProjectCostService::isDate($due)) {
+            $this->flash('error', 'A milestone needs a name (150 characters max) and a valid date.', $this->back($project));
+            return;
+        }
+        $this->model('ProjectDeadline')->addMilestone((int) $project->project_id, $title, $due, $this->uid());
+        $this->audit("Added milestone \"{$title}\" ({$due}) to project #{$project->project_id}", 'projects', (int) $project->project_id);
+        $this->flash('success', 'Milestone added.', $this->back($project));
+    }
+
+    public function toggleMilestone($id = 0) {
+        $project = $this->requireManage((int) $id);
+        if (!$project) { return; }
+        $ok = $this->model('ProjectDeadline')->toggleMilestone((int) ($_POST['milestone_id'] ?? 0), (int) $project->project_id);
+        $this->flash($ok ? 'success' : 'error', $ok ? 'Milestone updated.' : 'Milestone not found.', $this->back($project));
+    }
+
+    public function deleteMilestone($id = 0) {
+        $project = $this->requireManage((int) $id);
+        if (!$project) { return; }
+        $mid = (int) ($_POST['milestone_id'] ?? 0);
+        $ok = $this->model('ProjectDeadline')->deleteMilestone($mid, (int) $project->project_id);
+        if ($ok) { $this->audit("Deleted milestone #{$mid} from project #{$project->project_id}", 'projects', (int) $project->project_id); }
+        $this->flash($ok ? 'success' : 'error', $ok ? 'Milestone deleted.' : 'Milestone not found.', $this->back($project));
+    }
+
+    // ================= Money =================
+
+    public function saveFinance($id = 0) {
+        $project = $this->requireFinance((int) $id);
+        if (!$project) { return; }
+        $f = [];
+        foreach (['budget', 'estimated_cost', 'markup', 'agreed_price'] as $k) {
+            $f[$k] = ProjectCostService::parseAmount((string) ($_POST[$k] ?? ''));
+        }
+        $err = ProjectCostService::validateFinance($f);
+        if ($err !== null) {
+            $this->flash('error', $err, $this->back($project));
+            return;
+        }
+        $this->model('ProjectFinance')->saveFinance((int) $project->project_id, $f);
+        $this->audit("Updated budget and pricing of project #{$project->project_id}", 'projects', (int) $project->project_id,
+            ['budget' => $project->budget_amount, 'estimated_cost' => $project->estimated_cost, 'markup' => $project->markup_percent, 'agreed_price' => $project->agreed_price], $f);
+        $this->flash('success', 'Budget and pricing saved.', $this->back($project));
+    }
+
+    public function addExpense($id = 0) {
+        $project = $this->requireFinance((int) $id);
+        if (!$project) { return; }
+        $e = ProjectCostService::expenseInput($_POST);
+        $err = ProjectCostService::validateExpense($e, date('Y-m-d'));
+        if ($err !== null) {
+            $this->flash('error', $err, $this->back($project));
+            return;
+        }
+        $e['project_id'] = (int) $project->project_id;
+        $expenseId = $this->model('Expense')->save(0, $e, $this->uid());
+        $this->audit("Added expense #{$expenseId} \"{$e['title']}\" to project #{$project->project_id}", 'expenses', $expenseId, null, $e);
+        $this->flash('success', 'Expense added to the project cost.', $this->back($project));
+    }
+
+    public function voidExpense($id = 0) {
+        $project = $this->requireFinance((int) $id);
+        if (!$project) { return; }
+        $expenses = $this->model('Expense');
+        $e = $expenses->find((int) ($_POST['expense_id'] ?? 0));
+        if (!$e || (int) $e->project_id !== (int) $project->project_id) {
+            $this->flash('error', 'Expense not found on this project.', $this->back($project));
+            return;
+        }
+        $expenses->void((int) $e->expense_id, $this->uid());
+        $this->audit("Removed expense #{$e->expense_id} \"{$e->title}\" from project #{$project->project_id}", 'expenses', (int) $e->expense_id, (array) $e);
+        $this->flash('success', 'Expense removed from the project cost.', $this->back($project));
+    }
+
+    /** Estimated against actual profit for every visible project. ?status= &format=xlsx|csv|pdf */
+    public function profitability() {
+        $this->requirePermission('project_finance', 'view');
+        $status = in_array($_GET['status'] ?? '', CheckinService::PROJECT_STATUSES, true) ? $_GET['status'] : '';
+        $projects = $this->projects->getProjects($this->role(), $this->uid(), $status);
+        $figures = $this->model('ProjectFinance')->figuresFor($projects);
+        $totals = ProjectCostService::totals($figures);
+        // Company OPEX belongs to no project, so it is only set against the profit of all projects together.
+        $opex = $status === '' && in_array($this->role(), Project::ALL_ACCESS_ROLES, true) && PermissionService::can('opex', 'view')
+            ? $this->model('Expense')->opexTotal() : null;
+
+        if (in_array($_GET['format'] ?? '', ['xlsx', 'csv', 'pdf'], true)) {
+            $keys = ['budget', 'estimated_cost', 'labour', 'expenses', 'actual_cost', 'utilization', 'markup', 'revenue', 'estimated_profit', 'actual_profit', 'actual_margin'];
+            $rows = [];
+            foreach ($projects as $p) {
+                $f = $figures[(int) $p->project_id];
+                $rows[] = [$p->name, str_replace('_', ' ', $p->status), round($f['minutes'] / 60, 2), ...array_map(fn($k) => $f[$k] ?? '', $keys)];
+            }
+            $rows[] = ['Total', '', round(array_sum(array_column($figures, 'minutes')) / 60, 2), ...array_map(fn($k) => $totals[$k] ?? '', $keys)];
+            if ($opex !== null) {
+                $pad = array_fill(0, 11, '');
+                $rows[] = ['Company OPEX', '', '', ...array_replace($pad, [9 => -$opex])];
+                $rows[] = ['Profit after OPEX', '', '', ...array_replace($pad, [9 => round($totals['actual_profit'] - $opex, 2)])];
+            }
+            $this->audit('Exported the project profitability report', 'projects');
+            TableExportService::send($_GET['format'], 'project_profitability_' . date('Y-m-d'), 'Project profitability on ' . date('M d, Y'),
+                ['Project', 'Status', 'Man-hours', 'Budget', 'Estimated cost', 'Employee cost', 'Expenses', 'Total cost', 'Budget used %', 'Markup %', 'Revenue', 'Estimated profit', 'Actual profit', 'Margin %'],
+                $rows, [28, 11, 10, 13, 13, 13, 13, 13, 9, 9, 13, 13, 13, 9]);
+        }
+        $this->viewWithLayout('projects/profitability', 'main', [
+            'title' => 'Project Profitability | Raptor CRM', 'active_tab' => 'profitability',
+            'projects' => $projects, 'figures' => $figures, 'totals' => $totals, 'opex' => $opex, 'status' => $status,
+        ]);
+    }
+
+    /** Hourly cost rates. GET lists them, POST saves one rate or the monthly hours. */
+    public function rates() {
+        $this->requirePermission('pay_rates', 'manage');
+        $finance = $this->model('ProjectFinance');
+        $here = 'index.php?route=projects/rates';
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            if (isset($_POST['monthly_hours'])) {
+                $hours = ProjectCostService::parseAmount((string) $_POST['monthly_hours']);
+                if (!is_float($hours) || $hours < 1 || $hours > 744) {
+                    $this->flash('error', 'Monthly hours must be between 1 and 744.', $here);
+                    return;
+                }
+                $finance->saveMonthlyHours($hours);
+                $this->audit("Set paid hours per month to {$hours}", 'pay_rates');
+                $this->flash('success', 'Monthly hours saved. Rates taken from salaries were recalculated.', $here);
+                return;
+            }
+            $userId = (int) ($_POST['user_id'] ?? 0);
+            $rate = ProjectCostService::parseAmount((string) ($_POST['hourly_rate'] ?? ''));
+            $from = trim((string) ($_POST['effective_from'] ?? ''));
+            $known = in_array($userId, array_map(fn($u) => (int) $u->user_id, $this->projects->getActiveUsers()), true);
+            if (!$known || !is_float($rate) || $rate <= 0 || $rate > 99999999.99 || !ProjectCostService::isDate($from)) {
+                $this->flash('error', 'Enter a rate above zero and the date it starts.', $here);
+                return;
+            }
+            $finance->saveRate($userId, $rate, $from, $this->uid());
+            $this->audit("Set the hourly cost rate of user #{$userId} from {$from}", 'pay_rates', $userId);
+            $this->flash('success', 'Hourly rate saved.', $here);
+            return;
+        }
+        $this->viewWithLayout('projects/rates', 'main', [
+            'title' => 'Hourly Cost Rates | Raptor CRM', 'active_tab' => 'profitability',
+            'people' => $finance->rateList(date('Y-m-d')), 'monthly_hours' => $finance->monthlyHours(),
+        ]);
+    }
+
     // ================= Helpers =================
+
+    /** The project, when this is a POST from someone who can see it and may change its money. */
+    private function requireFinance(int $id) {
+        $this->requirePermission('project_finance', 'manage');
+        $project = $this->projects->getProject($id);
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !$this->projects->canView($project, $this->role(), $this->uid())) {
+            $this->flash('error', 'Project not found.', 'index.php?route=projects/index');
+            return null;
+        }
+        return $project;
+    }
 
     private function requireManage(int $id) {
         $project = $this->projects->getProject($id);

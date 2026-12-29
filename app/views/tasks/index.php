@@ -95,6 +95,10 @@ if (!function_exists('getInitialsBadge')) {
     box-shadow: 0 12px 28px rgba(37, 99, 235, 0.15) !important;
 }
 
+/* Overdue: still open after its deadline */
+.task-card.is-overdue { border-color: var(--danger, #ef4444); background: linear-gradient(rgba(239, 68, 68, .07), rgba(239, 68, 68, .07)), var(--panel-dark, #ffffff); }
+.task-overdue { color: var(--danger, #ef4444); font-weight: 700; }
+
 /* Priority Color-Coded Accent Borders */
 .task-card.priority-high {
     border-left: 5px solid #ef4444 !important;
@@ -180,9 +184,12 @@ if (!function_exists('getInitialsBadge')) {
         </p>
     </div>
     <div class="d-flex flex-wrap gap-2">
-        <a href="index.php?route=tasks/calendar" class="btn btn-outline-primary px-3 py-2 fw-semibold shadow-sm" style="border-radius: 10px;">
-            <i class="fa-solid fa-calendar-days me-1"></i> Calendar View
-        </a>
+        <?php $tbQs = fn(string $route, array $over = []) => htmlspecialchars('index.php?' . http_build_query(array_filter(array_merge(['route' => $route], $filters, $over)))); ?>
+        <div class="btn-group shadow-sm" role="group" aria-label="View">
+            <a href="<?php echo $tbQs('tasks/index'); ?>" class="btn <?php echo $task_view === 'board' ? 'btn-primary' : 'btn-outline-primary'; ?> px-3 py-2 fw-semibold"><i class="fa-solid fa-table-columns me-1"></i> Board</a>
+            <a href="<?php echo $tbQs('tasks/index', ['view' => 'deadlines']); ?>" class="btn <?php echo $task_view === 'deadlines' ? 'btn-primary' : 'btn-outline-primary'; ?> px-3 py-2 fw-semibold"><i class="fa-solid fa-hourglass-half me-1"></i> Deadlines</a>
+            <a href="<?php echo $tbQs('tasks/calendar', ['start_date' => '', 'end_date' => '', 'review_status' => '']); ?>" class="btn btn-outline-primary px-3 py-2 fw-semibold"><i class="fa-solid fa-calendar-days me-1"></i> Calendar</a>
+        </div>
         <?php if (!empty($can_delete)): ?>
             <button type="button" class="btn btn-danger px-3 py-2 fw-semibold shadow-sm" id="btn-bulk-delete-tasks" style="display: none; border-radius: 10px;">
                 🗑️ Delete Selected (<span id="selected-tasks-count">0</span>)
@@ -239,7 +246,30 @@ if (!function_exists('getInitialsBadge')) {
 <!-- Filter Bar with Date Filter Option -->
 <form method="GET" action="index.php" class="pulse-card p-3 mb-4 shadow-sm" style="background: var(--panel-dark, #ffffff); border-radius: 14px; border: 1px solid var(--border-color, #e2e8f0);">
     <input type="hidden" name="route" value="tasks/index">
+    <input type="hidden" name="view" value="<?php echo $task_view; ?>">
     <div class="row g-3 align-items-end">
+        <div class="col-6 col-md-3">
+            <label class="form-label text-secondary small fw-semibold">Project</label>
+            <select name="project_id" class="form-select">
+                <option value="">All Projects</option>
+                <?php foreach ($projects as $fpP): ?>
+                    <option value="<?php echo (int) $fpP->project_id; ?>" <?php echo (int) $filters['project_id'] === (int) $fpP->project_id ? 'selected' : ''; ?>><?php echo htmlspecialchars($fpP->name); ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <?php foreach ([
+            'priority' => ['Priority', 'All Priorities', ['high' => 'High', 'medium' => 'Medium', 'low' => 'Low']],
+            'status'   => ['Status', 'All Statuses', ['pending' => 'Pending', 'in_progress' => 'In progress', 'completed' => 'Completed']],
+            'due'      => ['Deadline', 'Any time', ['overdue' => 'Overdue', 'today' => 'Due today', 'upcoming' => 'Next 7 days']],
+        ] as $fpK => [$fpL, $fpAll, $fpOpts]): ?>
+        <div class="col-6 col-md-3">
+            <label class="form-label text-secondary small fw-semibold"><?php echo $fpL; ?></label>
+            <select name="<?php echo $fpK; ?>" class="form-select">
+                <option value=""><?php echo $fpAll; ?></option>
+                <?php foreach ($fpOpts as $fpV => $fpT): ?><option value="<?php echo $fpV; ?>" <?php echo $filters[$fpK] === $fpV ? 'selected' : ''; ?>><?php echo $fpT; ?></option><?php endforeach; ?>
+            </select>
+        </div>
+        <?php endforeach; ?>
         <?php if (!Policy::isEmployee()): ?>
             <div class="col-md-3">
                 <label class="form-label text-secondary small fw-semibold">Owner / Employee</label>
@@ -291,6 +321,9 @@ if (!function_exists('getInitialsBadge')) {
     </div>
 </form>
 
+<?php if ($task_view === 'deadlines'): ?>
+<?php require __DIR__ . '/_deadlines.php'; ?>
+<?php else: ?>
 <!-- 3-Column Kanban Board with Independent Column Scrollbars -->
 <div class="row g-4 mb-4">
     <?php foreach ($columns as $status => $label): ?>
@@ -321,6 +354,7 @@ if (!function_exists('getInitialsBadge')) {
         </div>
     <?php endforeach; ?>
 </div>
+<?php endif; ?>
 
 <?php if ($can_assign): ?>
 <!-- Add Task Modal -->
@@ -360,6 +394,16 @@ if (!function_exists('getInitialsBadge')) {
                             </select>
                         </div>
                     </div>
+                    <?php if ($own_projects): ?>
+                    <div class="mb-3">
+                        <label class="form-label text-secondary small fw-semibold" for="task-project">Project</label>
+                        <select name="project_id" id="task-project" class="form-select">
+                            <option value="">No project</option>
+                            <?php foreach ($own_projects as $tbP): ?><option value="<?php echo (int) $tbP->project_id; ?>"><?php echo htmlspecialchars($tbP->name); ?></option><?php endforeach; ?>
+                        </select>
+                        <div class="form-text">The employee must be a member of the project.</div>
+                    </div>
+                    <?php endif; ?>
                     <div class="row g-3">
                         <div class="col-md-6">
                             <label class="form-label text-secondary small fw-semibold">Start Date & Time</label>

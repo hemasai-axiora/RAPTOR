@@ -1804,7 +1804,7 @@
                         </li>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'task_dashboard') ? 'active' : ''; ?>">
                             <a href="index.php?route=projects/dashboard">
-                                <i class="fa-solid fa-chart-pie"></i><span>Task Dashboard</span>
+                                <i class="fa-solid fa-chart-pie"></i><span>Projects Workboard</span>
                             </a>
                         </li>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'projects') ? 'active' : ''; ?>">
@@ -1812,6 +1812,25 @@
                                 <i class="fa-solid fa-diagram-project"></i><span>Projects</span>
                             </a>
                         </li>
+                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'timesheet_report') ? 'active' : ''; ?>">
+                            <a href="index.php?route=timesheets/report">
+                                <i class="fa-solid fa-business-time"></i><span>Timesheet Reports</span>
+                            </a>
+                        </li>
+                        <?php if (PermissionService::can('project_finance', 'view')): ?>
+                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'profitability') ? 'active' : ''; ?>">
+                            <a href="index.php?route=projects/profitability">
+                                <i class="fa-solid fa-scale-balanced"></i><span>Project Profitability</span>
+                            </a>
+                        </li>
+                        <?php endif; ?>
+                        <?php if (PermissionService::can('opex', 'view')): ?>
+                        <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'opex') ? 'active' : ''; ?>">
+                            <a href="index.php?route=opex/index">
+                                <i class="fa-solid fa-building"></i><span>Operational Expenses</span>
+                            </a>
+                        </li>
+                        <?php endif; ?>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'task_calendar') ? 'active' : ''; ?>">
                             <a href="index.php?route=tasks/calendar">
                                 <i class="fa-solid fa-calendar-week"></i><span>Task Calendar</span>

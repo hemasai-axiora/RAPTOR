@@ -19,6 +19,8 @@ class TimesheetsController extends Controller {
 
     /** Roles that can review other people's timesheets. */
     private const REVIEWER_ROLES = ['admin', 'ceo', 'employer', 'hr', 'manager', 'team_leader'];
+    /** @var object[]|null projects the user can see, loaded once */
+    private ?array $visibleProjects = null;
 
     public function __construct() {
         $this->requireAuth();
@@ -60,6 +62,7 @@ class TimesheetsController extends Controller {
             'history'        => $sheet ? $this->ts->getHistory((int) $sheet->timesheet_id) : [],
             'recent'         => $this->ts->getRecentSheets($userId, 8),
             'user_tasks'     => $this->ts->getUserTasks($userId),
+            'projects'       => $this->projects(),
             'is_reviewer'    => in_array($_SESSION['user_role'] ?? '', self::REVIEWER_ROLES, true),
             'is_admin'       => strtolower((string) ($_SESSION['user_role'] ?? '')) === 'admin',
             'last_approved_at' => $sheet ? $this->ts->lastApprovedAt((int) $sheet->timesheet_id) : null,
@@ -132,6 +135,8 @@ class TimesheetsController extends Controller {
             }
             $sheetId = (int) $existing->timesheet_id;
             $weekStart = $existing->week_start;
+            // An unchanged project name keeps its link, even if the project was renamed since.
+            $entry['project_id'] = $entry['project'] === (string) $existing->project ? ($existing->project_id ?? null) : $this->projectIdFor($entry['project']);
         } else {
             [$currentWeekStart] = TimesheetService::weekBounds(date('Y-m-d'));
             if ($weekStart > $currentWeekStart) {
@@ -148,6 +153,7 @@ class TimesheetsController extends Controller {
                 return;
             }
             $sheetId = (int) $sheet->timesheet_id;
+            $entry = $this->linkToTask($entry, (int) ($_POST['task_id'] ?? 0));
         }
 
         $already = preg_match('/^\d{4}-\d{2}-\d{2}$/', $entry['work_date'])
@@ -198,7 +204,7 @@ class TimesheetsController extends Controller {
                     $extraErrors[] = 'Extra row #' . ((int)$idx + 2) . ': ' . $exErr;
                     continue;
                 }
-                if ($this->ts->addEntry($sheetId, $exEntry)) {
+                if ($this->ts->addEntry($sheetId, $this->linkToTask($exEntry))) {
                     $savedCount++;
                 }
             }
@@ -464,7 +470,92 @@ class TimesheetsController extends Controller {
         exit();
     }
 
+    // ================= Reports =================
+
+    /** Weekly or monthly hours, by employee or by project. ?period=week|month &date= &group= &user= &project= &format=xlsx|csv|pdf */
+    public function report() {
+        $uid = (int) $_SESSION['user_id'];
+        $role = (string) ($_SESSION['user_role'] ?? '');
+        $period = ($_GET['period'] ?? '') === 'month' ? 'month' : 'week';
+        $group = ($_GET['group'] ?? '') === 'project' ? 'project' : 'employee';
+        $date = (string) ($_GET['date'] ?? '');
+        $date = preg_match('/^\d{4}-\d{2}(-\d{2})?$/', $date) && strtotime($date) !== false ? date('Y-m-d', strtotime($date)) : date('Y-m-d');
+        $columns = TimesheetService::reportColumns($period, $date);
+        $from = $columns[0]['from'];
+        $to = end($columns)['to'];
+
+        // Reviewers see their people, project managers their projects, finance and top management everyone.
+        $scope = in_array($role, ['finance'], true) ? null : $this->ts->getReviewableUserIds($role, $uid);
+        if ($scope !== null) { $scope[] = $uid; }
+        $managed = array_filter($this->projects(), fn($p) => (int) $p->manager_user_id === $uid || (int) $p->created_by_user_id === $uid);
+        $finance = $this->model('ProjectFinance');
+        $all = $finance->timesheetLines($from, $to, $scope, array_map(fn($p) => (int) $p->project_id, $managed));
+
+        $people = $projects = [];
+        foreach ($all as $l) {
+            $people[(int) $l->user_id] = $l->employee_name;
+            $projects[$l->project_id ? (int) $l->project_id : -1] = $l->project_id ? $l->project_name : 'Not linked to a project';
+        }
+        asort($people);
+        asort($projects);
+        $user = isset($people[(int) ($_GET['user'] ?? 0)]) ? (int) $_GET['user'] : 0;
+        $project = isset($projects[(int) ($_GET['project'] ?? 0)]) ? (int) $_GET['project'] : 0;
+        $lines = array_values(array_filter($all, fn($l) => (!$user || (int) $l->user_id === $user) && (!$project || ($l->project_id ? (int) $l->project_id : -1) === $project)));
+        $table = TimesheetService::reportTable($lines, $columns, $group);
+
+        if (in_array($_GET['format'] ?? '', ['xlsx', 'csv', 'pdf'], true) && !empty($_GET['log'])) {
+            $this->audit("Exported daily task log {$from} to {$to}", 'timesheets');
+            TableExportService::send($_GET['format'], "task_log_{$from}_{$to}", "Daily task log, {$from} to {$to}",
+                ['Date', 'Employee', 'Project', 'Task', 'Details', 'Hours', 'Timesheet'],
+                array_map(fn($l) => [$l->work_date, $l->employee_name, $l->project_name, $l->task_title, $l->details, round($l->minutes / 60, 2), $l->sheet_status], $lines),
+                [12, 24, 24, 34, 44, 9, 12]);
+        }
+        if (in_array($_GET['format'] ?? '', ['xlsx', 'csv', 'pdf'], true)) {
+            $h = fn(int $m) => round($m / 60, 2);
+            $rows = [];
+            foreach ($table['groups'] as $g) {
+                foreach ($g['rows'] as $r) { $rows[] = [$g['name'], $r['name'], ...array_map($h, $r['cells']), $h($r['total'])]; }
+            }
+            $rows[] = ['Total', '', ...array_map($h, $table['cells']), $h($table['total'])];
+            $this->audit("Exported {$period}ly timesheet report {$from} to {$to}", 'timesheets');
+            TableExportService::send($_GET['format'], "timesheet_{$period}_{$from}", ucfirst($period) . "ly timesheet hours, {$from} to {$to}",
+                [...($group === 'project' ? ['Project', 'Employee'] : ['Employee', 'Project']), ...array_column($columns, 'label'), 'Total hours'],
+                $rows, [26, 26, ...array_fill(0, count($columns), 11), 12]);
+        }
+        $this->viewWithLayout('timesheets/report', 'main', [
+            'title' => 'Timesheet Reports | Raptor CRM', 'active_tab' => 'timesheet_report',
+            'period' => $period, 'group' => $group, 'date' => $date, 'from' => $from, 'to' => $to, 'columns' => $columns, 'table' => $table, 'lines' => $lines,
+            'people' => $people, 'projects' => $projects, 'user' => $user, 'project' => $project,
+            'prev' => date('Y-m-d', strtotime($from . ' -1 day')), 'next' => date('Y-m-d', strtotime($to . ' +1 day')),
+        ]);
+    }
+
     // ================= Helpers =================
+
+    /** Projects the logged-in user can see. */
+    private function projects(): array {
+        return $this->visibleProjects ??= $this->model('Project')->getProjects((string) ($_SESSION['user_role'] ?? ''), (int) $_SESSION['user_id']);
+    }
+
+    /** The visible project with this name, or null when there is none or several. */
+    private function projectIdFor(string $name): ?int {
+        $found = array_values(array_filter($this->projects(), fn($p) => mb_strtolower(trim($p->name)) === mb_strtolower(trim($name))));
+        return count($found) === 1 ? (int) $found[0]->project_id : null;
+    }
+
+    /** Link a new entry to its project, and to the task when it is one of the user's own open tasks. */
+    private function linkToTask(array $entry, int $taskId = 0): array {
+        $entry['project_id'] = $this->projectIdFor($entry['project']);
+        if ($taskId > 0) {
+            foreach ($this->ts->getUserTasks((int) $_SESSION['user_id']) as $t) {
+                if ((int) $t->task_id === $taskId && $t->title === $entry['task']) {
+                    $entry['task_id'] = $taskId;
+                    if ($t->project_id && $t->project_name === $entry['project']) { $entry['project_id'] = (int) $t->project_id; }
+                }
+            }
+        }
+        return $entry;
+    }
 
     private function flash(string $type, string $message, string $redirect): void {
         $_SESSION['timesheet_' . $type] = $message;
