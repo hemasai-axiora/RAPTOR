@@ -66,7 +66,7 @@ class WishSender {
         $made = 0;
         $today = substr($now, 0, 10);
         foreach ((new Festival())->between($today, date('Y-m-d', strtotime("{$today} 12:00 +" . self::AUTO_LEAD_DAYS . ' days'))) as $f) {
-            if (!$f->auto_send || !$f->is_confirmed || !$f->template_id) { continue; }
+            if (!$f->auto_send || !empty($f->auto_paused) || !$f->is_confirmed || !$f->template_id) { continue; }
             $sendAt = "{$f->festival_date} {$f->send_time}";
             $t = (new Festival())->template((int) $f->template_id);
             // Switched on after today's send time: too late for this year.
@@ -80,7 +80,7 @@ class WishSender {
     /** Fix the recipient list of each wish that is now due. */
     private function start(string $now): void {
         $due = $this->run("SELECT w.* FROM wishes w JOIN festival_dates d ON d.festival_date_id = w.festival_date_id JOIN festivals f ON f.festival_id = d.festival_id
-                           WHERE w.status = 'approved' AND w.send_at <= ? AND d.festival_date >= ? AND d.is_confirmed = 1 AND f.is_active = 1", [$now, substr($now, 0, 10)])->fetchAll(PDO::FETCH_OBJ);
+                           WHERE w.status = 'approved' AND w.send_at <= ? AND d.festival_date >= ? AND d.is_confirmed = 1 AND f.is_active = 1 AND (w.auto_key IS NULL OR f.auto_paused = 0)", [$now, substr($now, 0, 10)])->fetchAll(PDO::FETCH_OBJ);
         foreach ($due as $w) {
             $people = $this->wishes->recipients($w->audiences, $w->channels)['list'];
             $this->db->beginTransaction();
@@ -100,7 +100,7 @@ class WishSender {
         return $this->run("SELECT x.*, w.subject, w.body, w.whatsapp_template_id, f.name AS festival_name, f.greeting, f.theme, d.year, p.storage_key AS poster_key
                            FROM wish_deliveries x JOIN wishes w ON w.wish_id = x.wish_id JOIN festival_dates d ON d.festival_date_id = w.festival_date_id
                            JOIN festivals f ON f.festival_id = d.festival_id LEFT JOIN festival_posters p ON p.poster_id = w.poster_id
-                           WHERE x.status = 'pending' AND w.status = 'sending' AND f.is_active = 1 AND d.is_confirmed = 1 AND d.festival_date >= ? AND (x.not_before IS NULL OR x.not_before <= ?) AND {$which}
+                           WHERE x.status = 'pending' AND w.status = 'sending' AND f.is_active = 1 AND d.is_confirmed = 1 AND d.festival_date >= ? AND (w.auto_key IS NULL OR f.auto_paused = 0) AND (x.not_before IS NULL OR x.not_before <= ?) AND {$which}
                            ORDER BY x.delivery_id LIMIT {$limit}", [substr($now, 0, 10), $now])->fetchAll(PDO::FETCH_OBJ);
     }
 
