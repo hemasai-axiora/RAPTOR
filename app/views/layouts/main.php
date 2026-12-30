@@ -1537,29 +1537,9 @@
                         <i class="fa-solid fa-chevron-right section-arrow"></i>
                     </div>
                     <ul class="menu-section-items">
-                        <li class="menu-item <?php echo ((isset($_GET['route']) && (strpos($_GET['route'], 'email_campaigns/campaign') === 0 || $_GET['route'] === 'email_campaigns/index')) || (isset($active_tab) && $active_tab === 'email_campaigns_broadcasts')) ? 'active' : ''; ?>">
+                        <li class="menu-item <?php echo ((isset($_GET['route']) && (strpos($_GET['route'], 'email_campaigns/campaign') === 0 || strpos($_GET['route'], 'email_campaigns/template') === 0 || strpos($_GET['route'], 'email_campaigns/contact') === 0 || strpos($_GET['route'], 'email_campaigns/list') === 0 || strpos($_GET['route'], 'email_campaigns/import') === 0 || strpos($_GET['route'], 'email_campaigns/segment') === 0 || strpos($_GET['route'], 'email_campaigns/suppression') === 0 || $_GET['route'] === 'email_campaigns/index')) || (isset($active_tab) && in_array($active_tab, ['email_campaigns_broadcasts', 'email_campaigns_templates', 'email_campaigns_contacts', 'email_campaigns_lists', 'email_campaigns_segments', 'email_campaigns_suppressions'], true))) ? 'active' : ''; ?>">
                             <a href="index.php?route=email_campaigns/campaigns">
                                 <i class="fa-solid fa-paper-plane"></i><span>Email Broadcasts</span>
-                            </a>
-                        </li>
-                        <li class="menu-item <?php echo ((isset($_GET['route']) && strpos($_GET['route'], 'email_campaigns/template') === 0) || (isset($active_tab) && $active_tab === 'email_campaigns_templates')) ? 'active' : ''; ?>">
-                            <a href="index.php?route=email_campaigns/templates">
-                                <i class="fa-solid fa-palette"></i><span>Email Templates</span>
-                            </a>
-                        </li>
-                        <li class="menu-item <?php echo ((isset($_GET['route']) && (strpos($_GET['route'], 'email_campaigns/contact') === 0 || strpos($_GET['route'], 'email_campaigns/list') === 0 || strpos($_GET['route'], 'email_campaigns/import') === 0)) || (isset($active_tab) && in_array($active_tab, ['email_campaigns_contacts', 'email_campaigns_lists'], true))) ? 'active' : ''; ?>">
-                            <a href="index.php?route=email_campaigns/contacts">
-                                <i class="fa-solid fa-users-rectangle"></i><span>Audiences & Lists</span>
-                            </a>
-                        </li>
-                        <li class="menu-item <?php echo ((isset($_GET['route']) && strpos($_GET['route'], 'email_campaigns/segment') === 0) || (isset($active_tab) && $active_tab === 'email_campaigns_segments')) ? 'active' : ''; ?>">
-                            <a href="index.php?route=email_campaigns/segments">
-                                <i class="fa-solid fa-filter"></i><span>Audience Segments</span>
-                            </a>
-                        </li>
-                        <li class="menu-item <?php echo ((isset($_GET['route']) && strpos($_GET['route'], 'email_campaigns/suppression') === 0) || (isset($active_tab) && $active_tab === 'email_campaigns_suppressions')) ? 'active' : ''; ?>">
-                            <a href="index.php?route=email_campaigns/suppressions">
-                                <i class="fa-solid fa-ban text-danger"></i><span>Global Suppression</span>
                             </a>
                         </li>
                         <li class="menu-item <?php echo ((isset($_GET['route']) && strpos($_GET['route'], 'email_campaigns/domain') === 0) || (isset($active_tab) && in_array($active_tab, ['email_campaigns_domains', 'email_campaigns_guidance', 'email_campaigns_health'], true))) ? 'active' : ''; ?>">
