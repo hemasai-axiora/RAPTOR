@@ -21,15 +21,22 @@ class Storage {
         'application/pdf' => 'pdf',
     ];
 
+    /** Word documents: only accepted where the caller asks for them (resumes and candidate papers). */
+    public const WORD_TYPES = [
+        'application/msword' => 'doc',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
+    ];
+
     /**
      * Store an uploaded file from $_FILES.
      *
      * @param array  $file      One entry from $_FILES (e.g. $_FILES['selfie']).
      * @param string $category  Logical folder, e.g. 'attendance', 'proof', 'meetings'.
+     * @param array  $extraTypes Further mime => extension pairs this caller accepts.
      * @return string           Relative storage key to persist in the DB.
      * @throws RuntimeException  On any validation failure.
      */
-    public static function put(array $file, string $category): string {
+    public static function put(array $file, string $category, array $extraTypes = []): string {
         if (!isset($file['error']) || is_array($file['error'])) {
             throw new RuntimeException('Invalid upload.');
         }
@@ -43,10 +50,16 @@ class Storage {
         // Verify the real mime type, not the client-supplied name/type.
         $finfo = new finfo(FILEINFO_MIME_TYPE);
         $mime  = $finfo->file($file['tmp_name']);
-        if (!isset(self::ALLOWED[$mime])) {
+        $allowed = self::ALLOWED + $extraTypes;
+        // Word files saved by other programs are often recognised only as a zip: look for the document inside
+        if ($mime === 'application/zip' && in_array('docx', $extraTypes, true)
+            && strpos((string) file_get_contents($file['tmp_name']), 'word/document.xml') !== false) {
+            $mime = array_search('docx', $extraTypes, true);
+        }
+        if (!isset($allowed[$mime])) {
             throw new RuntimeException('Unsupported file type: ' . $mime);
         }
-        $ext = self::ALLOWED[$mime];
+        $ext = $allowed[$mime];
 
         $category = preg_replace('/[^a-z0-9_-]/', '', strtolower($category)) ?: 'misc';
         // Date-sharded path keeps directories small; PHP date() is fine on the server.

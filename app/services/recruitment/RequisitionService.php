@@ -8,6 +8,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/RequisitionApprovalService.php';
+require_once __DIR__ . '/RecruitmentScope.php';
 
 class RequisitionService {
     private RequisitionApprovalService $approvalService;
@@ -41,18 +42,142 @@ class RequisitionService {
         return sprintf("REQ-%s-%04d", $year, $seq);
     }
 
+    public const EDITABLE_STATUSES = ['draft', 'changes_requested'];
+    public const ACTIVE_STATUSES = ['approved', 'open', 'partially_filled'];
+
+    private const CHOICES = [
+        'employment_type'       => ['full_time', 'part_time', 'contract', 'internship'],
+        'workplace_arrangement' => ['on_site', 'hybrid', 'remote'],
+        'hiring_priority'       => ['low', 'medium', 'high', 'urgent'],
+        'hiring_reason'         => ['new_position', 'replacement', 'expansion', 'project_based'],
+    ];
+
+    /**
+     * Check what was typed before anything is saved. Throws with a message for the person filling the form.
+     */
+    private function validate(array $data): void {
+        foreach (['title' => 'Job title', 'department' => 'Department', 'job_description' => 'Job description'] as $field => $label) {
+            if (trim((string) ($data[$field] ?? '')) === '') {
+                throw new InvalidArgumentException("{$label} is required.");
+            }
+        }
+        if (mb_strlen(trim((string) $data['title'])) > 150) {
+            throw new InvalidArgumentException('The job title can be at most 150 characters.');
+        }
+        foreach (self::CHOICES as $field => $allowed) {
+            if (isset($data[$field]) && $data[$field] !== '' && !in_array($data[$field], $allowed, true)) {
+                throw new InvalidArgumentException('Please choose a valid ' . str_replace('_', ' ', $field) . '.');
+            }
+        }
+        if (isset($data['vacancies']) && ((int) $data['vacancies'] < 1 || (int) $data['vacancies'] > 100)) {
+            throw new InvalidArgumentException('Vacancies must be between 1 and 100.');
+        }
+        foreach (['min_salary', 'max_salary', 'budget_allocated', 'min_experience_years', 'max_experience_years'] as $field) {
+            if (isset($data[$field]) && $data[$field] !== '' && (!is_numeric($data[$field]) || (float) $data[$field] < 0)) {
+                throw new InvalidArgumentException(ucfirst(str_replace('_', ' ', $field)) . ' cannot be negative.');
+            }
+        }
+        if (!empty($data['min_salary']) && !empty($data['max_salary']) && (float) $data['min_salary'] > (float) $data['max_salary']) {
+            throw new InvalidArgumentException('The minimum salary is higher than the maximum salary.');
+        }
+        if (!empty($data['target_hire_date'])) {
+            $date = DateTime::createFromFormat('Y-m-d', (string) $data['target_hire_date']);
+            if (!$date || $date->format('Y-m-d') !== $data['target_hire_date']) {
+                throw new InvalidArgumentException('Please enter a valid target hire date.');
+            }
+        }
+    }
+
+    /**
+     * Change a draft, or a requisition that was sent back for changes.
+     */
+    public function updateRequisition(PDO $db, int $requisitionId, array $data, int $userId): array {
+        $stmt = $db->prepare('SELECT * FROM recruitment_requisitions WHERE requisition_id = :id');
+        $stmt->execute([':id' => $requisitionId]);
+        $current = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$current) {
+            throw new RuntimeException('Requisition not found.');
+        }
+        if (!in_array($current['status'], self::EDITABLE_STATUSES, true)) {
+            throw new RuntimeException('Only drafts and requisitions sent back for changes can be edited.');
+        }
+
+        $nullable = ['team_id', 'branch_id', 'min_salary', 'max_salary', 'target_hire_date', 'business_justification', 'responsibilities', 'required_skills'];
+        $fields = array_merge(['title', 'department', 'employment_type', 'workplace_arrangement', 'vacancies', 'hiring_priority',
+            'hiring_reason', 'min_experience_years', 'hiring_manager_id', 'job_description', 'is_salary_confidential'], $nullable);
+        $merged = $current;
+        foreach ($fields as $field) {
+            if (array_key_exists($field, $data)) {
+                $value = is_string($data[$field]) ? trim($data[$field]) : $data[$field];
+                $merged[$field] = ($value === '' && in_array($field, $nullable, true)) ? null : $value;
+            }
+        }
+        $this->validate($merged);
+
+        $set = implode(', ', array_map(static fn($f) => "{$f} = :{$f}", $fields));
+        $params = [':id' => $requisitionId];
+        foreach ($fields as $field) {
+            $params[":{$field}"] = $merged[$field];
+        }
+        $db->prepare("UPDATE recruitment_requisitions SET {$set}, updated_at = CURRENT_TIMESTAMP WHERE requisition_id = :id")->execute($params);
+
+        return ['success' => true, 'requisition_id' => $requisitionId, 'status' => $current['status']];
+    }
+
+    /**
+     * Stop hiring for a requisition: its job postings close with it. Applications are kept.
+     */
+    public function closeRequisition(PDO $db, int $requisitionId): void {
+        $stmt = $db->prepare('SELECT status FROM recruitment_requisitions WHERE requisition_id = :id');
+        $stmt->execute([':id' => $requisitionId]);
+        $status = (string) $stmt->fetchColumn();
+        if (in_array($status, ['', 'closed', 'cancelled', 'filled'], true)) {
+            throw new RuntimeException('This requisition is already closed.');
+        }
+        $new = in_array($status, self::ACTIVE_STATUSES, true) ? 'closed' : 'cancelled';
+        $db->beginTransaction();
+        try {
+            $db->prepare('UPDATE recruitment_requisitions SET status = :status, updated_at = CURRENT_TIMESTAMP WHERE requisition_id = :id')
+               ->execute([':status' => $new, ':id' => $requisitionId]);
+            $db->prepare("UPDATE recruitment_jobs SET status = 'closed', updated_at = CURRENT_TIMESTAMP WHERE requisition_id = :id")
+               ->execute([':id' => $requisitionId]);
+            $db->commit();
+        } catch (Throwable $e) {
+            $db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * After a hire: mark the requisition partially filled or filled. A filled one stops taking applications.
+     */
+    public static function recordHire(PDO $db, int $requisitionId): void {
+        $stmt = $db->prepare("SELECT r.vacancies, r.status,
+                                     (SELECT COUNT(*) FROM recruitment_applications a JOIN recruitment_jobs j ON j.job_id = a.job_id
+                                      WHERE j.requisition_id = r.requisition_id AND a.current_stage = 'hired') AS hires
+                              FROM recruitment_requisitions r WHERE r.requisition_id = :id");
+        $stmt->execute([':id' => $requisitionId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row || !in_array($row['status'], self::ACTIVE_STATUSES, true)) {
+            return;
+        }
+        $filled = (int) $row['hires'] >= (int) $row['vacancies'];
+        $db->prepare('UPDATE recruitment_requisitions SET status = :status, updated_at = CURRENT_TIMESTAMP WHERE requisition_id = :id')
+           ->execute([':status' => $filled ? 'filled' : 'partially_filled', ':id' => $requisitionId]);
+        if ($filled) {
+            $db->prepare("UPDATE recruitment_jobs SET status = 'closed', updated_at = CURRENT_TIMESTAMP WHERE requisition_id = :id AND status <> 'closed'")
+               ->execute([':id' => $requisitionId]);
+        }
+    }
+
     /**
      * Create a new Job Requisition.
      */
     public function createRequisition(PDO $db, array $data, int $userId): array {
-        // Validate required fields
-        $title = trim((string)($data['title'] ?? ''));
-        $department = trim((string)($data['department'] ?? ''));
-        $jobDescription = trim((string)($data['job_description'] ?? ''));
-
-        if (empty($title) || empty($department) || empty($jobDescription)) {
-            throw new InvalidArgumentException("Job Title, Department, and Job Description are required.");
-        }
+        $this->validate($data);
+        $title = trim((string) $data['title']);
+        $department = trim((string) $data['department']);
+        $jobDescription = trim((string) $data['job_description']);
 
         $vacancies = max(1, (int)($data['vacancies'] ?? 1));
         $code = $this->generateRequisitionCode($db);
@@ -145,7 +270,7 @@ class RequisitionService {
         }
 
         // Initialize or re-initialize approval steps
-        $db->exec("DELETE FROM recruitment_requisition_approvals WHERE requisition_id = " . (int)$requisitionId);
+        $db->prepare('DELETE FROM recruitment_requisition_approvals WHERE requisition_id = :id')->execute([':id' => $requisitionId]);
         $this->approvalService->initializeApprovalChain($db, $requisitionId, $req);
 
         $stmtUpd = $db->prepare("
@@ -192,7 +317,7 @@ class RequisitionService {
         // Check subtree scoping for managers
         if (in_array($role, ['manager', 'team_leader'], true)) {
             $subtreeIds = Policy::getTeamSubtreeUserIds($userId);
-            if (!in_array((int)$req['hiring_manager_id'], $subtreeIds, true) && (int)$req['created_by'] !== $userId) {
+            if (!in_array((int)$req['hiring_manager_id'], $subtreeIds, true) && !in_array((int)$req['created_by'], $subtreeIds, true)) {
                 return null; // Out of authorized subtree
             }
         }
@@ -209,6 +334,13 @@ class RequisitionService {
         }
 
         $req['approvals'] = $this->approvalService->getApprovalHistory($db, $requisitionId);
+
+        $stmtJobs = $db->prepare("SELECT j.job_id, j.job_code, j.slug, j.status, j.published_at,
+                                         (SELECT COUNT(*) FROM recruitment_applications a WHERE a.job_id = j.job_id) AS applications,
+                                         (SELECT COUNT(*) FROM recruitment_applications a WHERE a.job_id = j.job_id AND a.current_stage = 'hired') AS hires
+                                  FROM recruitment_jobs j WHERE j.requisition_id = :id ORDER BY j.job_id DESC");
+        $stmtJobs->execute([':id' => $requisitionId]);
+        $req['jobs'] = $stmtJobs->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
         return $req;
     }
@@ -229,13 +361,7 @@ class RequisitionService {
 
         // Role & Subtree Scoping
         if (in_array($role, ['manager', 'team_leader'], true)) {
-            $subtreeIds = Policy::getTeamSubtreeUserIds($userId);
-            if (empty($subtreeIds)) {
-                $subtreeIds = [$userId];
-            }
-            $inClause = implode(',', array_map('intval', $subtreeIds));
-            $conditions[] = "(r.hiring_manager_id IN ({$inClause}) OR r.created_by = :uid)";
-            $params[':uid'] = $userId;
+            $conditions[] = RecruitmentScope::requisition(Policy::getTeamSubtreeUserIds($userId));
         }
 
         // Status Filter
@@ -252,8 +378,8 @@ class RequisitionService {
 
         // Search Term
         if (!empty($filters['search'])) {
-            $conditions[] = "(r.title LIKE :search OR r.requisition_code LIKE :search)";
-            $params[':search'] = '%' . trim((string)$filters['search']) . '%';
+            $conditions[] = "(r.title LIKE :search OR r.requisition_code LIKE :search2)";
+            $params[':search'] = $params[':search2'] = '%' . trim((string)$filters['search']) . '%';
         }
 
         $whereSql = $conditions ? ('WHERE ' . implode(' AND ', $conditions)) : '';
@@ -296,7 +422,7 @@ class RequisitionService {
             'total'    => $total,
             'page'     => $page,
             'per_page' => $perPage,
-            'pages'    => ceil($total / max(1, $perPage))
+            'pages'    => (int) ceil($total / max(1, $perPage))
         ];
     }
 }

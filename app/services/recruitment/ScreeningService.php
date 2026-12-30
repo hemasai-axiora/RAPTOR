@@ -63,6 +63,9 @@ class ScreeningService {
             if (!$app) {
                 throw new RuntimeException("Application #{$applicationId} not found.");
             }
+            if (!in_array($app['current_stage'], ['applied', 'screening', 'shortlisted', 'assessment'], true)) {
+                throw new RuntimeException('Screening is only for candidates who have not reached the interview stage.');
+            }
 
             // Insert screening record
             $stmt = $db->prepare("
@@ -108,6 +111,8 @@ class ScreeningService {
                     'SCREENING_PASSED',
                     "Passed screening with score {$overallScore}%. {$comments}"
                 );
+            } elseif (in_array($recommendation, ['hold', 'request_info'], true) && $app['current_stage'] === 'applied') {
+                $stageService->transitionStage($db, $applicationId, 'screening', $screenerUserId, 'SCREENING_STARTED', $comments ?: null);
             } elseif ($recommendation === 'reject') {
                 $stageService->transitionStage(
                     $db,

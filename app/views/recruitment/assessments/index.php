@@ -4,7 +4,7 @@
  * -------------------------------------------------------------------------
  */
 ?>
-<div class="container-fluid py-4">
+<div class="ats container-fluid py-4">
     <!-- Header -->
     <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
         <div>
@@ -20,10 +20,10 @@
 
         <div class="d-flex gap-2">
             <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#newAssessmentModal">
-                <i class="bi bi-plus-circle me-1"></i> New Assessment Template
+                <i class="fa-solid fa-circle-plus me-1"></i> New Assessment Template
             </button>
             <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#assignAssessmentModal">
-                <i class="bi bi-send-check me-1"></i> Assign to Candidate
+                <i class="fa-solid fa-paper-plane me-1"></i> Assign to Candidate
             </button>
         </div>
     </div>
@@ -32,12 +32,12 @@
     <ul class="nav nav-tabs nav-fill mb-4" id="assessmentTabs" role="tablist">
         <li class="nav-item" role="presentation">
             <button class="nav-link active fw-semibold" id="submissions-tab" data-bs-toggle="tab" data-bs-target="#submissions" type="button" role="tab">
-                <i class="bi bi-inbox me-1"></i> Candidate Submissions (<?= count($submissions) ?>)
+                <i class="fa-solid fa-inbox me-1"></i> Candidate Submissions (<?= count($submissions) ?>)
             </button>
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link fw-semibold" id="templates-tab" data-bs-toggle="tab" data-bs-target="#templates" type="button" role="tab">
-                <i class="bi bi-card-checklist me-1"></i> Assessment Templates (<?= count($templates) ?>)
+                <i class="fa-solid fa-list-check me-1"></i> Assessment Templates (<?= count($templates) ?>)
             </button>
         </li>
     </ul>
@@ -64,7 +64,7 @@
                             <?php if (empty($submissions)): ?>
                                 <tr>
                                     <td colspan="7" class="text-center py-5 text-muted">
-                                        <i class="bi bi-journal-x display-6 d-block mb-2"></i>
+                                        <i class="fa-solid fa-book display-6 d-block mb-2"></i>
                                         No assessment assignments currently dispatched.
                                     </td>
                                 </tr>
@@ -113,7 +113,7 @@
                                         </td>
                                         <td class="text-end pe-4">
                                             <a href="index.php?route=recruitment_assessment/evaluate/<?= (int)$s['submission_id'] ?>" class="btn btn-sm btn-outline-primary">
-                                                <i class="bi bi-pencil-square me-1"></i> Grade & Review
+                                                <i class="fa-solid fa-pen-to-square me-1"></i> Grade & Review
                                             </a>
                                         </td>
                                     </tr>
@@ -160,7 +160,7 @@
 </div>
 
 <!-- Assign Assessment Modal -->
-<div class="modal fade" id="assignAssessmentModal" tabindex="-1" aria-labelledby="assignModalLabel" aria-hidden="true">
+<div class="modal fade ats" id="assignAssessmentModal" tabindex="-1" aria-labelledby="assignModalLabel" aria-hidden="true">
     <div class="modal-dialog">
         <form method="POST" action="index.php?route=recruitment_assessment/assign">
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf_token) ?>">
@@ -168,7 +168,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title fw-bold" id="assignModalLabel">
-                        <i class="bi bi-send-check text-primary me-2"></i> Assign Assessment to Candidate
+                        <i class="fa-solid fa-paper-plane text-primary me-2"></i> Assign Assessment to Candidate
                     </h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
@@ -213,7 +213,7 @@
 </div>
 
 <!-- New Assessment Template Modal -->
-<div class="modal fade" id="newAssessmentModal" tabindex="-1" aria-labelledby="newAssModalLabel" aria-hidden="true">
+<div class="modal fade ats" id="newAssessmentModal" tabindex="-1" aria-labelledby="newAssModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-lg">
         <form method="POST" action="index.php?route=recruitment_assessment/store">
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf_token) ?>">
@@ -221,7 +221,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title fw-bold" id="newAssModalLabel">
-                        <i class="bi bi-plus-circle text-primary me-2"></i> Create Assessment Template
+                        <i class="fa-solid fa-circle-plus text-primary me-2"></i> Create Assessment Template
                     </h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>

@@ -7,16 +7,14 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/../core/RecruitmentAccess.php';
+
 class RecruitmentController extends Controller {
+    use RecruitmentAccess;
     private Recruitment $recruitmentModel;
 
     public function __construct() {
-        $this->requireAuth();
-
-        if (!Policy::canAccessRecruitment()) {
-            http_response_code(403);
-            die("Access Denied: You do not have permission to access the Recruitment ATS module.");
-        }
+        $this->requireRecruitment();
 
         $this->recruitmentModel = $this->model('Recruitment');
     }
@@ -32,6 +30,10 @@ class RecruitmentController extends Controller {
      * Central Recruitment Dashboard & Pipeline Funnel.
      */
     public function dashboard(): void {
+        if (!$this->may('dashboard.view')) {
+            // Finance has no Hub; its work starts at the requisitions.
+            $this->redirect('index.php?route=recruitment/requisitions');
+        }
         $correlationId = $this->initCorrelationId();
         $userId = (int) $_SESSION['user_id'];
         $role   = (string) ($_SESSION['user_role'] ?? 'employee');

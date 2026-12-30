@@ -6,7 +6,7 @@
  */
 ?>
 
-<div class="container-fluid px-4 py-4">
+<div class="ats container-fluid px-4 py-4">
     <!-- Breadcrumb & Header -->
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
         <div>
@@ -19,10 +19,17 @@
             <h1 class="h3 fw-bold mb-1 text-main">Job Requisitions</h1>
             <p class="text-muted mb-0">Authorized organizational headcount demands and approval lifecycles.</p>
         </div>
-        <div>
+        <div class="d-flex flex-wrap gap-2">
+            <?php if (PermissionService::can('recruitment', 'application.view')): ?>
+            <a href="index.php?route=recruitment/jobs" class="btn btn-outline-primary px-3">
+                <i class="fa-solid fa-bullhorn me-2"></i>Job Postings
+            </a>
+            <?php endif; ?>
+            <?php if (PermissionService::can('recruitment', 'requisition.create')): ?>
             <a href="index.php?route=recruitment_requisition/create" class="btn btn-primary px-3 shadow-sm">
                 <i class="fa-solid fa-plus me-2"></i>Create Requisition
             </a>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -34,8 +41,13 @@
         'pending_approval' => ['label' => 'Pending Approval', 'icon' => 'fa-clock'],
         'approved'         => ['label' => 'Approved',         'icon' => 'fa-check'],
         'open'             => ['label' => 'Open / Active',    'icon' => 'fa-door-open'],
-        'draft'            => ['label' => 'Drafts',           'icon' => 'fa-pen'],
-        'closed'           => ['label' => 'Closed',           'icon' => 'fa-lock']
+        'partially_filled'  => ['label' => 'Partially Filled',  'icon' => 'fa-user-check'],
+        'filled'            => ['label' => 'Filled',            'icon' => 'fa-circle-check'],
+        'draft'             => ['label' => 'Drafts',            'icon' => 'fa-pen'],
+        'changes_requested' => ['label' => 'Changes Requested', 'icon' => 'fa-rotate-left'],
+        'rejected'          => ['label' => 'Rejected',          'icon' => 'fa-xmark'],
+        'closed'            => ['label' => 'Closed',            'icon' => 'fa-lock'],
+        'cancelled'         => ['label' => 'Cancelled',         'icon' => 'fa-ban']
     ];
     ?>
     <div class="d-flex flex-wrap gap-2 mb-3">
@@ -95,9 +107,11 @@
                     <i class="fa-solid fa-clipboard-question fa-3x mb-3 text-secondary opacity-50"></i>
                     <h5 class="fw-bold text-main">No requisitions found</h5>
                     <p class="text-muted mb-3">No job requisitions match your selected status or filter criteria.</p>
+                    <?php if (PermissionService::can('recruitment', 'requisition.create')): ?>
                     <a href="index.php?route=recruitment_requisition/create" class="btn btn-sm btn-primary">
-                        <i class="fa-solid fa-plus me-1"></i>Create First Requisition
+                        <i class="fa-solid fa-plus me-1"></i>Create Requisition
                     </a>
+                    <?php endif; ?>
                 </div>
             <?php else: ?>
                 <div class="table-responsive">
@@ -165,7 +179,9 @@
                                         'pending_approval'  => 'bg-warning-subtle text-warning-emphasis border border-warning-subtle',
                                         'changes_requested' => 'bg-info-subtle text-info-emphasis border border-info-subtle',
                                         'rejected'          => 'bg-danger-subtle text-danger',
-                                        'closed', 'filled'  => 'bg-secondary text-white',
+                                        'partially_filled'  => 'bg-primary-subtle text-primary',
+                                        'filled'            => 'bg-success-subtle text-success',
+                                        'closed', 'cancelled' => 'bg-secondary text-white',
                                         default             => 'bg-light text-dark border'
                                     };
                                     ?>

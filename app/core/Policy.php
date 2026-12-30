@@ -109,7 +109,24 @@ class Policy {
      * Check if user can access Recruitment Management (ATS).
      */
     public static function canAccessRecruitment(): bool {
-        return self::isAdmin() || self::isHr() || self::role() === 'ceo' || in_array(self::role(), ['manager', 'team_leader'], true);
+        return self::isAdmin() || self::isHr() || self::role() === 'ceo' || in_array(self::role(), ['manager', 'team_leader'], true)
+            || (self::isFinance() && PermissionService::can('recruitment', 'requisition.view'));
+    }
+
+    /**
+     * Ids of the people whose requisitions a manager or team leader works with: their team and themselves.
+     */
+    public static function getTeamSubtreeUserIds(int $userId): array {
+        $ids = PermissionService::getTeamUserIds($userId);
+        $ids[] = $userId;
+        return array_values(array_unique(array_map('intval', $ids)));
+    }
+
+    /**
+     * Recruitment visibility: null = whole organisation (admin, CEO, HR, finance), otherwise a list of user ids.
+     */
+    public static function recruitmentScopeIds(int $userId, string $role): ?array {
+        return in_array($role, ['admin', 'ceo', 'hr', 'finance'], true) ? null : self::getTeamSubtreeUserIds($userId);
     }
 
     /**

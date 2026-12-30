@@ -6,7 +6,7 @@
  */
 ?>
 
-<div class="container-fluid px-4 py-4">
+<div class="ats container-fluid px-4 py-4">
     <!-- Header -->
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
         <div>
@@ -50,6 +50,7 @@
                             <h6 class="fw-bold mb-1 text-main"><?php echo htmlspecialchars($pReq['title']); ?></h6>
                             <span class="text-muted small"><?php echo htmlspecialchars($pReq['department']); ?> &bull; <?php echo (int)$pReq['vacancies']; ?> Vacancies</span>
                         </div>
+                        <?php if ($can_publish): ?>
                         <form method="POST" action="index.php?route=recruitment_job/publish/<?php echo (int)$pReq['requisition_id']; ?>" class="mt-3">
                             <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrf_token); ?>">
                             <input type="hidden" name="requisition_id" value="<?php echo (int)$pReq['requisition_id']; ?>">
@@ -57,6 +58,9 @@
                                 <i class="fa-solid fa-globe me-1"></i>Publish to Career Site
                             </button>
                         </form>
+                        <?php else: ?>
+                        <span class="text-muted small mt-3">HR publishes approved requisitions.</span>
+                        <?php endif; ?>
                     </div>
                 </div>
                 <?php endforeach; ?>
@@ -69,8 +73,8 @@
     <div class="card border-0 shadow-sm rounded-4 bg-card">
         <div class="card-header bg-transparent border-0 pt-4 pb-2 px-4 d-flex justify-content-between align-items-center">
             <div>
-                <h5 class="fw-bold mb-0 text-main">Active Job Listings</h5>
-                <span class="text-muted small">Live postings indexed on the careers portal</span>
+                <h5 class="fw-bold mb-0 text-main">Job Listings</h5>
+                <span class="text-muted small">Published postings are visible on the career site</span>
             </div>
         </div>
         <div class="card-body p-0">
@@ -78,7 +82,7 @@
                 <div class="text-center py-5">
                     <i class="fa-solid fa-globe fa-3x mb-3 text-secondary opacity-50"></i>
                     <h5 class="fw-bold text-main">No jobs published yet</h5>
-                    <p class="text-muted mb-3">Approve a job requisition above to publish your first public career listing.</p>
+                    <p class="text-muted mb-3">Once a requisition is approved, it appears here ready to publish.</p>
                 </div>
             <?php else: ?>
                 <div class="table-responsive">
@@ -103,10 +107,7 @@
                                     <code class="fw-bold"><?php echo htmlspecialchars($job['job_code']); ?></code>
                                 </td>
                                 <td>
-                                    <a href="index.php?route=careers/job/<?php echo urlencode($job['slug']); ?>" target="_blank" class="fw-semibold text-main text-decoration-none">
-                                        <?php echo htmlspecialchars($job['title']); ?>
-                                        <i class="fa-solid fa-arrow-up-right-from-square ms-1 small text-muted"></i>
-                                    </a>
+                                    <a href="index.php?route=recruitment_requisition/show/<?php echo (int)$job['requisition_id']; ?>" class="fw-semibold text-main text-decoration-none"><?php echo htmlspecialchars($job['title']); ?></a>
                                     <div class="text-muted small">Req: <?php echo htmlspecialchars($job['requisition_code']); ?></div>
                                 </td>
                                 <td><span class="badge bg-secondary-subtle text-secondary"><?php echo htmlspecialchars($job['department']); ?></span></td>
@@ -115,7 +116,7 @@
                                 <td><span class="fw-bold text-main"><?php echo (int)$job['views_count']; ?></span></td>
                                 <td>
                                     <a href="index.php?route=recruitment/applications&job_id=<?php echo (int)$job['job_id']; ?>" class="fw-bold text-primary text-decoration-none">
-                                        <?php echo (int)$job['applications_count']; ?> Candidates
+                                        <?php echo (int)$job['applicants']; ?> candidates
                                     </a>
                                 </td>
                                 <td>
@@ -133,23 +134,28 @@
                                     </span>
                                 </td>
                                 <td class="pe-4 text-end">
-                                    <div class="btn-group btn-group-sm">
-                                        <a href="index.php?route=careers/job/<?php echo urlencode($job['slug']); ?>" target="_blank" class="btn btn-outline-secondary" title="View Public Page">
+                                    <div class="d-inline-flex gap-1">
+                                        <?php if ($job['status'] === 'published'): ?>
+                                        <a href="index.php?route=careers/job/<?php echo urlencode($job['slug']); ?>" target="_blank" class="btn btn-sm btn-outline-secondary" title="View public page" aria-label="View public page">
                                             <i class="fa-solid fa-eye"></i>
                                         </a>
-                                        <?php if ($job['status'] === 'published'): ?>
-                                        <a href="index.php?route=recruitment_job/pause/<?php echo (int)$job['job_id']; ?>" class="btn btn-outline-warning" title="Pause Applications">
-                                            <i class="fa-solid fa-pause"></i>
-                                        </a>
-                                        <?php elseif ($job['status'] === 'paused'): ?>
-                                        <a href="index.php?route=recruitment_job/publish/<?php echo (int)$job['requisition_id']; ?>" class="btn btn-outline-success" title="Resume Applications">
-                                            <i class="fa-solid fa-play"></i>
-                                        </a>
                                         <?php endif; ?>
-                                        <?php if ($job['status'] !== 'closed'): ?>
-                                        <a href="index.php?route=recruitment_job/close/<?php echo (int)$job['job_id']; ?>" class="btn btn-outline-danger" title="Close Position">
-                                            <i class="fa-solid fa-ban"></i>
-                                        </a>
+                                        <?php if ($can_publish && $job['status'] === 'published'): ?>
+                                        <form method="POST" action="index.php?route=recruitment_job/pause/<?php echo (int)$job['job_id']; ?>">
+                                            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrf_token); ?>">
+                                            <button type="submit" class="btn btn-sm btn-outline-warning" title="Pause applications" aria-label="Pause applications"><i class="fa-solid fa-pause"></i></button>
+                                        </form>
+                                        <?php elseif ($can_publish && in_array($job['status'], ['paused', 'closed'], true) && in_array($job['requisition_status'], ['approved', 'open', 'partially_filled'], true)): ?>
+                                        <form method="POST" action="index.php?route=recruitment_job/resume/<?php echo (int)$job['job_id']; ?>">
+                                            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrf_token); ?>">
+                                            <button type="submit" class="btn btn-sm btn-outline-success" title="Take applications again" aria-label="Take applications again"><i class="fa-solid fa-play"></i></button>
+                                        </form>
+                                        <?php endif; ?>
+                                        <?php if ($can_publish && $job['status'] !== 'closed'): ?>
+                                        <form method="POST" action="index.php?route=recruitment_job/close/<?php echo (int)$job['job_id']; ?>" onsubmit="return confirm('Close this job posting? It will disappear from the career site.');">
+                                            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrf_token); ?>">
+                                            <button type="submit" class="btn btn-sm btn-outline-danger" title="Close posting" aria-label="Close posting"><i class="fa-solid fa-ban"></i></button>
+                                        </form>
                                         <?php endif; ?>
                                     </div>
                                 </td>

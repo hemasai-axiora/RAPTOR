@@ -1,0 +1,55 @@
+/* Recruitment (ATS) pages. Everything is scoped to .ats so other modules are untouched. */
+
+/* Bootstrap's fixed light colours do not follow the theme: map them to the design tokens. */
+.ats .card, .ats.modal .modal-content, .ats .bg-card, .ats .bg-white { background-color: var(--raptor-surface) !important; color: var(--raptor-text-primary); }
+.ats .text-dark, .ats .text-main { color: var(--raptor-text-primary) !important; }
+.ats .text-muted, .ats .text-secondary { color: var(--raptor-text-secondary) !important; }
+.ats .bg-light { background-color: var(--raptor-bg-subtle) !important; }
+.ats .badge.bg-warning { color: #1f2937 !important; }
+.ats .table { --bs-table-bg: transparent; --bs-table-color: var(--raptor-text-primary); --bs-table-hover-bg: var(--raptor-bg-subtle); --bs-table-hover-color: var(--raptor-text-primary); --bs-table-border-color: var(--raptor-border-subtle); }
+.ats .table-light, .ats .table-light > * { --bs-table-bg: var(--raptor-bg-subtle); --bs-table-color: var(--raptor-text-secondary); background-color: var(--raptor-bg-subtle); color: var(--raptor-text-secondary); }
+.ats .border, .ats .border-top, .ats .border-bottom { border-color: var(--raptor-border-medium) !important; }
+.ats .form-control, .ats .form-select, .ats .input-group-text { background-color: var(--raptor-surface); color: var(--raptor-text-primary); border-color: var(--raptor-border-medium); }
+.ats .form-control::placeholder { color: var(--raptor-text-muted); }
+.ats .breadcrumb-item.active { color: var(--raptor-text-secondary); }
+.ats .nav-tabs .nav-link { color: var(--raptor-text-secondary); }
+.ats .nav-tabs .nav-link.active { background-color: var(--raptor-surface); color: var(--raptor-primary); border-color: var(--raptor-border-medium); }
+.ats .bg-primary-subtle, .ats .ats-accent { background-color: var(--raptor-primary-bg) !important; color: var(--raptor-primary) !important; }
+.ats .bg-success-subtle { background-color: var(--raptor-success-bg) !important; }
+.ats .bg-warning-subtle { background-color: var(--raptor-warning-bg) !important; }
+.ats .bg-danger-subtle { background-color: var(--raptor-danger-bg) !important; }
+.ats .bg-info-subtle { background-color: var(--raptor-info-bg) !important; }
+.ats .bg-secondary-subtle { background-color: var(--raptor-bg-subtle) !important; }
+html[data-theme="dark"] .ats .btn-close { filter: invert(1); }
+
+.ats-prose { white-space: pre-line; }
+.ats .ats-bar { height: 6px; }
+
+/* Hub pipeline tiles */
+.ats-funnel { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: .5rem; }
+.ats-funnel-step { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 1rem .5rem; border: 1px solid var(--raptor-border-subtle); border-radius: var(--raptor-radius-lg); text-decoration: none; transition: background-color var(--raptor-transition-fast); }
+.ats-funnel-step:hover, .ats-funnel-step:focus-visible { background-color: var(--raptor-bg-subtle); }
+
+/* Kanban */
+.ats .kanban-board-wrapper { min-height: 60vh; align-items: stretch; scroll-snap-type: x proximity; }
+.ats .kanban-column { width: 290px; min-width: 290px; background-color: var(--raptor-bg-subtle) !important; scroll-snap-align: start; }
+.ats .kanban-card[draggable="true"] { cursor: grab; }
+.ats .kanban-dropzone.kanban-over { background-color: var(--raptor-primary-bg); }
+.ats details > summary { cursor: pointer; }
+
+/* The offer letter is a paper document: always dark text on white */
+.ats .ats-letter { background-color: #fff !important; color: #111827 !important; overflow-x: auto; }
+
+@media (max-width: 767.98px) {
+    .ats.container-fluid { padding-left: .75rem; padding-right: .75rem; }
+    .ats .kanban-column { width: 82vw; min-width: 82vw; }
+    .ats .nav-tabs { flex-wrap: nowrap; overflow-x: auto; }
+    .ats .nav-tabs .nav-link { white-space: nowrap; }
+}
+
+/* Print only the offer letter */
+@media print {
+    body:has(.ats-letter) * { visibility: hidden; }
+    body:has(.ats-letter) .ats-letter, body:has(.ats-letter) .ats-letter * { visibility: visible; }
+    body:has(.ats-letter) .ats-letter { position: absolute; inset: 0 0 auto 0; }
+}

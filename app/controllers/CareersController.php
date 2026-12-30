@@ -74,8 +74,12 @@ class CareersController extends Controller {
             'title'      => $job['title'] . ' | Careers at Raptor',
             'job'        => $job,
             'json_ld'    => $jsonLd,
+            'form_error' => $_SESSION['careers_form']['error'] ?? null,
+            'old'        => $_SESSION['careers_form']['old'] ?? [],
             'csrf_token' => $this->generateCsrfToken()
         ];
+
+        unset($_SESSION['careers_form']);
 
         $this->view('careers/job', $data);
     }
@@ -122,8 +126,19 @@ class CareersController extends Controller {
             ];
             $this->view('careers/success', $data);
         } catch (\Throwable $e) {
-            http_response_code(400);
-            die("Application submission error: " . htmlspecialchars($e->getMessage()));
+            if (!$e instanceof InvalidArgumentException) {
+                error_log('Career application: ' . $e->getMessage());
+            }
+            $stmt = $this->db->prepare('SELECT slug FROM recruitment_jobs WHERE job_id = :id');
+            $stmt->execute([':id' => $jobId]);
+            $slug = (string) $stmt->fetchColumn();
+            $old = $_POST;
+            unset($old['csrf_token']);
+            $_SESSION['careers_form'] = [
+                'error' => $e instanceof InvalidArgumentException ? $e->getMessage() : 'We could not save your application. Please try again in a few minutes.',
+                'old'   => $old
+            ];
+            $this->redirect('index.php?route=' . ($slug !== '' ? 'careers/job/' . rawurlencode($slug) : 'careers'));
         }
     }
 }

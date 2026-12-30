@@ -9,6 +9,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/ApplicationStageService.php';
+require_once __DIR__ . '/RequisitionService.php';
 
 class EmployeeConversionService {
 
@@ -33,7 +34,39 @@ class EmployeeConversionService {
             $seq = ((int) $m[1]) + 1;
         }
 
-        return sprintf('%s%05d', $prefix, $seq);
+        $taken = $db->prepare('SELECT 1 FROM employees WHERE employee_code = :code');
+        while (true) {
+            $code = sprintf('%s%05d', $prefix, $seq++);
+            $taken->execute([':code' => $code]);
+            if (!$taken->fetchColumn()) {
+                return $code;
+            }
+        }
+    }
+
+    /** Columns differ between installations, so only the ones that exist are written. */
+    private function columns(PDO $db, string $table): array {
+        if ($db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+            return array_column($db->query("PRAGMA table_info({$table})")->fetchAll(PDO::FETCH_ASSOC), 'name');
+        }
+        return $db->query("SHOW COLUMNS FROM {$table}")->fetchAll(PDO::FETCH_COLUMN);
+    }
+
+    private function insert(PDO $db, string $table, array $values): int {
+        $values = array_intersect_key($values, array_flip($this->columns($db, $table)));
+        $names = array_keys($values);
+        $db->prepare('INSERT INTO ' . $table . ' (' . implode(', ', $names) . ') VALUES (:' . implode(', :', $names) . ')')->execute($values);
+        return (int) $db->lastInsertId();
+    }
+
+    /** The offer describes a place ("Bengaluru", "Remote"); HR records only know Office, Remote or Hybrid. */
+    private function workLocation(string $value): string {
+        foreach (['remote' => 'Remote', 'hybrid' => 'Hybrid'] as $word => $location) {
+            if (stripos($value, $word) !== false) {
+                return $location;
+            }
+        }
+        return 'Office';
     }
 
     /**
@@ -129,68 +162,77 @@ class EmployeeConversionService {
         $db->beginTransaction();
         try {
             // 1. Resolve or Create User Account in users table
+            $pick = static fn(string $key, $default) => trim((string) ($overrides[$key] ?? '')) !== '' ? trim((string) $overrides[$key]) : $default;
+
             $stmtUser = $db->prepare("SELECT user_id FROM users WHERE LOWER(TRIM(email)) = :email LIMIT 1");
             $stmtUser->execute([':email' => strtolower(trim($cand['email']))]);
             $userId = $stmtUser->fetchColumn();
 
             if (!$userId) {
-                // Determine employee role_id
-                $stmtRole = $db->query("SELECT role_id FROM roles WHERE role_name IN ('employee', 'staff') LIMIT 1");
-                $roleId = $stmtRole->fetchColumn() ?: 1;
+                // An ordinary employee account: never fall back to a role with wider access
+                $roleId = $db->query("SELECT role_id FROM roles WHERE role_name IN ('employee', 'staff') ORDER BY role_id LIMIT 1")->fetchColumn()
+                    ?: $db->query("SELECT role_id FROM roles WHERE role_name NOT IN ('admin', 'ceo', 'hr', 'finance', 'manager') ORDER BY role_id DESC LIMIT 1")->fetchColumn();
+                if (!$roleId) {
+                    throw new RuntimeException('There is no Employee role to give the new account.');
+                }
 
-                $fullName = trim("{$cand['first_name']} {$cand['last_name']}");
-                $stmtNewUser = $db->prepare("
-                    INSERT INTO users (name, email, role_id)
-                    VALUES (:name, :email, :role)
-                ");
-                $stmtNewUser->execute([
-                    ':name'  => $fullName,
-                    ':email' => strtolower(trim($cand['email'])),
-                    ':role'  => (int)$roleId
+                // Without a temporary password nobody can sign in until the password is reset.
+                $password = (string) ($overrides['temporary_password'] ?? '');
+                if ($password !== '' && strlen($password) < 8) {
+                    throw new InvalidArgumentException('The temporary password needs at least 8 characters.');
+                }
+                $userId = $this->insert($db, 'users', [
+                    'name'                 => trim("{$cand['first_name']} {$cand['last_name']}"),
+                    'email'                => strtolower(trim($cand['email'])),
+                    'role_id'              => (int) $roleId,
+                    'password'             => password_hash($password !== '' ? $password : bin2hex(random_bytes(24)), PASSWORD_BCRYPT, ['cost' => 10]),
+                    'status'               => 'active',
+                    'force_password_reset' => 1
                 ]);
-                $userId = (int)$db->lastInsertId();
             } else {
                 $userId = (int)$userId;
+                $stmtDup = $db->prepare('SELECT employee_code FROM employees WHERE user_id = :uid');
+                $stmtDup->execute([':uid' => $userId]);
+                if ($existingCode = $stmtDup->fetchColumn()) {
+                    throw new RuntimeException("This person already has an employee record ({$existingCode}).");
+                }
             }
 
-            // 2. Generate Employee Code & Prepare Employee Profile
-            $empCode = !empty($overrides['employee_code']) 
-                ? trim($overrides['employee_code']) 
-                : $this->generateEmployeeCode($db);
+            // 2. Generate Employee Code & Prepare Employee Profile. Blank boxes fall back to the offer.
+            $empCode = $pick('employee_code', null) ?? $this->generateEmployeeCode($db);
+            $stmtCode = $db->prepare('SELECT 1 FROM employees WHERE employee_code = :code');
+            $stmtCode->execute([':code' => $empCode]);
+            if ($stmtCode->fetchColumn()) {
+                throw new InvalidArgumentException("Employee code {$empCode} is already in use.");
+            }
 
-            $jobTitle   = $overrides['job_title'] ?? $offer['job_title'];
-            $department = $overrides['department'] ?? $offer['department'];
-            $location   = $overrides['work_location'] ?? $offer['work_location'];
-            $empType    = $overrides['employment_type'] ?? $offer['employment_type'];
-            $joiningDate = $overrides['date_of_joining'] ?? $offer['proposed_joining_date'];
-            $ctc        = (float)($offer['annual_ctc'] ?? 0.0);
-            $managerId  = !empty($offer['reporting_manager_id']) ? (int)$offer['reporting_manager_id'] : null;
+            $jobTitle    = $pick('job_title', $offer['job_title']);
+            $department  = $pick('department', $offer['department']);
+            $location    = $pick('work_location', (string) $offer['work_location']);
+            $empType     = $pick('employment_type', $offer['employment_type'] ?? 'full_time');
+            $joiningDate = $pick('date_of_joining', $offer['proposed_joining_date']);
+            $managerId   = !empty($offer['reporting_manager_id']) ? (int) $offer['reporting_manager_id'] : null;
+            // Employee records and payroll hold a monthly amount; the screen passes it in explicitly.
+            $salary      = (float) $pick('monthly_salary', $offer['annual_ctc'] ?? 0.0);
+
+            $onMysql = $db->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite';
 
             // 3. Insert into employees table
-            $stmtEmp = $db->prepare("
-                INSERT INTO employees (
-                    user_id, employee_code, department, job_title,
-                    hire_date, salary, work_location, employment_type,
-                    reporting_manager_id
-                ) VALUES (
-                    :uid, :code, :dept, :title,
-                    :hdate, :sal, :loc, :etype,
-                    :mgr
-                )
-            ");
-            $stmtEmp->execute([
-                ':uid'   => $userId,
-                ':code'  => $empCode,
-                ':dept'  => $department,
-                ':title' => $jobTitle,
-                ':hdate' => $joiningDate,
-                ':sal'   => $ctc,
-                ':loc'   => $location,
-                ':etype' => $empType,
-                ':mgr'   => $managerId
+            $newEmployeeId = $this->insert($db, 'employees', [
+                'user_id'              => $userId,
+                'employee_code'        => $empCode,
+                'department'           => $department,
+                'job_title'            => $jobTitle,
+                'hire_date'            => $joiningDate,
+                'date_of_joining'      => $joiningDate,
+                'phone_number'         => mb_substr((string) $cand['phone'], 0, 20),
+                'salary'               => $salary,
+                'work_location'        => $onMysql ? $this->workLocation((string) $location) : $location,
+                'employment_type'      => ['full_time' => 'Full-time', 'part_time' => 'Part-time', 'contract' => 'Contract', 'internship' => 'Intern'][$empType] ?? $empType,
+                'pf_applicable'        => !empty($overrides['pf_applicable']) ? 1 : 0,
+                'reporting_manager_id' => $managerId,
+                'status'               => 'active'
             ]);
-
-            $newEmployeeId = (int)$db->lastInsertId();
 
             // The probation agreed in the offer decides when sick and paid leave become available.
             if (isset($offer['probation_period_months']) && !empty($joiningDate)) {
@@ -250,9 +292,15 @@ class EmployeeConversionService {
                 ':note' => "Candidate successfully converted to permanent employee #{$empCode} ({$jobTitle}) by User #{$actorUserId}."
             ]);
 
+            // The requisition becomes partially filled or filled
+            $stmtReq = $db->prepare('SELECT requisition_id FROM recruitment_jobs WHERE job_id = :jid');
+            $stmtReq->execute([':jid' => (int) $appData['job_id']]);
+            RequisitionService::recordHire($db, (int) $stmtReq->fetchColumn());
+
             // 7. Enqueue welcome notification in recruitment_queue
             $payload = json_encode([
                 'employee_id'    => $newEmployeeId,
+                'application_id' => $applicationId,
                 'employee_code'  => $empCode,
                 'user_id'        => $userId,
                 'employee_name'  => trim("{$cand['first_name']} {$cand['last_name']}"),

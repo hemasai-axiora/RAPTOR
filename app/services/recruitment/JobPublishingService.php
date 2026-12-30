@@ -67,6 +67,12 @@ class JobPublishingService {
             throw new RuntimeException("Requisition must be approved before publication. Current status: {$req['status']}");
         }
 
+        $stmtLive = $db->prepare("SELECT job_code FROM recruitment_jobs WHERE requisition_id = :id AND status <> 'closed' LIMIT 1");
+        $stmtLive->execute([':id' => $requisitionId]);
+        if ($liveCode = $stmtLive->fetchColumn()) {
+            throw new RuntimeException("This requisition already has a job posting ({$liveCode}). Resume it instead of publishing a second one.");
+        }
+
         $title = !empty($jobData['title']) ? trim((string)$jobData['title']) : $req['title'];
         $department = !empty($jobData['department']) ? trim((string)$jobData['department']) : $req['department'];
         $location = !empty($jobData['location']) ? trim((string)$jobData['location']) : 'Hyderabad, India';
@@ -133,6 +139,23 @@ class JobPublishingService {
     }
 
     /**
+     * Put a paused or closed job back on the career site, as long as the requisition is still being hired for.
+     */
+    public function resumeJob(PDO $db, int $jobId): bool {
+        $stmt = $db->prepare('SELECT j.status, r.status AS requisition_status FROM recruitment_jobs j
+                              JOIN recruitment_requisitions r ON r.requisition_id = j.requisition_id WHERE j.job_id = :id');
+        $stmt->execute([':id' => $jobId]);
+        $job = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$job) {
+            throw new RuntimeException('Job posting not found.');
+        }
+        if (!in_array($job['requisition_status'], ['approved', 'open', 'partially_filled'], true)) {
+            throw new RuntimeException('The requisition is ' . str_replace('_', ' ', $job['requisition_status']) . ', so its job cannot be reopened.');
+        }
+        return $db->prepare("UPDATE recruitment_jobs SET status = 'published', updated_at = CURRENT_TIMESTAMP WHERE job_id = :id")->execute([':id' => $jobId]);
+    }
+
+    /**
      * Close a published job.
      */
     public function closeJob(PDO $db, int $jobId): bool {
@@ -163,8 +186,8 @@ class JobPublishingService {
         }
 
         if (!empty($filters['search'])) {
-            $conditions[] = "(title LIKE :search OR required_skills LIKE :search OR department LIKE :search)";
-            $params[':search'] = '%' . trim((string)$filters['search']) . '%';
+            $conditions[] = "(title LIKE :search OR required_skills LIKE :search2 OR department LIKE :search3)";
+            $params[':search'] = $params[':search2'] = $params[':search3'] = '%' . trim((string)$filters['search']) . '%';
         }
 
         $whereSql = implode(' AND ', $conditions);
@@ -259,6 +282,16 @@ class JobPublishingService {
         return json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
     }
 
+    /** A random reference that is not in use yet. $table and $column are fixed names from this class. */
+    private function unusedCode(PDO $db, string $table, string $column, string $prefix): string {
+        $check = $db->prepare("SELECT 1 FROM {$table} WHERE {$column} = :code");
+        do {
+            $code = $prefix . sprintf('%05d', random_int(1000, 99999));
+            $check->execute([':code' => $code]);
+        } while ($check->fetchColumn());
+        return $code;
+    }
+
     /**
      * Process Candidate Public Application Submission.
      */
@@ -295,6 +328,27 @@ class JobPublishingService {
             throw new InvalidArgumentException("Invalid email address format.");
         }
 
+        $stmtJob = $db->prepare("SELECT status FROM recruitment_jobs WHERE job_id = :id");
+        $stmtJob->execute([':id' => $jobId]);
+        if ($stmtJob->fetchColumn() !== 'published') {
+            throw new InvalidArgumentException('This position is no longer accepting applications.');
+        }
+
+        // Save the resume first: if it is refused, no half-finished application is left behind.
+        $storageKey = null;
+        if (!empty($uploadedFile['name']) && ($uploadedFile['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
+            throw new InvalidArgumentException('The resume could not be uploaded. Please choose a PDF or Word file of up to 5 MB.');
+        }
+        if (!empty($uploadedFile['tmp_name'])) {
+            require_once dirname(__DIR__, 2) . '/core/Storage.php';
+            try {
+                $storageKey = Storage::put($uploadedFile, 'recruitment', Storage::WORD_TYPES);
+            } catch (Throwable $e) {
+                error_log('Career site resume refused: ' . $e->getMessage());
+                throw new InvalidArgumentException('The resume could not be saved. Please upload a PDF or Word file of up to 5 MB.');
+            }
+        }
+
         // 4. Find or Create Master Candidate Profile
         $stmtCand = $db->prepare("SELECT candidate_id FROM recruitment_candidates WHERE email = :email LIMIT 1");
         $stmtCand->execute([':email' => $email]);
@@ -324,7 +378,7 @@ class JobPublishingService {
         } else {
             // Create new candidate
             $year = date('Y');
-            $candCode = sprintf("CAN-%s-%05d", $year, mt_rand(1000, 99999));
+            $candCode = $this->unusedCode($db, 'recruitment_candidates', 'candidate_code', "CAN-{$year}-");
 
             $stmtInsCand = $db->prepare("
                 INSERT INTO recruitment_candidates (
@@ -368,20 +422,8 @@ class JobPublishingService {
         ]);
 
         // 6. Handle Resume Document Upload
-        $storageKey = null;
-        if (!empty($uploadedFile) && !empty($uploadedFile['tmp_name'])) {
-            // Check if Storage class is loaded
-            if (class_exists('Storage')) {
-                try {
-                    $storageKey = Storage::put($uploadedFile, 'recruitment');
-                } catch (\Throwable $e) {
-                    // Fallback storage key if storage path configuration in mock environment
-                    $storageKey = 'recruitment/' . date('Y/m') . '/' . bin2hex(random_bytes(16)) . '.pdf';
-                }
-            } else {
-                $storageKey = 'recruitment/' . date('Y/m') . '/' . bin2hex(random_bytes(16)) . '.pdf';
-            }
-
+        if ($storageKey !== null) {
+            $db->prepare('UPDATE recruitment_candidate_documents SET is_primary_resume = 0 WHERE candidate_id = :cid')->execute([':cid' => $candidateId]);
             $stmtDoc = $db->prepare("
                 INSERT INTO recruitment_candidate_documents (
                     candidate_id, document_type, storage_key, file_name,
@@ -416,7 +458,7 @@ class JobPublishingService {
 
         // 8. Create Application Record
         $year = date('Y');
-        $appCode = sprintf("APP-%s-%05d", $year, mt_rand(1000, 99999));
+        $appCode = $this->unusedCode($db, 'recruitment_applications', 'application_code', "APP-{$year}-");
 
         $stmtInsApp = $db->prepare("
             INSERT INTO recruitment_applications (

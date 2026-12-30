@@ -100,6 +100,9 @@
                     <h4 class="fw-bold text-white mb-1">Apply for this Position</h4>
                     <p class="text-muted small mb-4">Submit your profile and resume directly to our hiring team.</p>
 
+                    <?php if (!empty($form_error)): ?>
+                    <div class="alert alert-danger" role="alert"><?php echo htmlspecialchars($form_error); ?></div>
+                    <?php endif; ?>
                     <form method="POST" action="index.php?route=careers/apply/<?php echo (int)$job['job_id']; ?>" enctype="multipart/form-data">
                         <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrf_token); ?>">
                         <input type="hidden" name="job_id" value="<?php echo (int)$job['job_id']; ?>">
@@ -110,36 +113,36 @@
                         <div class="row g-3">
                             <div class="col-6">
                                 <label class="form-label small fw-semibold text-light">First Name <span class="text-danger">*</span></label>
-                                <input type="text" name="first_name" class="form-control bg-dark text-white border-secondary border-opacity-25" placeholder="John" required>
+                                <input type="text" name="first_name" class="form-control bg-dark text-white border-secondary border-opacity-25" placeholder="John" value="<?php echo htmlspecialchars((string)($old['first_name'] ?? '')); ?>" required>
                             </div>
                             <div class="col-6">
                                 <label class="form-label small fw-semibold text-light">Last Name <span class="text-danger">*</span></label>
-                                <input type="text" name="last_name" class="form-control bg-dark text-white border-secondary border-opacity-25" placeholder="Doe" required>
+                                <input type="text" name="last_name" class="form-control bg-dark text-white border-secondary border-opacity-25" placeholder="Doe" value="<?php echo htmlspecialchars((string)($old['last_name'] ?? '')); ?>" required>
                             </div>
 
                             <div class="col-12">
                                 <label class="form-label small fw-semibold text-light">Email Address <span class="text-danger">*</span></label>
-                                <input type="email" name="email" class="form-control bg-dark text-white border-secondary border-opacity-25" placeholder="john.doe@example.com" required>
+                                <input type="email" name="email" class="form-control bg-dark text-white border-secondary border-opacity-25" placeholder="john.doe@example.com" value="<?php echo htmlspecialchars((string)($old['email'] ?? '')); ?>" required>
                             </div>
 
                             <div class="col-12">
                                 <label class="form-label small fw-semibold text-light">Phone Number <span class="text-danger">*</span></label>
-                                <input type="tel" name="phone" class="form-control bg-dark text-white border-secondary border-opacity-25" placeholder="+91 98765 43210" required>
+                                <input type="tel" name="phone" class="form-control bg-dark text-white border-secondary border-opacity-25" placeholder="+91 98765 43210" value="<?php echo htmlspecialchars((string)($old['phone'] ?? '')); ?>" required>
                             </div>
 
                             <div class="col-6">
                                 <label class="form-label small fw-semibold text-light">Current Company</label>
-                                <input type="text" name="current_company" class="form-control bg-dark text-white border-secondary border-opacity-25" placeholder="TechCorp">
+                                <input type="text" name="current_company" class="form-control bg-dark text-white border-secondary border-opacity-25" placeholder="TechCorp" value="<?php echo htmlspecialchars((string)($old['current_company'] ?? '')); ?>">
                             </div>
 
                             <div class="col-6">
                                 <label class="form-label small fw-semibold text-light">Experience (Yrs)</label>
-                                <input type="number" name="total_experience_years" class="form-control bg-dark text-white border-secondary border-opacity-25" step="0.5" value="0.0">
+                                <input type="number" name="total_experience_years" class="form-control bg-dark text-white border-secondary border-opacity-25" step="0.5" min="0" max="60" value="<?php echo htmlspecialchars((string)($old['total_experience_years'] ?? '0')); ?>">
                             </div>
 
                             <div class="col-12">
                                 <label class="form-label small fw-semibold text-light">Key Skills / Technologies</label>
-                                <input type="text" name="skills" class="form-control bg-dark text-white border-secondary border-opacity-25" placeholder="e.g. PHP, MySQL, Docker, REST">
+                                <input type="text" name="skills" class="form-control bg-dark text-white border-secondary border-opacity-25" placeholder="e.g. PHP, MySQL, Docker, REST" value="<?php echo htmlspecialchars((string)($old['skills'] ?? '')); ?>">
                             </div>
 
                             <div class="col-12">

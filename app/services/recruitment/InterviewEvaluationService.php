@@ -56,6 +56,12 @@ class InterviewEvaluationService {
         $stmtPanel->execute([':iid' => $interviewId, ':uid' => $interviewerUserId]);
         $isPanel = (bool)$stmtPanel->fetchColumn();
 
+        $stmtStatus = $db->prepare('SELECT status FROM recruitment_interviews WHERE interview_id = :iid');
+        $stmtStatus->execute([':iid' => $interviewId]);
+        if (in_array($stmtStatus->fetchColumn(), [false, 'cancelled', 'no_show'], true)) {
+            throw new InvalidArgumentException('This interview did not take place, so it cannot be scored.');
+        }
+
         if (!$isPanel) {
             // Verify if user is admin / HR
             $stmtUser = $db->prepare("SELECT r.role_name FROM users u JOIN roles r ON u.role_id = r.role_id WHERE u.user_id = :id");
@@ -166,7 +172,8 @@ class InterviewEvaluationService {
 
             if ($pendingCount === 0) {
                 // All panel members submitted: mark interview as completed
-                $db->exec("UPDATE recruitment_interviews SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE interview_id = " . (int)$interviewId);
+                $db->prepare("UPDATE recruitment_interviews SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE interview_id = :id")
+                   ->execute([':id' => $interviewId]);
             }
 
             $db->commit();

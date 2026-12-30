@@ -9,6 +9,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/CandidateDeduplicationService.php';
+require_once __DIR__ . '/RecruitmentScope.php';
 
 class CandidateService {
 
@@ -39,7 +40,15 @@ class CandidateService {
             $seq = ((int) $m[1]) + 1;
         }
 
-        return sprintf('%s%05d', $prefix, $seq);
+        // Career site codes are random, so the next number may already be taken.
+        $taken = $db->prepare('SELECT 1 FROM recruitment_candidates WHERE candidate_code = :code');
+        while (true) {
+            $code = sprintf('%s%05d', $prefix, $seq++);
+            $taken->execute([':code' => $code]);
+            if (!$taken->fetchColumn()) {
+                return $code;
+            }
+        }
     }
 
     /**
@@ -68,7 +77,10 @@ class CandidateService {
         }
 
         // Deduplication check
-        $duplicates = $this->dedupService->findDuplicates($db, $email, $phone, "{$firstName} {$lastName}");
+        $matches = $this->dedupService->findDuplicates($db, $email, $phone, "{$firstName} {$lastName}");
+        // Only the same email or phone means the same person. Two people can share a name.
+        $sameName = array_values(array_filter($matches, static fn($m) => $m['match_reasons'] === ['fuzzy_name_match']));
+        $duplicates = array_values(array_filter($matches, static fn($m) => $m['match_reasons'] !== ['fuzzy_name_match']));
 
         if (!empty($duplicates)) {
             $primaryDup = $duplicates[0];
@@ -87,7 +99,7 @@ class CandidateService {
                 $updateFields[] = "current_designation = :desig";
                 $params[':desig'] = trim($data['current_designation']);
             }
-            if (isset($data['total_experience_years'])) {
+            if (!empty($data['total_experience_years'])) {
                 $updateFields[] = "total_experience_years = :exp";
                 $params[':exp'] = (float)$data['total_experience_years'];
             }
@@ -176,8 +188,66 @@ class CandidateService {
             'candidate_code' => $candCode,
             'is_duplicate'   => false,
             'match_score'    => 0,
-            'match_reasons'  => []
+            'match_reasons'  => [],
+            'same_name'      => array_map(static fn($m) => $m['candidate']['candidate_code'], $sameName)
         ];
+    }
+
+    private const EDITABLE = [
+        'first_name', 'last_name', 'email', 'phone', 'current_company', 'current_designation', 'total_experience_years',
+        'primary_skills', 'secondary_skills', 'highest_education', 'city', 'country', 'notice_period_days',
+        'current_ctc', 'expected_ctc', 'linkedin_url', 'portfolio_url', 'source', 'source_detail'
+    ];
+
+    /**
+     * Check a candidate form before saving. Throws with a message for the person filling it in.
+     */
+    public function validateProfile(array $data): void {
+        foreach (['first_name' => 'First name', 'last_name' => 'Last name', 'email' => 'Email', 'phone' => 'Phone number'] as $field => $label) {
+            if (trim((string) ($data[$field] ?? '')) === '') {
+                throw new InvalidArgumentException("{$label} is required.");
+            }
+        }
+        if (!filter_var($data['email'], FILTER_VALIDATE_EMAIL)) {
+            throw new InvalidArgumentException('Please enter a valid email address.');
+        }
+        if (strlen(preg_replace('/\D+/', '', (string) $data['phone'])) < 7 || strlen((string) $data['phone']) > 30) {
+            throw new InvalidArgumentException('Please enter a valid phone number.');
+        }
+        foreach (['linkedin_url' => 'LinkedIn link', 'portfolio_url' => 'portfolio link'] as $field => $label) {
+            if (!empty($data[$field]) && !preg_match('#^https?://#i', (string) $data[$field])) {
+                throw new InvalidArgumentException("The {$label} must start with http:// or https://.");
+            }
+        }
+        foreach (['total_experience_years' => 60, 'notice_period_days' => 365, 'current_ctc' => 999999999, 'expected_ctc' => 999999999] as $field => $max) {
+            if (!empty($data[$field]) && ((float) $data[$field] < 0 || (float) $data[$field] > $max)) {
+                throw new InvalidArgumentException(ucfirst(str_replace('_', ' ', $field)) . ' is out of range.');
+            }
+        }
+        if (!empty($data['source']) && !in_array($data['source'], ['career_portal', 'referral', 'linkedin', 'direct', 'agency', 'other'], true)) {
+            throw new InvalidArgumentException('Please choose a valid candidate source.');
+        }
+    }
+
+    /**
+     * Change a candidate's details.
+     */
+    public function updateCandidate(PDO $db, int $candidateId, array $data): void {
+        $this->validateProfile($data);
+        $clash = $db->prepare('SELECT candidate_code FROM recruitment_candidates WHERE LOWER(TRIM(email)) = :email AND candidate_id <> :id');
+        $clash->execute([':email' => strtolower(trim($data['email'])), ':id' => $candidateId]);
+        if ($code = $clash->fetchColumn()) {
+            throw new InvalidArgumentException("Another candidate ({$code}) already uses this email address.");
+        }
+        $set = [];
+        $params = [':id' => $candidateId];
+        foreach (self::EDITABLE as $field) {
+            if (array_key_exists($field, $data)) {
+                $set[] = "{$field} = :{$field}";
+                $params[":{$field}"] = $data[$field];
+            }
+        }
+        $db->prepare('UPDATE recruitment_candidates SET ' . implode(', ', $set) . ', updated_at = CURRENT_TIMESTAMP WHERE candidate_id = :id')->execute($params);
     }
 
     /**
@@ -187,8 +257,10 @@ class CandidateService {
         PDO $db,
         int $candidateId,
         ?int $requestingUserId = null,
-        string $requestingRole = 'employee'
+        string $requestingRole = 'employee',
+        ?array $scopeUserIds = null
     ): ?array {
+        $scopeSql = RecruitmentScope::requisition($scopeUserIds);
         $stmt = $db->prepare("SELECT * FROM recruitment_candidates WHERE candidate_id = :id LIMIT 1");
         $stmt->execute([':id' => $candidateId]);
         $cand = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -214,11 +286,69 @@ class CandidateService {
             FROM recruitment_applications a
             JOIN recruitment_jobs j ON a.job_id = j.job_id
             JOIN recruitment_requisitions r ON j.requisition_id = r.requisition_id
-            WHERE a.candidate_id = :id
+            WHERE a.candidate_id = :id AND {$scopeSql}
             ORDER BY a.application_id DESC
         ");
         $stmtApps->execute([':id' => $candidateId]);
         $cand['applications'] = $stmtApps->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        // Stage changes, screenings and interviews for those applications
+        $stageRows = $db->prepare("
+            SELECT s.application_id, s.from_stage, s.to_stage, s.comments, s.created_at, u.name AS actor_name
+            FROM recruitment_application_stages s
+            JOIN recruitment_applications a ON a.application_id = s.application_id
+            JOIN recruitment_jobs j ON j.job_id = a.job_id
+            JOIN recruitment_requisitions r ON r.requisition_id = j.requisition_id
+            LEFT JOIN users u ON u.user_id = s.actor_user_id
+            WHERE a.candidate_id = :id AND {$scopeSql}
+            ORDER BY s.stage_history_id DESC
+        ");
+        $stageRows->execute([':id' => $candidateId]);
+        $cand['stage_history'] = $stageRows->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        if (!$canViewSalary) {
+            // Older entries name the offered pay
+            foreach ($cand['stage_history'] as &$change) {
+                $change['comments'] = preg_replace('/ with CTC .*$/su', '.', (string) $change['comments']);
+            }
+            unset($change);
+        }
+
+        $screenRows = $db->prepare("
+            SELECT s.*, u.name AS screener_name, j.title AS job_title
+            FROM recruitment_application_screenings s
+            JOIN recruitment_applications a ON a.application_id = s.application_id
+            JOIN recruitment_jobs j ON j.job_id = a.job_id
+            JOIN recruitment_requisitions r ON r.requisition_id = j.requisition_id
+            LEFT JOIN users u ON u.user_id = s.screener_user_id
+            WHERE a.candidate_id = :id AND {$scopeSql}
+            ORDER BY s.screening_id DESC
+        ");
+        $screenRows->execute([':id' => $candidateId]);
+        $cand['screenings'] = $screenRows->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        $interviewRows = $db->prepare("
+            SELECT i.interview_id, i.round_name, i.interview_type, i.scheduled_start, i.status, j.title AS job_title
+            FROM recruitment_interviews i
+            JOIN recruitment_applications a ON a.application_id = i.application_id
+            JOIN recruitment_jobs j ON j.job_id = a.job_id
+            JOIN recruitment_requisitions r ON r.requisition_id = j.requisition_id
+            WHERE a.candidate_id = :id AND {$scopeSql}
+            ORDER BY i.scheduled_start DESC
+        ");
+        $interviewRows->execute([':id' => $candidateId]);
+        $cand['interviews'] = $interviewRows->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        $mailRows = $db->prepare("
+            SELECT m.template_key, m.recipient_address, m.subject, m.status, m.sent_at, m.created_at
+            FROM recruitment_communications m
+            JOIN recruitment_applications a ON a.application_id = m.application_id
+            JOIN recruitment_jobs j ON j.job_id = a.job_id
+            JOIN recruitment_requisitions r ON r.requisition_id = j.requisition_id
+            WHERE m.candidate_id = :id AND {$scopeSql}
+            ORDER BY m.comm_id DESC LIMIT 30
+        ");
+        $mailRows->execute([':id' => $candidateId]);
+        $cand['emails'] = $mailRows->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
         // Fetch candidate documents
         $stmtDocs = $db->prepare("
@@ -259,13 +389,30 @@ class CandidateService {
     /**
      * List candidates with filtering, pagination, and total count.
      */
-    public function listCandidates(PDO $db, array $filters = [], int $limit = 50, int $offset = 0): array {
+    public function listCandidates(PDO $db, array $filters = [], int $limit = 50, int $offset = 0, ?array $scopeUserIds = null): array {
         $conditions = ["1=1"];
         $params = [];
 
+        if ($scopeUserIds !== null) {
+            // Managers see the people who applied to their team's requisitions.
+            $conditions[] = 'candidate_id IN (SELECT a.candidate_id FROM recruitment_applications a
+                             JOIN recruitment_jobs j ON j.job_id = a.job_id
+                             JOIN recruitment_requisitions r ON r.requisition_id = j.requisition_id
+                             WHERE ' . RecruitmentScope::requisition($scopeUserIds) . ')';
+        }
+
         if (!empty($filters['search'])) {
-            $conditions[] = "(first_name LIKE :s OR last_name LIKE :s OR email LIKE :s OR phone LIKE :s OR primary_skills LIKE :s)";
-            $params[':s'] = '%' . trim((string)$filters['search']) . '%';
+            $term = '%' . trim((string)$filters['search']) . '%';
+            $columns = ["CONCAT(first_name, ' ', last_name)", 'email', 'phone', 'primary_skills', 'candidate_code'];
+            if ($db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+                $columns[0] = "(first_name || ' ' || last_name)";
+            }
+            $likes = [];
+            foreach ($columns as $i => $column) {
+                $likes[] = "{$column} LIKE :s{$i}";
+                $params[":s{$i}"] = $term;
+            }
+            $conditions[] = '(' . implode(' OR ', $likes) . ')';
         }
 
         if (!empty($filters['source'])) {
@@ -294,6 +441,8 @@ class CandidateService {
         $stmt = $db->prepare("
             SELECT c.*, 
                    (SELECT COUNT(*) FROM recruitment_applications a WHERE a.candidate_id = c.candidate_id) AS applications_count,
+                   (SELECT COUNT(*) FROM recruitment_applications a WHERE a.candidate_id = c.candidate_id
+                      AND a.current_stage NOT IN ('hired', 'rejected', 'withdrawn', 'offer_declined')) AS active_applications_count,
                    (SELECT d.file_name FROM recruitment_candidate_documents d WHERE d.candidate_id = c.candidate_id AND d.is_primary_resume = 1 LIMIT 1) AS primary_resume_name
             FROM recruitment_candidates c
             WHERE {$whereSql}
@@ -349,7 +498,11 @@ class CandidateService {
             SET is_blacklisted = 0, blacklist_reason = NULL, updated_at = CURRENT_TIMESTAMP
             WHERE candidate_id = :id
         ");
-        return $stmt->execute([':id' => $candidateId]);
+        $success = $stmt->execute([':id' => $candidateId]);
+        if ($success) {
+            $this->addNote($db, $candidateId, 'Removed from the blacklist.', $actorUserId, null, true);
+        }
+        return $success;
     }
 
     /**
@@ -396,11 +549,8 @@ class CandidateService {
     ): int {
         if ($isPrimaryResume) {
             // Unset previous primary resume
-            $db->exec("
-                UPDATE recruitment_candidate_documents 
-                SET is_primary_resume = 0 
-                WHERE candidate_id = {$candidateId} AND is_primary_resume = 1
-            ");
+            $db->prepare('UPDATE recruitment_candidate_documents SET is_primary_resume = 0
+                          WHERE candidate_id = :cid AND is_primary_resume = 1')->execute([':cid' => $candidateId]);
         }
 
         $stmt = $db->prepare("

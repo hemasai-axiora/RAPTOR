@@ -7,19 +7,17 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/../core/RecruitmentAccess.php';
+
 require_once __DIR__ . '/../services/recruitment/JobPublishingService.php';
 
 class RecruitmentJobController extends Controller {
+    use RecruitmentAccess;
     private JobPublishingService $publishingService;
     private PDO $db;
 
     public function __construct() {
-        $this->requireAuth();
-
-        if (!Policy::canAccessRecruitment()) {
-            http_response_code(403);
-            die("Access Denied: You do not have permission to manage Job Postings.");
-        }
+        $this->requireRecruitment();
 
         $this->publishingService = new JobPublishingService();
         $this->db = Database::getInstance()->getConnection();
@@ -29,37 +27,36 @@ class RecruitmentJobController extends Controller {
      * List all Job Postings (Internal ATS View).
      */
     public function index(): void {
-        $role = (string) ($_SESSION['user_role'] ?? 'employee');
+        $this->need('requisition.view');
+        $scope = RecruitmentScope::requisition($this->recruitmentScope());
 
-        $stmt = $this->db->query("
-            SELECT j.*, r.requisition_code, r.vacancies, u.name as publisher_name
+        $jobs = $this->db->query("
+            SELECT j.*, r.requisition_code, r.vacancies, r.status AS requisition_status, u.name as publisher_name,
+                   (SELECT COUNT(*) FROM recruitment_applications a WHERE a.job_id = j.job_id) AS applicants
             FROM recruitment_jobs j
             JOIN recruitment_requisitions r ON j.requisition_id = r.requisition_id
-            JOIN users u ON j.created_by = u.user_id
+            LEFT JOIN users u ON j.created_by = u.user_id
+            WHERE {$scope}
             ORDER BY j.job_id DESC
-        ");
-        $jobs = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        ")->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
         // Also fetch approved requisitions eligible for publishing
-        $stmtAppr = $this->db->query("
+        $pendingPublish = $this->db->query("
             SELECT r.requisition_id, r.requisition_code, r.title, r.department, r.vacancies
             FROM recruitment_requisitions r
-            LEFT JOIN recruitment_jobs j ON r.requisition_id = j.requisition_id
-            WHERE r.status = 'approved' AND j.job_id IS NULL
+            WHERE r.status = 'approved' AND {$scope}
+              AND NOT EXISTS (SELECT 1 FROM recruitment_jobs j WHERE j.requisition_id = r.requisition_id)
             ORDER BY r.requisition_id DESC
-        ");
-        $pendingPublish = $stmtAppr->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        ")->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
-        $data = [
+        $this->viewWithLayout('recruitment/jobs/index', 'main', [
             'title'          => 'Job Postings & Career Listings | Raptor ATS',
-            'active_tab'     => 'recruitment_jobs',
-            'role'           => $role,
+            'active_tab'     => 'recruitment_requisitions',
             'jobs'           => $jobs,
             'pending_publish'=> $pendingPublish,
+            'can_publish'    => $this->may('job.publish'),
             'csrf_token'     => $this->generateCsrfToken()
-        ];
-
-        $this->viewWithLayout('recruitment/jobs/index', 'main', $data);
+        ]);
     }
 
     /**
@@ -67,37 +64,40 @@ class RecruitmentJobController extends Controller {
      */
     public function publish($id = null): void {
         $requisitionId = (int) ($id ?? $_POST['requisition_id'] ?? 0);
-        if ($requisitionId <= 0) {
-            $this->redirect('index.php?route=recruitment_job/index');
-        }
-
-        $userId = (int) $_SESSION['user_id'];
-
-        try {
-            $this->publishingService->publishJob($this->db, $requisitionId, $_POST, $userId);
-            $this->redirect('index.php?route=recruitment_job/index');
-        } catch (\Throwable $e) {
-            http_response_code(400);
-            die("Error publishing job: " . htmlspecialchars($e->getMessage()));
-        }
+        $this->change('The job is now live on the career site.', function () use ($requisitionId) {
+            $this->publishingService->publishJob($this->db, $requisitionId, $_POST, (int) $_SESSION['user_id']);
+        });
     }
 
     /**
      * Pause a published job.
      */
     public function pause($id = null): void {
-        $jobId = (int) $id;
-        $this->publishingService->pauseJob($this->db, $jobId);
-        $this->redirect('index.php?route=recruitment_job/index');
+        $this->change('The job is paused and hidden from the career site.', fn() => $this->publishingService->pauseJob($this->db, (int) $id));
+    }
+
+    /**
+     * Put a paused or closed job back on the career site.
+     */
+    public function resume($id = null): void {
+        $this->change('The job is live on the career site again.', fn() => $this->publishingService->resumeJob($this->db, (int) $id));
     }
 
     /**
      * Close a job.
      */
     public function close($id = null): void {
-        $jobId = (int) $id;
-        $this->publishingService->closeJob($this->db, $jobId);
-        $this->redirect('index.php?route=recruitment_job/index');
+        $this->change('The job posting is closed.', fn() => $this->publishingService->closeJob($this->db, (int) $id));
+    }
+
+    private function change(string $message, callable $action): void {
+        $this->requirePost('recruitment/jobs');
+        $this->need('job.publish');
+        try {
+            $action();
+        } catch (Throwable $e) {
+            $this->failed('recruitment/jobs', $e);
+        }
+        $this->done('recruitment/jobs', $message);
     }
 }
-

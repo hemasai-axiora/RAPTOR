@@ -4,7 +4,7 @@
  * -------------------------------------------------------------------------
  */
 ?>
-<div class="container-fluid py-4">
+<div class="ats container-fluid py-4">
     <!-- Header -->
     <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
         <div>
@@ -19,11 +19,11 @@
         </div>
 
         <div class="d-flex gap-2">
-            <a href="index.php?route=recruitment_analytics/exportCsv" class="btn btn-outline-success">
-                <i class="bi bi-file-earmark-spreadsheet me-1"></i> Export Sourcing CSV
+            <a href="index.php?route=recruitment_analytics/exportCsv<?= $selectedDept !== '' ? '&amp;department=' . urlencode($selectedDept) : '' ?>" class="btn btn-outline-success">
+                <i class="fa-solid fa-file-excel me-1"></i> Export Sourcing CSV
             </a>
             <a href="index.php?route=recruitment_application/index" class="btn btn-outline-primary">
-                <i class="bi bi-kanban me-1"></i> Active Pipeline
+                <i class="fa-solid fa-table-columns me-1"></i> Active Pipeline
             </a>
         </div>
     </div>
@@ -38,7 +38,7 @@
                 </div>
                 <div class="col-md-4">
                     <select name="department" class="form-select form-select-sm" onchange="this.form.submit()">
-                        <option value="">All Departments (Entire Organization)</option>
+                        <option value=""><?= $teamOnly ? 'All of my team\'s departments' : 'All departments' ?></option>
                         <?php foreach ($departments as $dept): ?>
                             <option value="<?= htmlspecialchars($dept) ?>" <?= ($selectedDept === $dept) ? 'selected' : '' ?>>
                                 <?= htmlspecialchars($dept) ?>
@@ -63,12 +63,12 @@
                     <div class="d-flex justify-content-between align-items-center mb-2">
                         <span class="text-muted small text-uppercase fw-bold">Avg Time-to-Hire</span>
                         <div class="badge bg-primary-subtle text-primary p-2 rounded-circle">
-                            <i class="bi bi-stopwatch fs-6"></i>
+                            <i class="fa-solid fa-stopwatch fs-6"></i>
                         </div>
                     </div>
-                    <h3 class="fw-bold mb-1"><?= number_format($kpis['avg_days_to_hire'], 1) ?> <small class="text-muted fs-6">days</small></h3>
+                    <h3 class="fw-bold mb-1"><?= $kpis['total_hires'] > 0 ? number_format($kpis['avg_days_to_hire'], 1) . ' <small class="text-muted fs-6">days</small>' : 'No hires yet' ?></h3>
                     <div class="small text-muted">
-                        Target benchmark: <strong>30.0 days</strong>
+                        From application to joining. Target: <strong>30 days</strong>
                     </div>
                 </div>
             </div>
@@ -80,7 +80,7 @@
                     <div class="d-flex justify-content-between align-items-center mb-2">
                         <span class="text-muted small text-uppercase fw-bold">Funnel Conversion</span>
                         <div class="badge bg-success-subtle text-success p-2 rounded-circle">
-                            <i class="bi bi-funnel fs-6"></i>
+                            <i class="fa-solid fa-filter fs-6"></i>
                         </div>
                     </div>
                     <h3 class="fw-bold mb-1"><?= number_format($kpis['funnel_conversion_rate'], 1) ?>%</h3>
@@ -97,12 +97,12 @@
                     <div class="d-flex justify-content-between align-items-center mb-2">
                         <span class="text-muted small text-uppercase fw-bold">Total Hires</span>
                         <div class="badge bg-info-subtle text-info p-2 rounded-circle">
-                            <i class="bi bi-person-check fs-6"></i>
+                            <i class="fa-solid fa-user-check fs-6"></i>
                         </div>
                     </div>
                     <h3 class="fw-bold mb-1"><?= number_format($kpis['total_hires']) ?></h3>
                     <div class="small text-muted">
-                        Verified active employees in HRMS
+                        People converted to employees
                     </div>
                 </div>
             </div>
@@ -114,12 +114,12 @@
                     <div class="d-flex justify-content-between align-items-center mb-2">
                         <span class="text-muted small text-uppercase fw-bold">Offer Acceptance</span>
                         <div class="badge bg-warning-subtle text-warning p-2 rounded-circle">
-                            <i class="bi bi-award fs-6"></i>
+                            <i class="fa-solid fa-award fs-6"></i>
                         </div>
                     </div>
                     <h3 class="fw-bold mb-1"><?= number_format($kpis['offer_acceptance_rate'], 1) ?>%</h3>
                     <div class="small text-muted">
-                        Ratio of accepted vs formal offers
+                        Accepted out of the offers candidates answered
                     </div>
                 </div>
             </div>
@@ -142,7 +142,7 @@
                                     <th class="ps-4">Pipeline Stage</th>
                                     <th>Candidates</th>
                                     <th>% of Total Pool</th>
-                                    <th>Step Conversion</th>
+                                    <th>From previous stage</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -156,9 +156,9 @@
                                                 <?= number_format($stg['candidate_count']) ?>
                                             </span>
                                         </td>
-                                        <td style="width: 30%;">
+                                        <td class="w-25">
                                             <div class="d-flex align-items-center gap-2">
-                                                <div class="progress flex-grow-1" style="height: 6px;">
+                                                <div class="progress ats-bar flex-grow-1">
                                                     <div class="progress-bar bg-primary" role="progressbar" style="width: <?= $stg['pct_of_total'] ?>%"></div>
                                                 </div>
                                                 <small class="text-muted fw-bold"><?= $stg['pct_of_total'] ?>%</small>
@@ -183,7 +183,7 @@
             <div class="card border-0 shadow-sm h-100">
                 <div class="card-header bg-transparent py-3 d-flex justify-content-between align-items-center">
                     <h5 class="fw-bold mb-0">Sourcing Channel ROI</h5>
-                    <span class="badge bg-secondary-subtle text-secondary small">Volume vs Hires</span>
+                    
                 </div>
                 <div class="card-body p-0">
                     <div class="table-responsive">
@@ -191,7 +191,8 @@
                             <thead class="table-light">
                                 <tr>
                                     <th class="ps-3">Source Channel</th>
-                                    <th>Apps</th>
+                                    <th>Applied</th>
+                                    <th>Qualified</th>
                                     <th>Hires</th>
                                     <th class="text-end pe-3">Conversion</th>
                                 </tr>
@@ -199,16 +200,17 @@
                             <tbody>
                                 <?php if (empty($sourcing)): ?>
                                     <tr>
-                                        <td colspan="4" class="text-center py-4 text-muted small">No candidate sourcing data recorded yet.</td>
+                                        <td colspan="5" class="text-center py-4 text-muted small">No candidate sourcing data recorded yet.</td>
                                     </tr>
                                 <?php else: ?>
                                     <?php foreach ($sourcing as $src): ?>
                                         <tr>
                                             <td class="ps-3 fw-semibold">
-                                                <i class="bi bi-box-arrow-in-right text-primary me-1"></i>
+                                                <i class="fa-solid fa-right-to-bracket text-primary me-1"></i>
                                                 <?= htmlspecialchars($src['channel']) ?>
                                             </td>
                                             <td><?= number_format($src['applications_count']) ?></td>
+                                            <td><?= number_format($src['qualified_count']) ?></td>
                                             <td><span class="badge bg-success-subtle text-success"><?= number_format($src['hires_count']) ?></span></td>
                                             <td class="text-end pe-3 fw-bold text-dark"><?= $src['conversion_rate'] ?>%</td>
                                         </tr>

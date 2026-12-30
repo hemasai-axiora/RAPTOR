@@ -8,6 +8,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/RecruitmentScope.php';
+
 require_once __DIR__ . '/ApplicationStageService.php';
 
 class AssessmentService {
@@ -318,7 +320,7 @@ class AssessmentService {
      * List all candidate submissions across applications.
      */
     public function listSubmissions(PDO $db, array $filters = []): array {
-        $conditions = ["1=1"];
+        $conditions = [RecruitmentScope::requisition($filters['scope'] ?? null)];
         $params = [];
 
         if (!empty($filters['status'])) {
@@ -345,6 +347,7 @@ class AssessmentService {
             JOIN recruitment_applications app ON s.application_id = app.application_id
             JOIN recruitment_candidates c ON app.candidate_id = c.candidate_id
             JOIN recruitment_jobs j ON app.job_id = j.job_id
+            JOIN recruitment_requisitions r ON r.requisition_id = j.requisition_id
             LEFT JOIN users u ON s.evaluator_user_id = u.user_id
             WHERE {$whereSql}
             ORDER BY s.submission_id DESC

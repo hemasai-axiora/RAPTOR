@@ -6,7 +6,7 @@
  */
 ?>
 
-<div class="container-fluid px-4 py-4">
+<div class="ats container-fluid px-4 py-4">
     <!-- Header Banner -->
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
         <div>
@@ -14,20 +14,28 @@
                 <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-3 py-1 rounded-pill">
                     <i class="fa-solid fa-user-plus me-1"></i> Raptor ATS v2.3
                 </span>
-                <span class="text-muted small">Correlation ID: <code><?php echo htmlspecialchars($correlation_id ?? 'N/A'); ?></code></span>
             </div>
             <h1 class="h3 fw-bold mt-2 mb-1 text-main">Recruitment Command Center</h1>
             <p class="text-muted mb-0">End-to-end talent acquisition lifecycle, headcount tracking, and hiring pipeline analytics.</p>
         </div>
-        <div class="d-flex align-items-center gap-2">
+        <div class="d-flex flex-wrap align-items-center gap-2">
             <a href="index.php?route=careers" target="_blank" class="btn btn-outline-secondary px-3">
                 <i class="fa-solid fa-arrow-up-right-from-square me-2"></i>Career Portal
             </a>
-            <a href="index.php?route=recruitment/requisitions" class="btn btn-primary px-3 shadow-sm">
+            <a href="index.php?route=recruitment/jobs" class="btn btn-outline-secondary px-3">
+                <i class="fa-solid fa-bullhorn me-2"></i>Job Postings
+            </a>
+            <a href="index.php?route=recruitment_requisition/create" class="btn btn-primary px-3 shadow-sm">
                 <i class="fa-solid fa-plus me-2"></i>New Requisition
             </a>
         </div>
     </div>
+
+    <?php if (!empty($stats['error'])): ?>
+    <div class="alert alert-danger" role="alert">
+        <i class="fa-solid fa-triangle-exclamation me-2"></i>The recruitment figures could not be loaded, so the numbers below are not correct. Please try again, or ask your administrator to check the error log.
+    </div>
+    <?php endif; ?>
 
     <!-- Stat Tiles Row -->
     <div class="row g-3 mb-4">
@@ -44,7 +52,7 @@
                         </div>
                     </div>
                     <div class="mt-2 text-muted small">
-                        <span class="text-success fw-medium"><?php echo (int) ($stats['open_vacancies'] ?? 0); ?></span> total vacancies
+                        <span class="text-success fw-medium"><?php echo (int) ($stats['open_vacancies'] ?? 0); ?></span> positions to fill
                     </div>
                 </div>
             </div>
@@ -92,7 +100,7 @@
                             <span class="text-muted small fw-medium">Interviews Today</span>
                             <h3 class="fw-bold mt-1 mb-0 text-main"><?php echo (int) ($stats['interviews_today'] ?? 0); ?></h3>
                         </div>
-                        <div class="rounded-3 p-2 bg-purple-subtle text-purple" style="background:#f3e8ff; color:#9333ea;">
+                        <div class="rounded-3 p-2 ats-accent">
                             <i class="fa-solid fa-calendar-check fa-lg"></i>
                         </div>
                     </div>
@@ -143,28 +151,26 @@
             <span class="text-muted small">Live application status distribution across recruitment stages</span>
         </div>
         <div class="card-body p-4">
-            <div class="row g-2 text-center">
+            <div class="ats-funnel text-center">
                 <?php 
                 $funnel = $stats['pipeline_funnel'] ?? [];
                 $stages = [
-                    ['applied',             'Applied',        '#3b82f6', 'fa-inbox'],
-                    ['screening',           'Screening',      '#06b6d4', 'fa-filter'],
-                    ['shortlisted',         'Shortlisted',    '#8b5cf6', 'fa-user-check'],
-                    ['technical_interview', 'Tech Interview', '#eab308', 'fa-code'],
-                    ['hr_interview',        'HR Discussion',  '#f97316', 'fa-comments'],
-                    ['offer_released',      'Offer Released', '#ec4899', 'fa-file-invoice'],
-                    ['hired',               'Hired',          '#10b981', 'fa-badge-check']
+                    ['applied',             'Applied',                  'text-primary', 'fa-inbox'],
+                    ['screening',           'Screening',                'text-info',    'fa-filter'],
+                    ['shortlisted',         'Shortlisted / assessment', 'text-primary', 'fa-user-check'],
+                    ['technical_interview', 'Technical interview',      'text-warning', 'fa-code'],
+                    ['hr_interview',        'HR / final interview',     'text-warning', 'fa-comments'],
+                    ['offer_released',      'Offer to joining',         'text-info',    'fa-file-signature'],
+                    ['hired',               'Hired',                    'text-success', 'fa-circle-check']
                 ];
                 foreach ($stages as [$stgKey, $stgLabel, $color, $icon]): 
                     $count = (int) ($funnel[$stgKey] ?? 0);
                 ?>
-                <div class="col">
-                    <div class="p-3 rounded-4 border border-light-subtle h-100 d-flex flex-column justify-content-center align-items-center" style="background: rgba(255,255,255,0.02);">
-                        <i class="fa-solid <?php echo $icon; ?> mb-2 fs-5" style="color: <?php echo $color; ?>;"></i>
-                        <span class="text-muted small fw-medium"><?php echo $stgLabel; ?></span>
-                        <h4 class="fw-bold mt-1 mb-0 text-main"><?php echo $count; ?></h4>
-                    </div>
-                </div>
+                <a href="index.php?route=recruitment/applications" class="ats-funnel-step">
+                    <i class="fa-solid <?php echo $icon; ?> mb-2 fs-5 <?php echo $color; ?>"></i>
+                    <span class="text-muted small fw-medium"><?php echo $stgLabel; ?></span>
+                    <span class="h4 fw-bold mt-1 mb-0 text-main"><?php echo $count; ?></span>
+                </a>
                 <?php endforeach; ?>
             </div>
         </div>
@@ -187,7 +193,7 @@
                         <div class="text-center py-5 text-muted">
                             <i class="fa-solid fa-clipboard-question fa-3x mb-3 text-secondary opacity-50"></i>
                             <p class="mb-2">No active requisitions found.</p>
-                            <a href="index.php?route=recruitment/requisitions" class="btn btn-sm btn-primary">Create Requisition</a>
+                            <a href="index.php?route=recruitment_requisition/create" class="btn btn-sm btn-primary">Create Requisition</a>
                         </div>
                     <?php else: ?>
                         <div class="table-responsive">
@@ -206,7 +212,7 @@
                                     <?php foreach ($stats['recent_requisitions'] as $req): ?>
                                     <tr>
                                         <td><code><?php echo htmlspecialchars($req['requisition_code']); ?></code></td>
-                                        <td class="fw-semibold text-main"><?php echo htmlspecialchars($req['title']); ?></td>
+                                        <td><a href="index.php?route=recruitment_requisition/show/<?php echo (int) $req['requisition_id']; ?>" class="fw-semibold text-main text-decoration-none"><?php echo htmlspecialchars($req['title']); ?></a></td>
                                         <td><span class="badge bg-secondary-subtle text-secondary"><?php echo htmlspecialchars($req['department']); ?></span></td>
                                         <td class="text-muted small"><?php echo htmlspecialchars($req['hiring_manager_name'] ?? 'N/A'); ?></td>
                                         <td><span class="fw-bold"><?php echo (int) $req['vacancies']; ?></span></td>
@@ -246,7 +252,7 @@
                     <?php if (empty($stats['upcoming_interviews'])): ?>
                         <div class="text-center py-5 text-muted">
                             <i class="fa-solid fa-calendar-xmark fa-3x mb-3 text-secondary opacity-50"></i>
-                            <p class="mb-0">No upcoming interviews scheduled today.</p>
+                            <p class="mb-0">No upcoming interviews are scheduled.</p>
                         </div>
                     <?php else: ?>
                         <div class="list-group list-group-flush">
@@ -257,7 +263,7 @@
                                         <?php echo htmlspecialchars(($int['first_name'] ?? '') . ' ' . ($int['last_name'] ?? '')); ?>
                                     </h6>
                                     <span class="badge bg-primary-subtle text-primary">
-                                        <?php echo date('h:i A', strtotime($int['scheduled_start'])); ?>
+                                        <?php echo date('D d M, h:i A', strtotime($int['scheduled_start'])); ?>
                                     </span>
                                 </div>
                                 <div class="text-muted small mb-2">
@@ -265,7 +271,7 @@
                                     <span class="text-main fw-medium"><?php echo htmlspecialchars($int['job_title']); ?></span>
                                 </div>
                                 <?php if (!empty($int['meeting_link'])): ?>
-                                <a href="<?php echo htmlspecialchars($int['meeting_link']); ?>" target="_blank" class="btn btn-sm btn-outline-success py-0 px-2 small">
+                                <a href="<?php echo htmlspecialchars($int['meeting_link']); ?>" target="_blank" rel="noopener" class="btn btn-sm btn-outline-success py-0 px-2 small">
                                     <i class="fa-solid fa-video me-1"></i> Join Meeting
                                 </a>
                                 <?php endif; ?>
