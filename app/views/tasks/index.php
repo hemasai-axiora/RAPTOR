@@ -194,9 +194,6 @@ if (!function_exists('getInitialsBadge')) {
             <button type="button" class="btn btn-danger px-3 py-2 fw-semibold shadow-sm" id="btn-bulk-delete-tasks" style="display: none; border-radius: 10px;">
                 🗑️ Delete Selected (<span id="selected-tasks-count">0</span>)
             </button>
-            <button type="button" class="btn btn-outline-danger px-3 py-2 fw-semibold shadow-sm" data-bs-toggle="modal" data-bs-target="#deleteByEmployeeModal" style="border-radius: 10px;">
-                👤 Delete Tasks by Employee
-            </button>
         <?php endif; ?>
         <?php if ($can_assign): ?>
             <button class="btn btn-primary px-3 py-2 fw-semibold shadow-sm" data-bs-toggle="modal" data-bs-target="#addTaskModal" style="background: var(--primary, #2563eb); border: none; border-radius: 10px;">
@@ -446,39 +443,6 @@ if (!function_exists('getInitialsBadge')) {
 <?php endif; ?>
 
 <?php if (!empty($can_delete)): ?>
-<!-- Delete Tasks by Employee Modal -->
-<div class="modal fade" id="deleteByEmployeeModal" tabindex="-1" aria-labelledby="deleteByEmployeeModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content border-0 shadow-lg" style="background: var(--panel-dark, #ffffff); border-radius: 16px;">
-            <div class="modal-header border-bottom border-secondary border-opacity-10">
-                <h5 class="modal-title fw-bold text-danger" id="deleteByEmployeeModalLabel">👤 Delete Tasks by Employee</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-            </div>
-            <form action="index.php?route=tasks/deleteByEmployee" method="POST" onsubmit="return confirm('Are you sure you want to delete ALL tasks assigned to the selected employee? This action cannot be undone.');">
-                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ''; ?>">
-                <div class="modal-body">
-                    <div class="alert alert-warning border-0 py-2 px-3 mb-3 rounded-3 text-warning" style="background: rgba(245, 158, 11, 0.12); font-size: 0.85rem;">
-                        <i class="fa-solid fa-triangle-exclamation me-2"></i> Selecting an employee will permanently remove all tasks assigned to them from the task board.
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label text-secondary small fw-semibold">Select Employee *</label>
-                        <select name="employee_user_id" class="form-select" required>
-                            <option value="">-- Choose Employee --</option>
-                            <?php foreach ($assignees as $user): ?>
-                                <option value="<?php echo $user->user_id; ?>"><?php echo htmlspecialchars($user->name); ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-                </div>
-                <div class="modal-footer border-top border-secondary border-opacity-10">
-                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-danger px-4 fw-semibold">🗑️ Delete All Employee Tasks</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
 <!-- Bulk Delete Selected Tasks Modal -->
 <div class="modal fade" id="bulkDeleteTasksModal" tabindex="-1" aria-labelledby="bulkDeleteTasksModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
