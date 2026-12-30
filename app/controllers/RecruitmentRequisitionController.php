@@ -229,6 +229,40 @@ class RecruitmentRequisitionController extends Controller {
         ][$decision] ?? 'Sent back for changes.');
     }
 
+    /** Create a new reusable Job Description template from the Requisition screen (AJAX JSON). */
+    public function saveTemplate(): void {
+        $this->requireAuthApi();
+        $this->need('requisition.create');
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+            $this->jsonError('Method not allowed.', 405);
+        }
+        $title = mb_substr(trim((string) ($_POST['title'] ?? '')), 0, 150);
+        $dept = mb_substr(trim((string) ($_POST['department'] ?? '')), 0, 100);
+        $summary = trim((string) ($_POST['job_summary'] ?? ''));
+        $resp = trim((string) ($_POST['responsibilities'] ?? ''));
+        $skills = mb_substr(trim((string) ($_POST['required_skills'] ?? '')), 0, 500);
+        $exp = max(0, min(50, (float) ($_POST['min_experience_years'] ?? 0)));
+
+        if ($title === '' || $dept === '' || $summary === '') {
+            $this->jsonError('Title, department, and job summary are required.', 422);
+        }
+
+        $s = $this->db->prepare('INSERT INTO recruitment_job_descriptions (title, department, job_summary, responsibilities, required_skills, min_experience_years, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)');
+        $s->execute([$title, $dept, $summary, $resp, $skills, $exp]);
+        $id = (int) $this->db->lastInsertId();
+        $this->audit('CREATE', 'recruitment_job_description', $id, null, ['title' => $title, 'department' => $dept]);
+
+        $this->jsonOk([
+            'template_id'          => $id,
+            'title'                => $title,
+            'department'           => $dept,
+            'job_summary'          => $summary,
+            'responsibilities'     => $resp,
+            'required_skills'      => $skills,
+            'min_experience_years' => $exp,
+        ], 'Role template created.');
+    }
+
     /**
      * Submit draft requisition for approval.
      */
