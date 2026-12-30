@@ -41,14 +41,19 @@ $is = static fn(string $key, $value, $default = '') => (string) ($form[$key] ?? 
                         <div class="row g-3">
                             <div class="col-md-12">
                                 <label class="form-label small fw-semibold">Job Description Template (Optional Autofill)</label>
-                                <select id="templateSelector" class="form-select">
-                                    <option value="">-- Choose a standard template to autofill --</option>
-                                    <?php foreach ($templates as $t): ?>
-                                    <option value="<?php echo (int)$t['template_id']; ?>" data-template="<?php echo htmlspecialchars(json_encode($t), ENT_QUOTES); ?>">
-                                        <?php echo htmlspecialchars($t['title']); ?> (<?php echo htmlspecialchars($t['department']); ?>)
-                                    </option>
-                                    <?php endforeach; ?>
-                                </select>
+                                <div class="input-group">
+                                    <select id="templateSelector" class="form-select">
+                                        <option value="">-- Choose a standard template to autofill --</option>
+                                        <?php foreach ($templates as $t): ?>
+                                        <option value="<?php echo (int)$t['template_id']; ?>" data-template="<?php echo htmlspecialchars(json_encode($t), ENT_QUOTES); ?>">
+                                            <?php echo htmlspecialchars($t['title']); ?> (<?php echo htmlspecialchars($t['department']); ?>)
+                                        </option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                    <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#newJdTemplateModal" title="Create New Role Template" aria-label="Create New Role Template">
+                                        <i class="fa-solid fa-plus"></i>
+                                    </button>
+                                </div>
                             </div>
 
                             <div class="col-md-8">
@@ -250,6 +255,59 @@ $is = static fn(string $key, $value, $default = '') => (string) ($form[$key] ?? 
     </form>
 </div>
 
+<!-- Create New Role Template Modal -->
+<div class="modal fade" id="newJdTemplateModal" tabindex="-1" aria-labelledby="newJdTemplateLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <div class="modal-header border-0 pb-0">
+                <h5 class="modal-title fw-bold" id="newJdTemplateLabel"><i class="fa-solid fa-plus-circle text-primary me-2"></i>Create New Role Template</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form id="newJdTemplateForm">
+                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrf_token); ?>">
+                <div class="modal-body">
+                    <div id="jdTplErr" class="alert alert-danger py-2 small d-none"></div>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Role Title <span class="text-danger">*</span></label>
+                            <input type="text" name="title" class="form-control" maxlength="150" placeholder="e.g. Digital Marketing Lead" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Department <span class="text-danger">*</span></label>
+                            <select name="department" class="form-select" required>
+                                <option value="">-- Select --</option>
+                                <?php foreach ($departments as $dept): ?>
+                                <option value="<?php echo htmlspecialchars($dept); ?>"><?php echo htmlspecialchars($dept); ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label small fw-semibold">Min Exp (Yrs)</label>
+                            <input type="number" name="min_experience_years" class="form-control" step="0.5" min="0" max="50" value="1">
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Job Summary <span class="text-danger">*</span></label>
+                            <textarea name="job_summary" class="form-control" rows="2" required placeholder="Brief summary of the role..."></textarea>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Key Responsibilities</label>
+                            <textarea name="responsibilities" class="form-control" rows="3" placeholder="- Responsibility 1&#10;- Responsibility 2"></textarea>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Required Skills</label>
+                            <input type="text" name="required_skills" class="form-control" maxlength="500" placeholder="e.g. PHP, MySQL, React">
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary fw-semibold" id="jdTplSaveBtn">Save &amp; Use Template</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
 <script>
 document.getElementById('templateSelector').addEventListener('change', function () {
     var data = this.selectedOptions[0].dataset.template;
@@ -266,5 +324,37 @@ document.getElementById('templateSelector').addEventListener('change', function 
         field.value = values[id] === null ? '' : values[id];
         field.dataset.filled = field.value;
     });
+});
+
+document.getElementById('newJdTemplateForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var form = this, err = document.getElementById('jdTplErr'), btn = document.getElementById('jdTplSaveBtn');
+    err.classList.add('d-none');
+    btn.disabled = true;
+    fetch('index.php?route=recruitment_requisition/saveTemplate', { method: 'POST', body: new FormData(form) })
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+            btn.disabled = false;
+            if (!res.success || !res.data) {
+                err.textContent = res.message || 'Could not save template.';
+                err.classList.remove('d-none');
+                return;
+            }
+            var t = res.data, sel = document.getElementById('templateSelector');
+            var opt = document.createElement('option');
+            opt.value = t.template_id;
+            opt.textContent = t.title + ' (' + t.department + ')';
+            opt.dataset.template = JSON.stringify(t);
+            sel.appendChild(opt);
+            sel.value = String(t.template_id);
+            sel.dispatchEvent(new Event('change'));
+            form.reset();
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('newJdTemplateModal')).hide();
+        })
+        .catch(function () {
+            btn.disabled = false;
+            err.textContent = 'Network error while saving template.';
+            err.classList.remove('d-none');
+        });
 });
 </script>
