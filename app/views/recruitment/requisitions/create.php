@@ -161,14 +161,53 @@ $is = static fn(string $key, $value, $default = '') => (string) ($form[$key] ?? 
                         </h5>
                     </div>
                     <div class="card-body p-4 pt-2">
+                        <?php
+                            $salaryBands = [
+                                120000 => '₹1,20,000 (1.2 LPA)',
+                                180000 => '₹1,80,000 (1.8 LPA)',
+                                240000 => '₹2,40,000 (2.4 LPA)',
+                                300000 => '₹3,00,000 (3 LPA)',
+                                400000 => '₹4,00,000 (4 LPA)',
+                                500000 => '₹5,00,000 (5 LPA)',
+                                600000 => '₹6,00,000 (6 LPA)',
+                                800000 => '₹8,00,000 (8 LPA)',
+                                1000000 => '₹10,00,000 (10 LPA)',
+                                1200000 => '₹12,00,000 (12 LPA)',
+                                1500000 => '₹15,00,000 (15 LPA)',
+                                1800000 => '₹18,00,000 (18 LPA)',
+                                2000000 => '₹20,00,000 (20 LPA)',
+                                2500000 => '₹25,00,000 (25 LPA)',
+                                3000000 => '₹30,00,000 (30 LPA)',
+                            ];
+                            $expBands = ['0' => 'Fresher (0 yrs)', '0.5' => '0.5 yrs', '1' => '1 yr', '1.5' => '1.5 yrs', '2' => '2 yrs', '3' => '3 yrs', '3.5' => '3.5 yrs', '4' => '4 yrs', '5' => '5 yrs', '6' => '6 yrs', '7' => '7 yrs', '8' => '8 yrs', '10' => '10+ yrs', '12' => '12+ yrs', '15' => '15+ yrs'];
+                            $curMinSal = isset($form['min_salary']) && $form['min_salary'] !== '' ? (string)(int)$form['min_salary'] : '';
+                            $curMaxSal = isset($form['max_salary']) && $form['max_salary'] !== '' ? (string)(int)$form['max_salary'] : '';
+                            $curExp = isset($form['min_experience_years']) && $form['min_experience_years'] !== '' ? (string)(float)$form['min_experience_years'] : '0';
+                        ?>
                         <div class="row g-3">
                             <div class="col-6">
                                 <label class="form-label small fw-semibold">Min Salary (INR a year)</label>
-                                <input type="number" name="min_salary" class="form-control" placeholder="e.g. 1200000" min="0" step="any" value="<?php echo $v('min_salary'); ?>">
+                                <select name="min_salary" class="form-select">
+                                    <option value="">-- Select --</option>
+                                    <?php foreach ($salaryBands as $amt => $lbl): ?>
+                                    <option value="<?php echo $amt; ?>" <?php echo $curMinSal === (string)$amt ? 'selected' : ''; ?>><?php echo $lbl; ?></option>
+                                    <?php endforeach; ?>
+                                    <?php if ($curMinSal !== '' && !isset($salaryBands[(int)$curMinSal])): ?>
+                                    <option value="<?php echo htmlspecialchars($curMinSal); ?>" selected>₹<?php echo number_format((int)$curMinSal); ?></option>
+                                    <?php endif; ?>
+                                </select>
                             </div>
                             <div class="col-6">
                                 <label class="form-label small fw-semibold">Max Salary (INR a year)</label>
-                                <input type="number" name="max_salary" class="form-control" placeholder="e.g. 1800000" min="0" step="any" value="<?php echo $v('max_salary'); ?>">
+                                <select name="max_salary" class="form-select">
+                                    <option value="">-- Select --</option>
+                                    <?php foreach ($salaryBands as $amt => $lbl): ?>
+                                    <option value="<?php echo $amt; ?>" <?php echo $curMaxSal === (string)$amt ? 'selected' : ''; ?>><?php echo $lbl; ?></option>
+                                    <?php endforeach; ?>
+                                    <?php if ($curMaxSal !== '' && !isset($salaryBands[(int)$curMaxSal])): ?>
+                                    <option value="<?php echo htmlspecialchars($curMaxSal); ?>" selected>₹<?php echo number_format((int)$curMaxSal); ?></option>
+                                    <?php endif; ?>
+                                </select>
                             </div>
                             <div class="col-12">
                                 <div class="form-check form-switch mt-1">
@@ -181,7 +220,14 @@ $is = static fn(string $key, $value, $default = '') => (string) ($form[$key] ?? 
                             </div>
                             <div class="col-6">
                                 <label class="form-label small fw-semibold">Min Experience (Yrs)</label>
-                                <input type="number" name="min_experience_years" id="minExp" class="form-control" value="<?php echo $v('min_experience_years', 0); ?>" step="0.5" min="0" max="50">
+                                <select name="min_experience_years" id="minExp" class="form-select">
+                                    <?php foreach ($expBands as $val => $lbl): ?>
+                                    <option value="<?php echo $val; ?>" <?php echo $curExp === (string)$val ? 'selected' : ''; ?>><?php echo $lbl; ?></option>
+                                    <?php endforeach; ?>
+                                    <?php if (!isset($expBands[$curExp])): ?>
+                                    <option value="<?php echo htmlspecialchars($curExp); ?>" selected><?php echo htmlspecialchars($curExp); ?> yrs</option>
+                                    <?php endif; ?>
+                                </select>
                             </div>
                             <div class="col-6">
                                 <label class="form-label small fw-semibold">Target Hire Date</label>
@@ -321,7 +367,9 @@ document.getElementById('templateSelector').addEventListener('change', function 
     if (typed && !confirm('Replace what you have typed with this template?')) { this.value = ''; return; }
     Object.keys(values).forEach(function (id) {
         var field = document.getElementById(id);
-        field.value = values[id] === null ? '' : values[id];
+        var val = values[id] === null ? '' : values[id];
+        if (id === 'minExp' && val !== '') { val = String(parseFloat(val)); }
+        field.value = val;
         field.dataset.filled = field.value;
     });
 });
