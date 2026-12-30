@@ -1435,7 +1435,7 @@
                         </li>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'recap') ? 'active' : ''; ?>">
                             <a href="index.php?route=recap/index">
-                                <i class="fa-solid fa-sparkles"></i><span>Monthly Recap</span>
+                                <i class="fa-solid fa-wand-magic-sparkles"></i><span>Monthly Recap</span>
                             </a>
                         </li>
                         <?php require_once APPROOT . '/models/Roster.php'; foreach ([['my_attendance_calendar', 'attendance/calendar', 'fa-calendar-days', 'My Calendar', $role !== 'admin'], ['regularization', 'regularization/index', 'fa-clock-rotate-left', 'Late & Early Requests', true]] as [$mTab, $mRoute, $mIcon, $mLabel, $mShow]): if (!$mShow || !Roster::ready() || ($mTab === 'my_attendance_calendar' && !Policy::isEmployee())) { continue; } ?>

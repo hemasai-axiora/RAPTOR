@@ -1,212 +1,283 @@
 <?php
+/** Monthly Recap story. Data: RecapController::index(). Animation only counts up to the values printed here. */
 $h = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES);
 $initials = fn(string $n) => mb_strtoupper(implode('', array_map(fn($w) => mb_substr($w, 0, 1), array_slice(preg_split('/\s+/', trim($n)) ?: [], 0, 2))));
-$photoUrl = !empty($me->photo) ? 'index.php?route=file/show&key=' . urlencode((string) $me->photo) : '';
-$rankPct = ($total_evaluated > 1 && $rank > 0) ? max(5, min(98, round((1 - ($rank - 1) / ($total_evaluated - 1)) * 100))) : ($rank === 1 ? 98 : 50);
-$maxWk = max(1, max($weeks));
+$photo = fn($key) => $key ? 'index.php?route=file/show&key=' . urlencode((string) $key) : '';
+$int = fn($v) => $v === null ? '—' : number_format((int) $v);
+$hm = fn($m) => $m === null ? '—' : intdiv((int) $m, 60) . 'h ' . str_pad((string) ((int) $m % 60), 2, '0', STR_PAD_LEFT) . 'm';
+$clock = fn($t) => $t ? date('g:i A', strtotime($t)) : '—';
+$plural = fn($n, string $one, ?string $many = null) => (float) $n === 1.0 ? $one : ($many ?? $one . 's');
+$dec = fn($v) => $v === null ? '—' : (fmod((float) $v, 1.0) === 0.0 ? number_format((float) $v) : number_format((float) $v, 1));
+$prevSpan = $prev_label . ($period['is_running'] ? ' 1–' . (int) substr($period['prev_end'], 8, 2) : '');
+
+/** Change against the previous month; nothing when there is nothing to compare. */
+$delta = function ($cur, $old, callable $fmt) use ($prev, $prevSpan, $h): string {
+    if (!$prev || $cur === null || $old === null) { return ''; }
+    $d = $cur - $old;
+    [$cls, $icon, $text] = $d > 0 ? ['is-up', 'fa-arrow-up', $fmt($d) . ' more than '] : ($d < 0 ? ['is-down', 'fa-arrow-down', $fmt(-$d) . ' less than '] : ['', 'fa-equals', 'Same as ']);
+    return '<div class="rc-delta ' . $cls . '"><i class="fa-solid ' . $icon . '" aria-hidden="true"></i> ' . $h($text . $prevSpan) . '</div>';
+};
+$sum = $now['summary'];
+$firstName = strtok((string) $me->name, ' ') ?: $me->name;
+
+// Slides without any data are left out instead of showing a row of zeros.
+$slides = ['hello', 'numbers'];
+if ($now['logins'] || $now['working_days']) { $slides[] = 'calendar'; }
+if ($now['logins']) { $slides[] = 'rhythm'; }
+if ($week_data['busiest']) { $slides[] = 'weeks'; }
+if ($now['tasks_completed'] || $projects) { $slides[] = 'work'; }
+if ($standing) { $slides[] = 'rank'; }
+if ($components) { $slides[] = 'score'; }
+if ($people) { $slides[] = 'people'; }
+$slides[] = 'finale';
+// Nothing recorded at all (e.g. before the employee started using Raptor): say so.
+$empty = !$now['logins'] && !$now['tasks_completed'] && !$now['timesheet_minutes'] && !$now['checkins'] && !$now['meetings']
+    && !$sum['absent_days'] && !$sum['paid_leave_days'] && !$sum['unpaid_leave_days'];
+if ($empty) { $slides = ['hello']; }
+$names = ['hello' => 'Welcome', 'numbers' => 'In numbers', 'calendar' => 'Day by day', 'rhythm' => 'Your rhythm', 'weeks' => 'Busiest week', 'work' => 'Work delivered', 'rank' => 'Your standing', 'score' => 'Score breakdown', 'people' => 'Your people', 'finale' => 'Wrap-up'];
+$open = function (string $key, string $class = '') use ($slides, $names, $h) {
+    $i = array_search($key, $slides, true);
+    echo '<section class="rc-slide rc-slide--' . $key . ' ' . $class . ($i === 0 ? ' is-active' : '') . '" data-slide="' . $key . '" aria-label="' . $h($names[$key]) . '">';
+};
+$next = function (string $key) use ($slides, $names, $h) {
+    $to = $slides[array_search($key, $slides, true) + 1] ?? null;
+    if ($to) { echo '<button type="button" class="rc-next rc-in" data-rc-next>Next: ' . $h($names[$to]) . ' <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>'; }
+};
+$has = fn(string $key) => in_array($key, $slides, true);
 ?>
-<style>
-.rc-shell { position: relative; background: radial-gradient(circle at 20% 20%, rgba(37,99,235,0.22), transparent 45%), radial-gradient(circle at 80% 75%, rgba(220,38,38,0.16), transparent 45%), #070a12; border-radius: 20px; padding: 1.5rem; color: #f8fafc; min-height: 560px; overflow: hidden; box-shadow: 0 24px 60px rgba(2,6,23,0.55); }
-.rc-topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; position: relative; z-index: 5; }
-.rc-dots { position: fixed; right: 28px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 20; }
-@media (min-width: 992px) { .rc-dots { position: absolute; right: 18px; } }
-.rc-dot { width: 6px; height: 14px; border-radius: 999px; background: rgba(255,255,255,0.25); border: 0; padding: 0; cursor: pointer; transition: all .25s ease; }
-.rc-dot.active { height: 28px; background: #a3e635; }
-.rc-slide { display: none; animation: rcFade .38s ease; min-height: 450px; flex-direction: column; justify-content: center; padding: 1rem 2rem 1rem 1rem; }
-.rc-slide.active { display: flex; }
-@keyframes rcFade { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
-.rc-avatar-stack { position: relative; width: 120px; height: 145px; margin: 1.25rem auto; }
-.rc-card-tilt { position: absolute; inset: 0; border-radius: 16px; }
-.rc-photo { position: relative; width: 120px; height: 145px; border-radius: 16px; overflow: hidden; background: #1e293b; border: 2px solid rgba(255,255,255,0.22); display: flex; align-items: center; justify-content: center; font-size: 2.4rem; font-weight: 800; color: #fff; box-shadow: 0 18px 36px rgba(0,0,0,0.45); }
-.rc-photo img { width: 100%; height: 100%; object-fit: cover; }
-.rc-pill-tag { position: absolute; font-size: .72rem; font-weight: 700; padding: 4px 10px; border-radius: 999px; color: #fff; box-shadow: 0 6px 16px rgba(0,0,0,0.35); }
-.rc-num-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 1rem; margin-top: 1.5rem; }
-.rc-num-card { border-radius: 16px; padding: 1.25rem 1rem; min-height: 165px; display: flex; flex-direction: column; justify-content: space-between; color: #fff; transition: transform .2s ease; }
-.rc-num-card:hover { transform: translateY(-4px); }
-.rc-num-val { font-size: 2.35rem; font-weight: 800; line-height: 1; letter-spacing: -0.02em; }
-.rc-rank-bar { height: 6px; border-radius: 999px; background: rgba(255,255,255,0.16); position: relative; margin: 1.5rem 0 .75rem; }
-.rc-rank-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #3b82f6, #60a5fa); }
-.rc-rank-knob { position: absolute; top: 50%; transform: translate(-50%, -50%); width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 4px solid #2563eb; box-shadow: 0 0 14px rgba(59,130,246,0.9); }
-.rc-tilt-box { border-radius: 16px; padding: 1.25rem; color: #fff; text-align: left; }
-.rc-bars { display: flex; align-items: flex-end; gap: 12px; height: 170px; padding: 1rem; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 16px; }
-.rc-bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; gap: 6px; }
-.rc-bar { width: 100%; max-width: 44px; border-radius: 8px 8px 4px 4px; background: rgba(255,255,255,0.22); transition: height .4s ease; }
-.rc-bar.is-peak { background: #ef4444; box-shadow: 0 0 18px rgba(239,68,68,0.45); }
-.rc-next-btn { background: none; border: 0; color: #cbd5e1; font-size: .85rem; font-weight: 600; cursor: pointer; padding: 0; }
-.rc-next-btn:hover { color: #fff; }
-</style>
+<link href="<?php echo URLROOT; ?>/assets/css/recap.css?v=2.0.0" rel="stylesheet">
 
-<div class="rc-shell" id="rc-deck">
+<div class="rc-shell" id="rc-deck" data-theme="dark" tabindex="-1">
+    <div class="rc-sky" aria-hidden="true"><span></span><span></span><span></span></div>
+    <canvas class="rc-confetti" id="rc-confetti" aria-hidden="true"></canvas>
+
+    <div class="rc-progress" role="group" aria-label="Recap slides">
+        <?php foreach ($slides as $i => $key): ?>
+        <button type="button" class="rc-seg" data-rc-go="<?php echo $i; ?>" aria-label="<?php echo $h(($i + 1) . '. ' . $names[$key]); ?>"><span></span></button>
+        <?php endforeach; ?>
+    </div>
+
     <div class="rc-topbar">
-        <form method="GET" action="index.php" class="d-flex align-items-center gap-2">
+        <form method="GET" action="index.php">
             <input type="hidden" name="route" value="recap/index">
-            <input type="month" name="month" value="<?php echo $h($month); ?>" class="form-control form-control-sm bg-dark text-white border-secondary" style="max-width: 170px;" onchange="this.form.submit()">
+            <label class="visually-hidden" for="rc-month">Month</label>
+            <input type="month" id="rc-month" name="month" value="<?php echo $h($period['month']); ?>" max="<?php echo $h(substr($today, 0, 7)); ?>" class="form-control form-control-sm rc-month" onchange="if (this.value) this.form.submit()">
         </form>
-        <div class="d-flex align-items-center gap-2">
-            <button type="button" class="btn btn-sm btn-outline-light" id="rc-prev-btn"><i class="fa-solid fa-arrow-up"></i></button>
-            <button type="button" class="btn btn-sm btn-outline-light" id="rc-next-btn"><i class="fa-solid fa-arrow-down"></i></button>
-            <a href="index.php?route=attendance/index" class="btn btn-sm btn-outline-secondary text-white">Back to My Attendance</a>
+        <div class="rc-controls">
+            <button type="button" class="rc-icon" id="rc-play" aria-pressed="false" aria-label="Autoplay" title="Autoplay"><i class="fa-solid fa-play" aria-hidden="true"></i></button>
+            <button type="button" class="rc-icon" id="rc-prev" aria-label="Previous slide" title="Previous"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></button>
+            <button type="button" class="rc-icon" id="rc-next" aria-label="Next slide" title="Next"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
+            <a href="index.php?route=attendance/index" class="rc-icon" aria-label="Back to My Attendance" title="Back to My Attendance"><i class="fa-solid fa-xmark" aria-hidden="true"></i></a>
         </div>
     </div>
 
-    <div class="rc-dots" aria-label="Recap slides">
-        <?php for ($i = 0; $i < 6; $i++): ?>
-            <button type="button" class="rc-dot <?php echo $i === 0 ? 'active' : ''; ?>" data-slide="<?php echo $i; ?>" aria-label="Slide <?php echo $i + 1; ?>"></button>
-        <?php endfor; ?>
-    </div>
-
-    <!-- Slide 1: Welcome -->
-    <section class="rc-slide active text-center" data-idx="0">
-        <div class="text-uppercase small fw-semibold" style="letter-spacing:.18em;color:#94a3b8;"><?php echo $h(strtoupper($month_label)); ?> RECAP</div>
-        <h1 class="display-5 fw-bold mt-2">Hello, <span style="color:#94a3b8;"><?php echo $h($me->name); ?>.</span></h1>
-        <div class="rc-avatar-stack">
-            <div class="rc-card-tilt" style="background:#dc2626;transform:rotate(-14deg) translateX(-14px);"></div>
-            <div class="rc-card-tilt" style="background:#2563eb;transform:rotate(-7deg) translateX(-7px);"></div>
-            <div class="rc-card-tilt" style="background:#eab308;transform:rotate(6deg) translateX(7px);"></div>
-            <div class="rc-photo">
-                <?php if ($photoUrl): ?><img src="<?php echo $h($photoUrl); ?>" alt="" onerror="this.remove()"><?php else: echo $h($initials($me->name)); endif; ?>
-            </div>
-            <span class="rc-pill-tag" style="background:#2563eb;top:-10px;left:-42px;transform:rotate(-10deg);">Recap</span>
-            <span class="rc-pill-tag" style="background:#16a34a;top:-8px;right:-34px;transform:rotate(12deg);"><?php echo $h($short_month); ?></span>
+    <div class="rc-stage">
+    <?php $open('hello', 'rc-center'); ?>
+        <p class="rc-lead rc-in"><?php echo $h($month_label); ?></p>
+        <h1 class="rc-title rc-title--xl rc-in">Hello, <span class="rc-accent"><?php echo $h($me->name); ?></span></h1>
+        <div class="rc-stack rc-in">
+            <i class="rc-sheet rc-sheet--1"></i><i class="rc-sheet rc-sheet--2"></i><i class="rc-sheet rc-sheet--3"></i>
+            <div class="rc-photo"><span><?php echo $h($initials((string) $me->name)); ?></span><?php if ($me->photo): ?><img src="<?php echo $h($photo($me->photo)); ?>" alt="" onerror="this.remove()"><?php endif; ?></div>
         </div>
-        <p class="text-secondary mb-3">Ready for a walk down memory lane?</p>
-        <div><button type="button" class="btn btn-light fw-bold px-4 py-2 rounded-pill rc-go-next">Rewind <?php echo $h($short_month); ?></button></div>
+        <p class="rc-lead rc-in"><?php echo $empty ? 'Nothing was recorded for you in ' . $h($month_label) . '. Pick another month above.' : ($period['is_running'] ? 'Your month so far, up to ' . $h(date('j F', strtotime($period['end']))) . '.' : 'Here is how your month went.'); ?></p>
+        <?php if (!$empty): ?><button type="button" class="rc-cta rc-in" data-rc-next>Rewind <?php echo $h($short_month); ?></button><?php endif; ?>
     </section>
 
-    <!-- Slide 2: Month in Numbers -->
-    <section class="rc-slide" data-idx="1">
-        <div class="small fw-bold text-uppercase text-danger mb-1">Congrats! You did it</div>
-        <h2 class="display-6 fw-bold mb-1">Your month in numbers.</h2>
-        <p class="text-secondary mb-0">Every check-in, hour, and completed task added value to your team.</p>
-        <div class="rc-num-grid">
-            <div class="rc-num-card" style="background:#dc2626;"><i class="fa-solid fa-calendar-check"></i><div><div class="rc-num-val"><?php echo (int) $days_present; ?></div><div class="small opacity-75">Days present</div></div></div>
-            <div class="rc-num-card" style="background:#2563eb;"><i class="fa-solid fa-clock"></i><div><div class="rc-num-val"><?php echo $hours_worked; ?>h</div><div class="small opacity-75">Hours logged</div></div></div>
-            <div class="rc-num-card" style="background:#f59e0b;"><i class="fa-solid fa-circle-check"></i><div><div class="rc-num-val"><?php echo (int) $tasks_completed; ?></div><div class="small opacity-75">Tasks completed</div></div></div>
-            <div class="rc-num-card" style="background:#15803d;"><i class="fa-solid fa-bolt"></i><div><div class="rc-num-val"><?php echo (int) $checkins_count; ?></div><div class="small opacity-75">Hourly updates</div></div></div>
-            <div class="rc-num-card" style="background:#1e293b;border:1px solid rgba(255,255,255,0.12);"><i class="fa-solid fa-video"></i><div><div class="rc-num-val"><?php echo (int) $meetings_count; ?></div><div class="small opacity-75">Meetings</div></div></div>
+    <?php if ($has('numbers')): $open('numbers'); ?>
+        <h2 class="rc-title rc-in">Your month in numbers</h2>
+        <div class="rc-cards">
+            <div class="rc-card rc-card--rose rc-flip"><i class="fa-solid fa-calendar-check" aria-hidden="true"></i>
+                <div class="rc-val" data-count><?php echo $dec($now['present_days']); ?></div>
+                <div class="rc-cap">of <?php echo (int) $now['working_days']; ?> working <?php echo $plural($now['working_days'], 'day'); ?> present</div>
+                <?php echo $delta($now['present_days'], $prev['present_days'] ?? null, $dec); ?></div>
+            <div class="rc-card rc-card--blue rc-flip"><i class="fa-solid fa-clock" aria-hidden="true"></i>
+                <div class="rc-val" data-count><?php echo $hm($now['worked_minutes']); ?></div>
+                <div class="rc-cap">clocked, breaks excluded</div>
+                <?php echo $delta($now['worked_minutes'], $prev['worked_minutes'] ?? null, $hm); ?></div>
+            <div class="rc-card rc-card--indigo rc-flip"><i class="fa-solid fa-list-check" aria-hidden="true"></i>
+                <div class="rc-val" data-count><?php echo $hm($now['timesheet_minutes']); ?></div>
+                <div class="rc-cap">logged on timesheets</div>
+                <?php echo $delta($now['timesheet_minutes'], $prev['timesheet_minutes'] ?? null, $hm); ?></div>
+            <div class="rc-card rc-card--amber rc-flip"><i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+                <div class="rc-val" data-count><?php echo $int($now['tasks_completed']); ?></div>
+                <div class="rc-cap"><?php echo $plural($now['tasks_completed'], 'task'); ?> completed</div>
+                <?php echo $delta($now['tasks_completed'], $prev['tasks_completed'] ?? null, $int); ?></div>
+            <div class="rc-card rc-card--green rc-flip"><i class="fa-solid fa-bolt" aria-hidden="true"></i>
+                <div class="rc-val" data-count><?php echo $int($now['checkins']); ?></div>
+                <div class="rc-cap">hourly <?php echo $plural($now['checkins'], 'update'); ?></div>
+                <?php echo $delta($now['checkins'], $prev['checkins'] ?? null, $int); ?></div>
+            <div class="rc-card rc-card--slate rc-flip"><i class="fa-solid fa-handshake" aria-hidden="true"></i>
+                <div class="rc-val" data-count><?php echo $int($now['meetings']); ?></div>
+                <div class="rc-cap"><?php echo $plural($now['meetings'], 'meeting'); ?> completed</div>
+                <?php echo $delta($now['meetings'], $prev['meetings'] ?? null, $int); ?></div>
         </div>
-        <div class="text-end mt-4"><button type="button" class="rc-next-btn rc-go-next">Next: See how you stack up ↓</button></div>
+        <?php if ($sum['missed_logout_count']): ?>
+        <p class="rc-note rc-in"><i class="fa-solid fa-circle-info" aria-hidden="true"></i> <?php echo (int) $sum['missed_logout_count']; ?> <?php echo $plural($sum['missed_logout_count'], 'day has', 'days have'); ?> no check-out, so those hours are not in the clocked total.</p>
+        <?php endif; ?>
+        <?php $next('numbers'); ?>
     </section>
+    <?php endif; ?>
 
-    <!-- Slide 3: Stack Up -->
-    <section class="rc-slide" data-idx="2">
-        <div class="row align-items-center g-4">
-            <div class="col-md-6">
-                <div class="small text-uppercase text-secondary fw-semibold mb-1">Stack</div>
-                <h2 class="display-6 fw-bold">See how you stack up <span class="text-secondary">against your colleagues</span></h2>
-                <p class="text-secondary mb-0">Your contributions are moving the needle. Here is your current performance standing.</p>
+    <?php if ($has('calendar')): $open('calendar'); ?>
+        <div class="rc-split">
+            <div>
+                <h2 class="rc-title rc-in">Day by day</h2>
+                <p class="rc-lead rc-in">You were present for <b><?php echo $dec($now['present_days']); ?></b> of <b><?php echo (int) $now['working_days']; ?></b> working days<?php echo $period['is_running'] ? ' so far' : ''; ?>.</p>
+                <ul class="rc-facts rc-in">
+                    <?php foreach ([
+                        ['half', $sum['half_days'], 'half day'], ['leave', $sum['paid_leave_days'] + $sum['unpaid_leave_days'], 'leave day'],
+                        ['absent', $sum['absent_days'], 'absent day'], ['late', $now['late'], 'late mark'],
+                        ['present', count(array_filter($calendar, fn($c) => $c['extra'])), 'login on a day off', 'logins on days off'],
+                    ] as $fact): [$cls, $n, $text] = $fact; if ($n > 0): ?>
+                    <li><i class="rc-key rc-key--<?php echo $cls; ?>"></i><?php echo $dec($n) . ' ' . $plural($n, $text, $fact[3] ?? null); ?></li>
+                    <?php endif; endforeach; ?>
+                </ul>
             </div>
-            <div class="col-md-6 d-flex justify-content-center align-items-center gap-3">
-                <div class="p-3 rounded-4 text-center" style="background:#111827;border:1px solid rgba(255,255,255,0.1);transform:rotate(-6deg);min-width:95px;">
-                    <div class="small text-secondary">Total</div>
-                    <div class="h3 fw-bold mb-0"><?php echo $total_evaluated ?: '—'; ?></div>
-                    <div class="small text-secondary">evaluated</div>
-                </div>
-                <div class="p-3 rounded-4 text-center position-relative" style="background:linear-gradient(145deg,#1d4ed8,#0f172a);border:2px solid #60a5fa;min-width:135px;">
-                    <span class="rc-pill-tag" style="background:#2563eb;top:-12px;left:50%;transform:translateX(-50%);">You are here</span>
-                    <div class="display-5 fw-bold mt-2 mb-0"><?php echo $rank ? '#' . $rank : '—'; ?></div>
-                    <div class="small text-info"><?php echo $my_score ? number_format($my_score, 1) . '%' : 'Pending'; ?></div>
-                </div>
-                <div class="p-3 rounded-4 text-center" style="background:#111827;border:1px solid rgba(255,255,255,0.1);transform:rotate(6deg);min-width:95px;">
-                    <div class="small text-secondary">Top</div>
-                    <div class="h3 fw-bold mb-0">#1</div>
-                    <div class="small text-secondary"><?php echo $top_score ? number_format($top_score, 1) . '%' : '—'; ?></div>
-                </div>
-            </div>
-        </div>
-        <div class="rc-rank-bar"><div class="rc-rank-fill" style="width:<?php echo $rankPct; ?>%;"></div><div class="rc-rank-knob" style="left:<?php echo $rankPct; ?>%;"></div></div>
-        <div class="d-flex justify-content-between small text-secondary"><span>Start</span><span>You are here</span><span>#1</span></div>
-        <div class="text-end mt-3"><button type="button" class="rc-next-btn rc-go-next">Next: Your score breakdown ↓</button></div>
-    </section>
-
-    <!-- Slide 4: Breakdown -->
-    <section class="rc-slide" data-idx="3">
-        <div class="small text-uppercase text-secondary fw-semibold mb-1">At a glance</div>
-        <h2 class="display-6 fw-bold mb-4">Your performance <span class="text-secondary">breakdown.</span></h2>
-        <div class="row g-3 align-items-center">
-            <div class="col-md-4 text-center">
-                <div class="d-inline-flex flex-column align-items-center justify-content-center rounded-circle" style="width:170px;height:170px;border:12px solid #2563eb;background:rgba(37,99,235,0.08);">
-                    <div class="h2 fw-bold mb-0"><?php echo $my_score ? number_format($my_score, 1) . '%' : '—'; ?></div>
-                    <div class="small text-secondary">Overall Score</div>
-                </div>
-            </div>
-            <div class="col-md-8 d-flex flex-wrap gap-3">
-                <div class="rc-tilt-box flex-fill" style="background:#f59e0b;transform:rotate(-2deg);min-width:140px;"><div class="small opacity-75">Attendance</div><div class="display-6 fw-bold"><?php echo round($att_score); ?>%</div></div>
-                <div class="rc-tilt-box flex-fill" style="background:#2563eb;min-width:140px;"><div class="small opacity-75">Punctuality</div><div class="display-6 fw-bold"><?php echo round($punct_score); ?>%</div></div>
-                <div class="rc-tilt-box flex-fill" style="background:#dc2626;transform:rotate(2deg);min-width:140px;"><div class="small opacity-75">Task Completion</div><div class="display-6 fw-bold"><?php echo round($task_score); ?>%</div></div>
-            </div>
-        </div>
-        <div class="text-end mt-4"><button type="button" class="rc-next-btn rc-go-next">Next: Your busiest week ↓</button></div>
-    </section>
-
-    <!-- Slide 5: Busiest Week -->
-    <section class="rc-slide" data-idx="4">
-        <div class="row g-4 align-items-center">
-            <div class="col-md-5">
-                <div class="small text-uppercase text-secondary fw-semibold mb-1"><?php echo $h($month_label); ?> in focus</div>
-                <h2 class="display-6 fw-bold">Your busiest week: <span style="color:#3b82f6;">Week <?php echo (int) $busiest_week; ?></span></h2>
-                <p class="text-secondary">Week <?php echo (int) $busiest_week; ?> led the month with <?php echo (int) $weeks[$busiest_week]; ?> active work day(s).</p>
-            </div>
-            <div class="col-md-7">
-                <div class="rc-bars">
-                    <?php foreach ($weeks as $wk => $cnt): $pct = $cnt > 0 ? max(18, round($cnt / $maxWk * 100)) : 8; ?>
-                    <div class="rc-bar-col">
-                        <span class="small text-secondary"><?php echo (int) $cnt; ?>d</span>
-                        <div class="rc-bar <?php echo $wk === $busiest_week && $cnt > 0 ? 'is-peak' : ''; ?>" style="height:<?php echo $pct; ?>%;"></div>
-                        <span class="small text-secondary">W<?php echo (int) $wk; ?></span>
-                    </div>
-                    <?php endforeach; ?>
-                </div>
+            <div class="rc-cal rc-in">
+                <?php foreach (['M', 'T', 'W', 'T', 'F', 'S', 'S'] as $d): ?><b aria-hidden="true"><?php echo $d; ?></b><?php endforeach; ?>
+                <?php
+                $words = ['present' => 'Present', 'half' => 'Half day', 'leave' => 'Leave', 'absent' => 'Absent', 'holiday' => 'Holiday', 'off' => 'Day off', 'unmarked' => 'Not marked', 'upcoming' => 'Upcoming', 'na' => 'Before joining'];
+                $i = 0;
+                foreach ($calendar as $d => $c):
+                    $tip = date('D j M', strtotime($d)) . ': ' . $words[$c['state']] . ($c['state'] === 'holiday' && $c['holiday'] ? " ({$c['holiday']})" : '') . ($c['minutes'] ? ', ' . $hm($c['minutes']) : '') . ($c['late'] ? ', late' : ''); ?>
+                <span class="rc-day rc-day--<?php echo $c['state']; ?><?php echo $c['late'] ? ' is-late' : ''; ?>" style="--n:<?php echo $i; ?><?php echo $i === 0 ? ';grid-column-start:' . date('N', strtotime($d)) : ''; ?>" title="<?php echo $h($tip); ?>" role="img" aria-label="<?php echo $h($tip); ?>"><?php echo (int) substr($d, 8, 2); ?></span>
+                <?php $i++; endforeach; ?>
+                <div class="rc-legend"><span><i class="rc-key rc-key--present"></i>Present</span><span><i class="rc-key rc-key--holiday"></i>Holiday</span><span><i class="rc-key rc-key--off"></i>Day off</span></div>
             </div>
         </div>
-        <div class="text-end mt-4"><button type="button" class="rc-next-btn rc-go-next">Next: Your team &amp; top peers ↓</button></div>
+        <?php $next('calendar'); ?>
     </section>
+    <?php endif; ?>
 
-    <!-- Slide 6: Work BFFs / Team -->
-    <section class="rc-slide" data-idx="5">
-        <div class="row g-4 align-items-center">
-            <div class="col-md-6">
-                <div class="small text-uppercase text-secondary fw-semibold mb-1">Your people</div>
-                <h2 class="display-5 fw-bold">Work <span class="text-secondary">Team!</span></h2>
-                <p class="text-secondary">Take a moment to appreciate the teammates who collaborated with you this month — teamwork makes the dream work!</p>
-                <div class="d-flex gap-2 mt-3">
-                    <button type="button" class="btn btn-light fw-bold rounded-pill px-4" onclick="window.rcGo(0)">Replay Recap</button>
-                    <a href="index.php?route=attendance/index" class="btn btn-outline-light rounded-pill px-4">Done</a>
-                </div>
+    <?php if ($has('rhythm')): $open('rhythm'); ?>
+        <h2 class="rc-title rc-in">Your daily rhythm</h2>
+        <div class="rc-split">
+            <div class="rc-gauge rc-in" style="--p:<?php echo (int) $now['on_time_percent']; ?>">
+                <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52"/><circle class="rc-arc" cx="60" cy="60" r="52" pathLength="100"/></svg>
+                <div><div class="rc-val" data-count><?php echo (int) $now['on_time_percent']; ?>%</div><div class="rc-cap">on-time logins</div></div>
             </div>
-            <div class="col-md-6 d-flex flex-column gap-2">
-                <?php foreach ($bffs as $b): $bPhoto = !empty($b->photo) ? 'index.php?route=file/show&key=' . urlencode((string) $b->photo) : ''; ?>
-                <div class="d-flex align-items-center gap-3 p-3 rounded-4" style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);">
-                    <div class="rounded-circle d-flex align-items-center justify-content-center fw-bold" style="width:46px;height:46px;background:#2563eb;overflow:hidden;flex-shrink:0;">
-                        <?php if ($bPhoto): ?><img src="<?php echo $h($bPhoto); ?>" alt="" style="width:100%;height:100%;object-fit:cover;" onerror="this.remove()"><?php else: echo $h($initials((string) $b->name)); endif; ?>
-                    </div>
-                    <div>
-                        <div class="fw-bold"><?php echo $h($b->name); ?></div>
-                        <div class="small text-secondary"><?php echo $h($b->job_title ?? 'Team Member'); ?></div>
-                    </div>
-                </div>
+            <div class="rc-tiles">
+                <div class="rc-tile rc-in"><span>Average check-in</span><b><?php echo $h($clock($sum['avg_login'])); ?></b></div>
+                <div class="rc-tile rc-in"><span>Average check-out</span><b><?php echo $h($clock($sum['avg_logout'])); ?></b></div>
+                <div class="rc-tile rc-in"><span>Longest on-time run</span><b data-count><?php echo (int) $now['streak'] . ' ' . $plural($now['streak'], 'login'); ?></b></div>
+                <div class="rc-tile rc-in"><span>Late marks</span><b data-count><?php echo (int) $now['late']; ?></b></div>
+                <?php if ($sum['overtime_minutes']): ?><div class="rc-tile rc-in"><span>Approved overtime</span><b data-count><?php echo $hm($sum['overtime_minutes']); ?></b></div><?php endif; ?>
+            </div>
+        </div>
+        <?php $next('rhythm'); ?>
+    </section>
+    <?php endif; ?>
+
+    <?php if ($has('weeks')): $open('weeks'); $b = $week_data['weeks'][$week_data['busiest']]; $max = max(array_column($week_data['weeks'], 'minutes')); ?>
+        <div class="rc-split">
+            <div>
+                <h2 class="rc-title rc-in">Your busiest week was <span class="rc-accent"><?php echo $h(substr($short_month, 0, 3) . ' ' . $b['from'] . '–' . $b['to']); ?></span></h2>
+                <p class="rc-lead rc-in"><?php echo $hm($b['minutes']); ?> clocked over <?php echo (int) $b['days']; ?> <?php echo $plural($b['days'], 'day'); ?>.</p>
+                <?php if ($now['longest_day']): ?><p class="rc-lead rc-in">Your longest day was <?php echo $h(date('l j F', strtotime($now['longest_day']['date']))); ?>, at <?php echo $hm($now['longest_day']['minutes']); ?>.</p><?php endif; ?>
+            </div>
+            <div class="rc-bars rc-in">
+                <?php foreach ($week_data['weeks'] as $n => $w): ?>
+                <div class="rc-col"><span><?php echo $hm($w['minutes']); ?></span>
+                    <div class="rc-track"><i class="rc-bar<?php echo $n === $week_data['busiest'] ? ' is-peak' : ''; ?>" style="--v:<?php echo round($w['minutes'] / $max, 4); ?>;--n:<?php echo $n; ?>"></i></div>
+                    <span><?php echo $w['from'] === $w['to'] ? $w['from'] : $w['from'] . '–' . $w['to']; ?></span></div>
                 <?php endforeach; ?>
             </div>
         </div>
+        <?php $next('weeks'); ?>
     </section>
-</div>
+    <?php endif; ?>
 
-<script>
-(function () {
-    const slides = [...document.querySelectorAll('.rc-slide')], dots = [...document.querySelectorAll('.rc-dot')];
-    let cur = 0;
-    window.rcGo = function (i) {
-        cur = (i + slides.length) % slides.length;
-        slides.forEach((s, idx) => s.classList.toggle('active', idx === cur));
-        dots.forEach((d, idx) => d.classList.toggle('active', idx === cur));
-    };
-    dots.forEach((d) => d.addEventListener('click', () => window.rcGo(Number(d.dataset.slide))));
-    document.querySelectorAll('.rc-go-next').forEach((b) => b.addEventListener('click', () => window.rcGo(cur + 1)));
-    document.getElementById('rc-next-btn').addEventListener('click', () => window.rcGo(cur + 1));
-    document.getElementById('rc-prev-btn').addEventListener('click', () => window.rcGo(cur - 1));
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { window.rcGo(cur + 1); }
-        if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { window.rcGo(cur - 1); }
-    });
-})();
-</script>
+    <?php if ($has('work')): $open('work'); ?>
+        <h2 class="rc-title rc-in">What you delivered</h2>
+        <div class="rc-split">
+            <div class="rc-tiles">
+                <div class="rc-tile rc-in"><span>Tasks completed</span><b data-count><?php echo $int($now['tasks_completed']); ?></b></div>
+                <?php if ($now['tasks_completed']): ?>
+                <div class="rc-tile rc-in"><span>Finished by the deadline</span><b data-count><?php echo (int) $now['tasks_on_time'] . ' of ' . (int) $now['tasks_completed']; ?></b></div>
+                <div class="rc-tile rc-in"><span>High priority</span><b data-count><?php echo (int) $now['tasks_high']; ?></b></div>
+                <?php endif; ?>
+            </div>
+            <?php if ($projects): ?>
+            <div class="rc-hbars">
+                <h3 class="rc-in">Where your timesheet hours went</h3>
+                <?php $all = max(1, (int) $now['timesheet_minutes']); foreach ($projects as $n => $pr): ?>
+                <div class="rc-hbar rc-in"><div><span><?php echo $h($pr->name); ?></span><b><?php echo $hm($pr->minutes); ?></b></div>
+                    <div class="rc-line"><i style="--v:<?php echo round(min(1, $pr->minutes / $all), 4); ?>;--n:<?php echo $n; ?>"></i></div></div>
+                <?php endforeach; ?>
+            </div>
+            <?php endif; ?>
+        </div>
+        <?php $next('work'); ?>
+    </section>
+    <?php endif; ?>
+
+    <?php if ($has('rank')): $open('rank', 'rc-center'); ?>
+        <h2 class="rc-title rc-in">Where you stand</h2>
+        <div class="rc-rank rc-pop"><small>Rank</small><b data-count>#<?php echo (int) $standing['rank']; ?></b><small>of <?php echo (int) $standing['total']; ?> scored</small></div>
+        <?php if ($standing['total'] > 1): ?>
+        <div class="rc-road rc-in" style="--v:<?php echo round($standing['position'] / 100, 4); ?>"><i></i><em></em></div>
+        <div class="rc-road-ends rc-in"><span>#<?php echo (int) $standing['total']; ?></span><span>#1</span></div>
+        <?php endif; ?>
+        <div class="rc-tiles rc-tiles--row">
+            <div class="rc-tile rc-in"><span>Your score</span><b data-count><?php echo number_format($standing['score'], 1); ?>%</b></div>
+            <div class="rc-tile rc-in"><span>Average score</span><b data-count><?php echo number_format($standing['average'], 1); ?>%</b></div>
+            <div class="rc-tile rc-in"><span>Top score</span><b data-count><?php echo number_format($standing['top'], 1); ?>%</b></div>
+            <?php if ($standing['profile_name'] !== '' && $standing['profile_total'] > 1 && $standing['profile_total'] < $standing['total']): ?>
+            <div class="rc-tile rc-in"><span>In <?php echo $h($standing['profile_name']); ?></span><b data-count>#<?php echo (int) $standing['profile_rank']; ?> of <?php echo (int) $standing['profile_total']; ?></b></div>
+            <?php endif; ?>
+        </div>
+        <?php $next('rank'); ?>
+    </section>
+    <?php endif; ?>
+
+    <?php if ($has('score')): $open('score'); ?>
+        <h2 class="rc-title rc-in">What made up your score</h2>
+        <div class="rc-split">
+            <div class="rc-gauge rc-in" style="--p:<?php echo round($standing['score'], 1); ?>">
+                <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52"/><circle class="rc-arc" cx="60" cy="60" r="52" pathLength="100"/></svg>
+                <div><div class="rc-val" data-count><?php echo number_format($standing['score'], 1); ?>%</div><div class="rc-cap">overall score</div></div>
+            </div>
+            <div class="rc-hbars">
+                <?php foreach ($components as $n => $c): ?>
+                <div class="rc-hbar rc-in" title="<?php echo $h($c['hint']); ?>"><div><span><?php echo $h($c['label']); ?> <small>weight <?php echo $dec($c['weight']); ?>%</small></span><b><?php echo $dec($c['score']); ?>%</b></div>
+                    <div class="rc-line"><i style="--v:<?php echo round(min(100, $c['score']) / 100, 4); ?>;--n:<?php echo $n; ?>"></i></div></div>
+                <?php endforeach; ?>
+            </div>
+        </div>
+        <?php $next('score'); ?>
+    </section>
+    <?php endif; ?>
+
+    <?php if ($has('people')): $open('people', 'rc-center'); ?>
+        <h2 class="rc-title rc-in"><?php echo $collaborated ? 'You built it together' : 'Your team'; ?></h2>
+        <p class="rc-lead rc-in"><?php echo $collaborated ? 'They logged work on the same projects as you this month.' : $h($me->team_name ?: 'The people on your team') . ''; ?></p>
+        <div class="rc-people">
+            <?php foreach ($people as $b): ?>
+            <div class="rc-person rc-flip">
+                <div class="rc-face"><span><?php echo $h($initials((string) $b->name)); ?></span><?php if ($b->photo): ?><img src="<?php echo $h($photo($b->photo)); ?>" alt="" onerror="this.remove()"><?php endif; ?></div>
+                <b><?php echo $h($b->name); ?></b><span><?php echo $h($b->job_title ?? ''); ?></span>
+                <?php if ($collaborated): ?><small><?php echo (int) $b->shared_projects . ' shared ' . $plural($b->shared_projects, 'project'); ?></small><?php endif; ?>
+            </div>
+            <?php endforeach; ?>
+        </div>
+        <?php $next('people'); ?>
+    </section>
+    <?php endif; ?>
+
+    <?php if ($has('finale')): $open('finale', 'rc-center'); ?>
+        <h2 class="rc-title rc-title--xl rc-in"><?php echo $period['is_running'] ? 'Keep going, ' : 'That was ' . $h($short_month) . ', '; ?><span class="rc-accent"><?php echo $h($firstName); ?></span></h2>
+        <?php if ($badges): ?>
+        <div class="rc-badges">
+            <?php foreach ($badges as [$icon, $name, $why]): ?>
+            <div class="rc-badge rc-pop"><i class="fa-solid <?php echo $h($icon); ?>" aria-hidden="true"></i><b><?php echo $h($name); ?></b><span><?php echo $h($why); ?></span></div>
+            <?php endforeach; ?>
+        </div>
+        <?php endif; ?>
+        <p class="rc-lead rc-in"><?php echo $dec($now['present_days']); ?> <?php echo $plural($now['present_days'], 'day'); ?> present, <?php echo $hm($now['worked_minutes']); ?> clocked, <?php echo $int($now['tasks_completed']); ?> <?php echo $plural($now['tasks_completed'], 'task'); ?> completed.</p>
+        <div class="rc-actions rc-in"><button type="button" class="rc-cta" data-rc-go="0">Replay</button><a class="rc-cta rc-cta--ghost" href="index.php?route=attendance/index">Done</a></div>
+    </section>
+    <?php endif; ?>
+    </div>
+    <div class="visually-hidden" aria-live="polite" id="rc-live"></div>
+</div>
+<script src="<?php echo URLROOT; ?>/assets/js/recap.js?v=2.0.0"></script>
