@@ -191,6 +191,9 @@ if (!function_exists('getInitialsBadge')) {
             <a href="<?php echo $tbQs('tasks/calendar', ['start_date' => '', 'end_date' => '', 'review_status' => '']); ?>" class="btn btn-outline-primary px-3 py-2 fw-semibold"><i class="fa-solid fa-calendar-days me-1"></i> Calendar</a>
         </div>
         <?php if (!empty($can_delete)): ?>
+            <a href="<?php echo $tbQs('tasks/index', ['draft' => !empty($filters['draft']) ? '' : '1']); ?>" class="btn <?php echo !empty($filters['draft']) ? 'btn-warning' : 'btn-outline-secondary'; ?> px-3 py-2 fw-semibold" style="border-radius: 10px;">
+                <i class="fa-solid fa-file-pen me-1"></i> <?php echo !empty($filters['draft']) ? 'Back to Active' : 'Drafts'; ?>
+            </a>
             <button type="button" class="btn btn-danger px-3 py-2 fw-semibold shadow-sm" id="btn-bulk-delete-tasks" style="display: none; border-radius: 10px;">
                 🗑️ Delete Selected (<span id="selected-tasks-count">0</span>)
             </button>

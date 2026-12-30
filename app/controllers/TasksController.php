@@ -18,6 +18,7 @@ class TasksController extends Controller {
             'review_status' => $_GET['review_status'] ?? '',
             'start_date' => $_GET['start_date'] ?? '',
             'end_date' => $_GET['end_date'] ?? '',
+            'draft' => !empty($_GET['draft']) && strtolower($_SESSION['user_role'] ?? '') === 'admin',
         ] + $this->deadlineFilters();
         if (Policy::isEmployee() && empty($_GET['assigned_to_user_id'])) {
             // Employee sees tasks assigned to them or their team via $visibleUserIds scoping
@@ -364,6 +365,55 @@ class TasksController extends Controller {
             }
         }
         $this->redirect('index.php?route=tasks/index');
+    }
+
+    public function respond() {
+        $this->requireAuth();
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $taskId = (int) ($_POST['task_id'] ?? 0);
+            $decision = strtolower(trim((string) ($_POST['decision'] ?? '')));
+            $uid = (int) $_SESSION['user_id'];
+            $task = $this->taskModel->getTaskById($taskId, [$uid]);
+            if ($task && $this->taskModel->respondToAssignment($taskId, $uid, $decision)) {
+                $this->audit("Marked task #{$taskId} assignment as {$decision}", 'task', $taskId);
+                if ($decision === 'declined' && !empty($task->created_by_user_id)) {
+                    $me = $_SESSION['user_name'] ?? 'Assignee';
+                    $this->notificationModel->addNotification(
+                        (int) $task->created_by_user_id,
+                        'Task Not Accepted',
+                        "{$me} declined task \"{$task->title}\". You can reassign it or move it to Draft.",
+                        'task',
+                        'index.php?route=tasks/index',
+                        'warning',
+                        'tasks'
+                    );
+                }
+                $_SESSION['task_success'] = $decision === 'accepted' ? 'Task accepted.' : 'Task marked as not accepted.';
+            } else {
+                $_SESSION['task_error'] = 'Could not update task acceptance.';
+            }
+        }
+        $this->redirect('index.php?route=tasks/index');
+    }
+
+    public function draft() {
+        $this->requireAuth();
+        if (strtolower($_SESSION['user_role'] ?? '') !== 'admin') {
+            $_SESSION['task_error'] = 'Access Denied: Only Admin users can move tasks to Draft.';
+            $this->redirect('index.php?route=tasks/index');
+            return;
+        }
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $taskId = (int) ($_POST['task_id'] ?? 0);
+            $isDraft = !empty($_POST['is_draft']);
+            if ($this->taskModel->setDraft($taskId, $isDraft)) {
+                $this->audit($isDraft ? "Moved task #{$taskId} to draft" : "Published draft task #{$taskId}", 'task', $taskId);
+                $_SESSION['task_success'] = $isDraft ? 'Task moved to Draft.' : 'Draft task published back to the board.';
+            } else {
+                $_SESSION['task_error'] = 'Only unaccepted pending tasks can be moved to Draft.';
+            }
+        }
+        $this->redirect('index.php?route=tasks/index' . (!empty($_POST['return_drafts']) ? '&draft=1' : ''));
     }
 
     public function deleteByEmployee() {

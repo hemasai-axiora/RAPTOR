@@ -44,6 +44,13 @@ $fillGradient = ($pct >= 100 || $task->status === 'completed') ? 'linear-gradien
             </span>
         </div>
         <div class="d-flex align-items-center gap-1">
+            <?php if (!empty($task->is_draft)): ?>
+                <span class="badge px-2 py-1 fw-bold bg-secondary text-white">DRAFT</span>
+            <?php elseif (($task->acceptance_status ?? 'pending') === 'declined'): ?>
+                <span class="badge px-2 py-1 fw-bold bg-danger-subtle text-danger">Not Accepted</span>
+            <?php elseif (($task->acceptance_status ?? 'pending') === 'accepted'): ?>
+                <span class="badge px-2 py-1 fw-bold bg-success-subtle text-success">Accepted</span>
+            <?php endif; ?>
             <?php if ($task->is_carry_forward): ?>
                 <span class="badge px-2 py-1 fw-bold" style="background: rgba(245, 158, 11, 0.2); color: #b45309; border: 1px solid rgba(245, 158, 11, 0.4);">⏩ CARRY FORWARD</span>
             <?php endif; ?>
@@ -153,6 +160,39 @@ $fillGradient = ($pct >= 100 || $task->status === 'completed') ? 'linear-gradien
                         🥊 Reject
                     </button>
                 </div>
+            </form>
+        <?php endif; ?>
+    <?php endif; ?>
+
+    <!-- Assignee Acceptance & Admin Draft Actions -->
+    <?php
+        $acc = $task->acceptance_status ?? 'pending';
+        $isMyTask = (int) $task->assigned_to_user_id === (int) ($_SESSION['user_id'] ?? 0);
+        $isAdminUser = strtolower($_SESSION['user_role'] ?? '') === 'admin';
+    ?>
+    <?php if ($isMyTask && $acc === 'pending' && empty($task->is_draft) && $task->status === 'pending'): ?>
+        <form action="index.php?route=tasks/respond" method="POST" class="d-flex gap-2 mt-1">
+            <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ''; ?>">
+            <input type="hidden" name="task_id" value="<?php echo (int) $task->task_id; ?>">
+            <button type="submit" name="decision" value="accepted" class="btn btn-outline-success btn-sm flex-grow-1 fw-semibold">Accept Task</button>
+            <button type="submit" name="decision" value="declined" class="btn btn-outline-danger btn-sm flex-grow-1 fw-semibold">Decline</button>
+        </form>
+    <?php endif; ?>
+    <?php if ($isAdminUser): ?>
+        <?php if (!empty($task->is_draft)): ?>
+            <form action="index.php?route=tasks/draft" method="POST" class="mt-1">
+                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ''; ?>">
+                <input type="hidden" name="task_id" value="<?php echo (int) $task->task_id; ?>">
+                <input type="hidden" name="is_draft" value="0">
+                <input type="hidden" name="return_drafts" value="1">
+                <button type="submit" class="btn btn-outline-primary btn-sm w-100 fw-semibold">Publish to Board</button>
+            </form>
+        <?php elseif ($task->status === 'pending' && $acc !== 'accepted'): ?>
+            <form action="index.php?route=tasks/draft" method="POST" class="mt-1">
+                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?? ''; ?>">
+                <input type="hidden" name="task_id" value="<?php echo (int) $task->task_id; ?>">
+                <input type="hidden" name="is_draft" value="1">
+                <button type="submit" class="btn btn-outline-secondary btn-sm w-100 fw-semibold">Move to Draft</button>
             </form>
         <?php endif; ?>
     <?php endif; ?>
