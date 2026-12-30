@@ -247,8 +247,9 @@ class RecruitmentRequisitionController extends Controller {
             $this->jsonError('Title, department, and job summary are required.', 422);
         }
 
-        $s = $this->db->prepare('INSERT INTO recruitment_job_descriptions (title, department, job_summary, responsibilities, required_skills, min_experience_years, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)');
-        $s->execute([$title, $dept, $summary, $resp, $skills, $exp]);
+        $uid = (int) ($_SESSION['user_id'] ?? 1);
+        $s = $this->db->prepare('INSERT INTO recruitment_job_descriptions (title, department, job_summary, responsibilities, required_skills, min_experience_years, is_active, created_by) VALUES (?, ?, ?, ?, ?, ?, 1, ?)');
+        $s->execute([$title, $dept, $summary, $resp, $skills, $exp, $uid]);
         $id = (int) $this->db->lastInsertId();
         $this->audit('CREATE', 'recruitment_job_description', $id, null, ['title' => $title, 'department' => $dept]);
 

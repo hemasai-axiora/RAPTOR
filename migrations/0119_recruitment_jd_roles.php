@@ -29,14 +29,15 @@ $roles = [
     ['Intern', 'Internship', 'Hands-on internship program supporting engineering, marketing, HR, or operations teams.', "- Assist team members with real-world project tasks\n- Learn industry tools, workflows, and best practices\n- Present weekly progress and learnings", 'Eagerness to Learn, Communication, Basic Domain Skills', 0.0],
 ];
 
+$adminId = (int) ($db->query("SELECT u.user_id FROM users u JOIN roles r ON u.role_id = r.role_id WHERE LOWER(r.role_name) = 'admin' ORDER BY u.user_id ASC LIMIT 1")->fetchColumn() ?: 1);
 $exists = $db->prepare('SELECT template_id FROM recruitment_job_descriptions WHERE LOWER(title) = LOWER(?) LIMIT 1');
-$insert = $db->prepare('INSERT INTO recruitment_job_descriptions (title, department, job_summary, responsibilities, required_skills, min_experience_years, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)');
+$insert = $db->prepare('INSERT INTO recruitment_job_descriptions (title, department, job_summary, responsibilities, required_skills, min_experience_years, is_active, created_by) VALUES (?, ?, ?, ?, ?, ?, 1, ?)');
 
 $added = 0;
 foreach ($roles as [$title, $dept, $summary, $resp, $skills, $exp]) {
     $exists->execute([$title]);
     if (!$exists->fetchColumn()) {
-        $insert->execute([$title, $dept, $summary, $resp, $skills, $exp]);
+        $insert->execute([$title, $dept, $summary, $resp, $skills, $exp, $adminId]);
         $added++;
     }
 }
