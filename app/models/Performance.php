@@ -154,6 +154,44 @@ class Performance extends Model {
         return $this->resultSet();
     }
 
+    /** Top N active performers for the current period (falls back to latest scored period). */
+    public function topPerformers(int $limit = 3, string $period = 'weekly'): array {
+        [$start, $end] = $this->periodRange($period);
+        $sql = 'SELECT ps.user_id, ps.overall_score, ps.rank_in_org, u.name,
+                       COALESCE(e.job_title, r.role_name) AS job_title,
+                       COALESCE(e.profile_photo, \'\') AS photo,
+                       t.name AS team_name
+                FROM performance_scores ps
+                JOIN users u ON ps.user_id = u.user_id
+                JOIN roles r ON u.role_id = r.role_id
+                LEFT JOIN employees e ON u.user_id = e.user_id
+                LEFT JOIN teams t ON e.team_id = t.team_id
+                WHERE u.status = \'active\' AND u.is_archived = 0
+                  AND ps.period = :period AND ps.start_date = :start AND ps.end_date = :end
+                  AND r.role_name IN (' . $this->roleList(self::SCORED_ROLES) . ')
+                ORDER BY ps.overall_score DESC, u.name ASC
+                LIMIT ' . max(1, (int) $limit);
+        $this->query($sql);
+        $this->bind(':period', $period);
+        $this->bind(':start', $start);
+        $this->bind(':end', $end);
+        $rows = $this->resultSet();
+        if (!empty($rows)) {
+            return $rows;
+        }
+        $this->query('SELECT start_date, end_date FROM performance_scores WHERE period = :period ORDER BY end_date DESC LIMIT 1');
+        $this->bind(':period', $period);
+        $latest = $this->single();
+        if (!$latest) {
+            return [];
+        }
+        $this->query($sql);
+        $this->bind(':period', $period);
+        $this->bind(':start', $latest->start_date);
+        $this->bind(':end', $latest->end_date);
+        return $this->resultSet();
+    }
+
     public function getLatestForUser(int $userId, string $period = 'weekly') {
         $this->query('SELECT ps.*, u.name AS user_name, t.name AS team_name, sp.name AS profile_name, sp.profile_key
                       FROM performance_scores ps
