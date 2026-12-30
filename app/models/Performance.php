@@ -157,7 +157,7 @@ class Performance extends Model {
     /** Top N active performers for the current period (falls back to latest scored period). */
     public function topPerformers(int $limit = 3, string $period = 'weekly'): array {
         [$start, $end] = $this->periodRange($period);
-        $sql = 'SELECT ps.user_id, ps.overall_score, ps.rank_in_org, u.name,
+        $sql = 'SELECT ps.user_id, ps.overall_score, u.name,
                        COALESCE(e.job_title, r.role_name) AS job_title,
                        COALESCE(e.profile_photo, \'\') AS photo,
                        t.name AS team_name
