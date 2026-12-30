@@ -17,7 +17,16 @@ class BackgroundVerificationService {
         'education'  => 'Educational Credentials & Degree Authenticity',
         'criminal'   => 'Criminal Background & Police Record Check',
         'address'    => 'Permanent Address Verification',
-        'reference'  => 'Professional Reference Check'
+        'reference'  => 'Professional Reference Check',
+        'identity'   => 'Identity Document Check'
+    ];
+
+    public const STATUSES = [
+        'initiated'   => 'Started',
+        'in_progress' => 'In progress',
+        'passed'      => 'Passed',
+        'flagged'     => 'Needs review',
+        'failed'      => 'Failed'
     ];
 
     public const DEFAULT_CHECKLIST_ITEMS = [
@@ -44,6 +53,16 @@ class BackgroundVerificationService {
 
         if (!$app) {
             throw new RuntimeException("Application #{$applicationId} not found.");
+        }
+
+        if (in_array($app['current_stage'], ['hired', 'rejected', 'withdrawn', 'offer_declined'], true)) {
+            throw new RuntimeException('This application is closed.');
+        }
+        // A check that is already running or done is not started twice.
+        $existing = array_column($this->getChecksByApplication($db, $applicationId), 'check_type');
+        $checkTypes = array_values(array_diff(array_unique($checkTypes), $existing));
+        if (!array_intersect($checkTypes, array_keys(self::CHECK_TYPES))) {
+            throw new InvalidArgumentException('Choose at least one background check that has not been started yet.');
         }
 
         $db->beginTransaction();
@@ -74,7 +93,7 @@ class BackgroundVerificationService {
 
             // Transition stage to 'bgv'
             $stageService = new ApplicationStageService();
-            if ($app['current_stage'] !== 'bgv') {
+            if (!in_array($app['current_stage'], ['bgv', 'pre_joining'], true)) {
                 $stageService->transitionStage(
                     $db,
                     $applicationId,
@@ -116,16 +135,22 @@ class BackgroundVerificationService {
             throw new InvalidArgumentException("Invalid BGV status: '{$status}'.");
         }
 
+        if (in_array($status, ['failed', 'flagged'], true) && trim((string) $findings) === '') {
+            throw new InvalidArgumentException('Please describe what was found.');
+        }
+
+        // Only a finished check has someone who verified it, and when.
+        $finished = in_array($status, ['passed', 'failed', 'flagged'], true);
         $stmt = $db->prepare("
             UPDATE recruitment_background_checks 
             SET status = :status, findings_summary = :findings,
-                verified_by_user_id = :uid, verified_at = CURRENT_TIMESTAMP
+                verified_by_user_id = :uid, verified_at = " . ($finished ? 'CURRENT_TIMESTAMP' : 'NULL') . "
             WHERE bgv_id = :id
         ");
         $stmt->execute([
             ':status'   => $status,
             ':findings' => $findings,
-            ':uid'      => $verifiedByUserId,
+            ':uid'      => $finished ? $verifiedByUserId : null,
             ':id'       => $bgvId
         ]);
 
@@ -222,6 +247,42 @@ class BackgroundVerificationService {
             ':uid' => $verifiedByUserId,
             ':id'  => $itemId
         ]);
+    }
+
+    /**
+     * Untick a checklist item that was ticked by mistake.
+     */
+    public function reopenChecklistItem(PDO $db, int $itemId): bool {
+        return $db->prepare('UPDATE recruitment_pre_joining_checklist
+                             SET is_completed = 0, verified_document_id = NULL, verified_by_user_id = NULL, verified_at = NULL
+                             WHERE item_id = :id')->execute([':id' => $itemId]);
+    }
+
+    /**
+     * What still stands between this person and joining. Empty = ready.
+     */
+    public function openPoints(PDO $db, int $applicationId): array {
+        $points = [];
+        $checks = $this->getChecksByApplication($db, $applicationId);
+        if (!$checks) {
+            $points[] = 'Background verification has not been started.';
+        }
+        foreach ($checks as $check) {
+            if (!in_array($check['status'], ['passed', 'clear'], true)) {
+                $label = self::CHECK_TYPES[$check['check_type']] ?? $check['check_type'];
+                $points[] = $label . ': ' . strtolower(self::STATUSES[$check['status']] ?? str_replace('_', ' ', $check['status'])) . '.';
+            }
+        }
+        foreach ($this->getChecklistByApplication($db, $applicationId) as $item) {
+            if ((int) $item['is_mandatory'] === 1 && (int) $item['is_completed'] === 0) {
+                $points[] = $item['item_name'] . ': not received.';
+            }
+        }
+        return $points;
+    }
+
+    public function hasFailedCheck(PDO $db, int $applicationId): bool {
+        return in_array('failed', array_column($this->getChecksByApplication($db, $applicationId), 'status'), true);
     }
 
     /**

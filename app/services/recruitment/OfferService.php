@@ -10,6 +10,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/OfferApprovalService.php';
 require_once __DIR__ . '/ApplicationStageService.php';
+require_once __DIR__ . '/RecruitmentScope.php';
 
 class OfferService {
 
@@ -41,6 +42,131 @@ class OfferService {
         }
 
         return sprintf('%s%05d', $prefix, $seq);
+    }
+
+    /** An application can only have one of these at a time. */
+    public const OPEN_STATUSES = ['draft', 'pending_approval', 'changes_requested', 'approved', 'released', 'viewed', 'accepted'];
+
+    /**
+     * Check the terms of an offer. Throws with a message for the person filling the form.
+     */
+    private function validateTerms(array $t): void {
+        foreach (['job_title' => 'Job title', 'department' => 'Department', 'work_location' => 'Work location'] as $field => $label) {
+            if ($t[$field] === '') {
+                throw new InvalidArgumentException("{$label} is required.");
+            }
+        }
+        if ($t['annual_ctc'] <= 0 || $t['fixed_salary'] <= 0) {
+            throw new InvalidArgumentException("Annual CTC and Fixed Base Salary must be greater than zero.");
+        }
+        if ($t['variable_pay'] < 0 || $t['joining_bonus'] < 0) {
+            throw new InvalidArgumentException('Variable pay and joining bonus cannot be negative.');
+        }
+        if ($t['fixed_salary'] + $t['variable_pay'] > $t['annual_ctc']) {
+            throw new InvalidArgumentException('Fixed salary plus variable pay is more than the annual CTC.');
+        }
+        if (!in_array($t['employment_type'], ['full_time', 'part_time', 'contract', 'internship'], true)) {
+            throw new InvalidArgumentException('Please choose a valid employment type.');
+        }
+        foreach (['proposed_joining_date' => 'joining date', 'offer_expiry_date' => 'offer expiry date'] as $field => $label) {
+            $date = DateTime::createFromFormat('Y-m-d', $t[$field]);
+            if (!$date || $date->format('Y-m-d') !== $t[$field]) {
+                throw new InvalidArgumentException("Please enter a valid {$label}.");
+            }
+        }
+        if ($t['offer_expiry_date'] < date('Y-m-d')) {
+            throw new InvalidArgumentException('The offer expiry date has already passed.');
+        }
+        if ($t['proposed_joining_date'] < date('Y-m-d')) {
+            throw new InvalidArgumentException('The joining date has already passed.');
+        }
+        if ($t['probation_period_months'] < 0 || $t['probation_period_months'] > 24 || $t['notice_period_days'] < 0 || $t['notice_period_days'] > 365) {
+            throw new InvalidArgumentException('Probation can be up to 24 months and notice up to 365 days.');
+        }
+    }
+
+    /**
+     * Correct an offer that was sent back for changes, and send it through approval again from the first step.
+     */
+    public function reviseOffer(PDO $db, int $offerId, array $data, int $actorUserId): array {
+        $stmt = $db->prepare('SELECT o.*, r.max_salary, r.budget_allocated FROM recruitment_offers o
+                              JOIN recruitment_applications a ON a.application_id = o.application_id
+                              JOIN recruitment_jobs j ON j.job_id = a.job_id
+                              JOIN recruitment_requisitions r ON r.requisition_id = j.requisition_id
+                              WHERE o.offer_id = :id');
+        $stmt->execute([':id' => $offerId]);
+        $offer = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$offer) {
+            throw new RuntimeException('Offer not found.');
+        }
+        if ($offer['status'] !== 'changes_requested') {
+            throw new RuntimeException('Only an offer that was sent back for changes can be edited.');
+        }
+        $terms = [
+            'job_title'               => trim((string) ($data['job_title'] ?? $offer['job_title'])),
+            'department'              => trim((string) ($data['department'] ?? $offer['department'])),
+            'work_location'           => trim((string) ($data['work_location'] ?? $offer['work_location'])),
+            'employment_type'         => (string) ($data['employment_type'] ?? $offer['employment_type']),
+            'annual_ctc'              => (float) ($data['annual_ctc'] ?? $offer['annual_ctc']),
+            'fixed_salary'            => (float) ($data['fixed_salary'] ?? $offer['fixed_salary']),
+            'variable_pay'            => (float) ($data['variable_pay'] ?? $offer['variable_pay']),
+            'joining_bonus'           => (float) ($data['joining_bonus'] ?? $offer['joining_bonus']),
+            'proposed_joining_date'   => trim((string) ($data['proposed_joining_date'] ?? $offer['proposed_joining_date'])),
+            'offer_expiry_date'       => trim((string) ($data['offer_expiry_date'] ?? $offer['offer_expiry_date'])),
+            'probation_period_months' => (int) ($data['probation_period_months'] ?? $offer['probation_period_months']),
+            'notice_period_days'      => (int) ($data['notice_period_days'] ?? $offer['notice_period_days']),
+        ];
+        $this->validateTerms($terms);
+        $terms['reporting_manager_id'] = !empty($data['reporting_manager_id']) ? (int) $data['reporting_manager_id'] : null;
+
+        $db->beginTransaction();
+        try {
+            $set = implode(', ', array_map(static fn($f) => "{$f} = :{$f}", array_keys($terms)));
+            $params = [':id' => $offerId];
+            foreach ($terms as $field => $value) {
+                $params[":{$field}"] = $value;
+            }
+            $db->prepare("UPDATE recruitment_offers SET {$set}, version_number = version_number + 1, status = 'pending_approval',
+                          decision_reason = NULL, updated_at = CURRENT_TIMESTAMP WHERE offer_id = :id")->execute($params);
+            $db->prepare('DELETE FROM recruitment_offer_approvals WHERE offer_id = :id')->execute([':id' => $offerId]);
+            $chain = $this->approvalService->initializeApprovalChain($db, $offerId, $terms['annual_ctc'],
+                $offer['max_salary'] !== null ? (float) $offer['max_salary'] : null,
+                $offer['budget_allocated'] !== null ? (float) $offer['budget_allocated'] : null);
+            $db->commit();
+        } catch (Throwable $e) {
+            $db->rollBack();
+            throw $e;
+        }
+        return ['success' => true, 'offer_id' => $offerId, 'status' => 'pending_approval', 'steps_count' => $chain['steps_count']];
+    }
+
+    /**
+     * Take back an offer that has not been accepted or declined. The candidate returns to the final interview stage.
+     */
+    public function withdrawOffer(PDO $db, int $offerId, string $reason, int $actorUserId): void {
+        if (trim($reason) === '') {
+            throw new InvalidArgumentException('Please say why the offer is being withdrawn.');
+        }
+        $stmt = $db->prepare('SELECT o.status, o.offer_code, o.application_id, a.current_stage FROM recruitment_offers o
+                              JOIN recruitment_applications a ON a.application_id = o.application_id WHERE o.offer_id = :id');
+        $stmt->execute([':id' => $offerId]);
+        $offer = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$offer || !in_array($offer['status'], ['draft', 'pending_approval', 'changes_requested', 'approved', 'released', 'viewed', 'expired'], true)) {
+            throw new RuntimeException('This offer can no longer be withdrawn.');
+        }
+        $db->beginTransaction();
+        try {
+            $db->prepare("UPDATE recruitment_offers SET status = 'withdrawn', decision_reason = :reason, updated_at = CURRENT_TIMESTAMP WHERE offer_id = :id")
+               ->execute([':reason' => $reason, ':id' => $offerId]);
+            if (in_array($offer['current_stage'], ['offer_preparation', 'offer_approved', 'offer_released'], true)) {
+                (new ApplicationStageService())->transitionStage($db, (int) $offer['application_id'], 'final_interview', $actorUserId,
+                    'OFFER_WITHDRAWN', "Offer {$offer['offer_code']} withdrawn: {$reason}");
+            }
+            $db->commit();
+        } catch (Throwable $e) {
+            $db->rollBack();
+            throw $e;
+        }
     }
 
     /**
@@ -79,10 +205,6 @@ class OfferService {
         $variablePay = (float)($data['variable_pay'] ?? 0.0);
         $bonus       = (float)($data['joining_bonus'] ?? 0.0);
 
-        if ($annualCtc <= 0 || $fixedSalary <= 0) {
-            throw new InvalidArgumentException("Annual CTC and Fixed Base Salary must be greater than zero.");
-        }
-
         $joiningDate = trim((string)($data['proposed_joining_date'] ?? ''));
         $expiryDate  = trim((string)($data['offer_expiry_date'] ?? ''));
 
@@ -92,6 +214,22 @@ class OfferService {
 
         $probationMonths = (int)($data['probation_period_months'] ?? 3);
         $noticeDays      = (int)($data['notice_period_days'] ?? 30);
+        $this->validateTerms([
+            'job_title' => $jobTitle, 'department' => $department, 'work_location' => $location,
+            'employment_type' => (string)($data['employment_type'] ?? 'full_time'),
+            'annual_ctc' => $annualCtc, 'fixed_salary' => $fixedSalary, 'variable_pay' => $variablePay, 'joining_bonus' => $bonus,
+            'proposed_joining_date' => $joiningDate, 'offer_expiry_date' => $expiryDate,
+            'probation_period_months' => $probationMonths, 'notice_period_days' => $noticeDays
+        ]);
+        if (in_array($app['current_stage'], ['hired', 'rejected', 'withdrawn'], true)) {
+            throw new InvalidArgumentException('This application is closed. Reopen it on the pipeline board before making an offer.');
+        }
+        $marks = implode(',', array_fill(0, count(self::OPEN_STATUSES), '?'));
+        $stmtOpen = $db->prepare("SELECT offer_code FROM recruitment_offers WHERE application_id = ? AND status IN ({$marks}) LIMIT 1");
+        $stmtOpen->execute(array_merge([$applicationId], self::OPEN_STATUSES));
+        if ($openCode = $stmtOpen->fetchColumn()) {
+            throw new InvalidArgumentException("This candidate already has an open offer ({$openCode}).");
+        }
         $offerCode       = $this->generateOfferCode($db);
 
         $db->beginTransaction();
@@ -149,7 +287,7 @@ class OfferService {
                 'offer_preparation',
                 $creatorUserId,
                 'OFFER_GENERATED',
-                "Generated offer #{$offerCode} with CTC ₹ " . number_format($annualCtc, 2)
+                "Generated offer #{$offerCode}."
             );
 
             $db->commit();
@@ -180,11 +318,14 @@ class OfferService {
         if ($offer['status'] !== 'approved') {
             throw new InvalidArgumentException("Offer #{$offerId} cannot be released until all approvals are completed (Current status: '{$offer['status']}').");
         }
+        if ($offer['offer_expiry_date'] < date('Y-m-d')) {
+            throw new InvalidArgumentException('The offer expiry date has passed. Withdraw this offer and create a new one.');
+        }
 
         $db->beginTransaction();
         try {
             // Update offer status
-            $db->exec("UPDATE recruitment_offers SET status = 'released', updated_at = CURRENT_TIMESTAMP WHERE offer_id = " . (int)$offerId);
+            $db->prepare("UPDATE recruitment_offers SET status = 'released', updated_at = CURRENT_TIMESTAMP WHERE offer_id = :id")->execute([':id' => $offerId]);
 
             // Transition application stage to 'offer_released'
             $stageService = new ApplicationStageService();
@@ -250,13 +391,17 @@ class OfferService {
         if ($offer['status'] !== 'released') {
             throw new InvalidArgumentException("Offer #{$offerId} must be in 'released' status to record candidate response (Current: '{$offer['status']}').");
         }
+        if ($decision === 'accepted' && $offer['offer_expiry_date'] < date('Y-m-d')) {
+            throw new InvalidArgumentException('This offer expired on ' . date('d M Y', strtotime($offer['offer_expiry_date'])) . ' and can no longer be accepted.');
+        }
 
         $db->beginTransaction();
         try {
             $stageService = new ApplicationStageService();
 
             if ($decision === 'accepted') {
-                $db->exec("UPDATE recruitment_offers SET status = 'accepted', accepted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE offer_id = " . (int)$offerId);
+                $db->prepare("UPDATE recruitment_offers SET status = 'accepted', accepted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE offer_id = :id")
+                   ->execute([':id' => $offerId]);
 
                 $stageService->transitionStage(
                     $db,
@@ -354,9 +499,10 @@ class OfferService {
     public function listOffers(
         PDO $db,
         array $filters = [],
-        string $requestingRole = 'employee'
+        string $requestingRole = 'employee',
+        ?array $scopeUserIds = null
     ): array {
-        $conditions = ["1=1"];
+        $conditions = [RecruitmentScope::requisition($scopeUserIds)];
         $params = [];
 
         if (!empty($filters['status'])) {
@@ -374,11 +520,13 @@ class OfferService {
         $stmt = $db->prepare("
             SELECT o.*, 
                    c.first_name, c.last_name, c.candidate_code,
-                   j.title AS job_title
+                   (SELECT ap.approver_role FROM recruitment_offer_approvals ap
+                    WHERE ap.offer_id = o.offer_id AND ap.status = 'pending' ORDER BY ap.step_number LIMIT 1) AS waiting_for
             FROM recruitment_offers o
             JOIN recruitment_applications a ON o.application_id = a.application_id
             JOIN recruitment_candidates c ON a.candidate_id = c.candidate_id
             JOIN recruitment_jobs j ON a.job_id = j.job_id
+            JOIN recruitment_requisitions r ON r.requisition_id = j.requisition_id
             WHERE {$whereSql}
             ORDER BY o.offer_id DESC
         ");
@@ -403,6 +551,13 @@ class OfferService {
      * Generate HTML printable offer letter document.
      */
     public function generateOfferLetterHtml(array $offer, array $candidate, string $companyName = 'Raptor CRM Enterprise'): string {
+        $esc = static fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
+        foreach (['offer_code', 'job_title', 'department', 'work_location', 'proposed_joining_date', 'offer_expiry_date'] as $field) {
+            $offer[$field] = $esc($offer[$field] ?? '');
+        }
+        $candidate['first_name'] = $esc($candidate['first_name'] ?? '');
+        $candidate['last_name'] = $esc($candidate['last_name'] ?? '');
+        $companyName = $esc($companyName);
         $ctcStr = !empty($offer['is_salary_masked']) ? '[RESTRICTED CONFIDENTIAL]' : '₹ ' . number_format((float)($offer['annual_ctc'] ?? 0), 2);
         $fixedStr = !empty($offer['is_salary_masked']) ? '[RESTRICTED]' : '₹ ' . number_format((float)($offer['fixed_salary'] ?? 0), 2);
 

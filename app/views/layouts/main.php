@@ -28,6 +28,9 @@
     <!-- Raptor v2.2 Design Tokens & Glass Surfaces -->
     <link href="<?php echo URLROOT; ?>/assets/css/raptor-tokens.css?v=2.2.0" rel="stylesheet">
     <link href="<?php echo URLROOT; ?>/assets/css/raptor-glass.css?v=2.2.0" rel="stylesheet">
+    <?php if (isset($active_tab) && strpos((string) $active_tab, 'recruitment') === 0): ?>
+    <link href="<?php echo URLROOT; ?>/assets/css/recruitment.css?v=1.0.0" rel="stylesheet">
+    <?php endif; ?>
     <!-- Inter Font -->
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <!-- Bootstrap 5 CSS -->
@@ -1667,42 +1670,56 @@
                         <i class="fa-solid fa-chevron-right section-arrow"></i>
                     </div>
                     <ul class="menu-section-items">
+                        <?php if (PermissionService::can('recruitment', 'dashboard.view')): ?>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'recruitment_dashboard') ? 'active' : ''; ?>">
                             <a href="index.php?route=recruitment/dashboard">
                                 <i class="fa-solid fa-gauge-high"></i><span>Recruitment Hub</span>
                             </a>
                         </li>
+                        <?php endif; ?>
+                        <?php if (PermissionService::can('recruitment', 'requisition.view')): ?>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'recruitment_requisitions') ? 'active' : ''; ?>">
                             <a href="index.php?route=recruitment/requisitions">
                                 <i class="fa-solid fa-clipboard-list"></i><span>Job Requisitions</span>
                             </a>
                         </li>
+                        <?php endif; ?>
+                        <?php if (PermissionService::can('recruitment', 'candidate.view')): ?>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'recruitment_candidates') ? 'active' : ''; ?>">
                             <a href="index.php?route=recruitment/candidates">
                                 <i class="fa-solid fa-user-tie"></i><span>Candidate Database</span>
                             </a>
                         </li>
+                        <?php endif; ?>
+                        <?php if (PermissionService::can('recruitment', 'application.view')): ?>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'recruitment_applications') ? 'active' : ''; ?>">
                             <a href="index.php?route=recruitment/applications">
                                 <i class="fa-solid fa-network-wired"></i><span>Pipeline Kanban</span>
                             </a>
                         </li>
+                        <?php endif; ?>
+                        <?php if (PermissionService::can('recruitment', 'application.view')): ?>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'recruitment_interviews') ? 'active' : ''; ?>">
                             <a href="index.php?route=recruitment/interviews">
                                 <i class="fa-solid fa-calendar-days"></i><span>Interview Calendar</span>
                             </a>
                         </li>
-                        <?php if (in_array($role, ['admin', 'ceo', 'hr'], true)): ?>
+                        <?php endif; ?>
+                        <?php if (PermissionService::can('recruitment', 'application.view') || PermissionService::can('recruitment', 'offer.approve')): ?>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'recruitment_offers') ? 'active' : ''; ?>">
                             <a href="index.php?route=recruitment/offers">
                                 <i class="fa-solid fa-file-signature"></i><span>Offers & Approvals</span>
                             </a>
                         </li>
+                        <?php endif; ?>
+                        <?php if (PermissionService::can('recruitment', 'onboarding.manage')): ?>
                         <li class="menu-item <?php echo (isset($active_tab) && $active_tab === 'recruitment_onboarding') ? 'active' : ''; ?>">
                             <a href="index.php?route=recruitment/onboarding">
                                 <i class="fa-solid fa-id-card-clip"></i><span>Pre-Joining & BGV</span>
                             </a>
                         </li>
+                        <?php endif; ?>
+                        <?php if (PermissionService::can('recruitment', 'reports.view')): ?>
                         <li class="menu-item <?php echo ((isset($active_tab) && in_array($active_tab, ['recruitment_reports', 'recruitment_analytics'], true)) || (isset($_GET['route']) && (strpos($_GET['route'], 'recruitment/reports') === 0 || strpos($_GET['route'], 'recruitment_analytics') === 0))) ? 'active' : ''; ?>">
                             <a href="index.php?route=recruitment/reports">
                                 <i class="fa-solid fa-chart-column"></i><span>Recruitment Analytics</span>

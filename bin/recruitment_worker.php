@@ -2,10 +2,12 @@
 /**
  * Raptor CRM — Recruitment Background Queue Worker (Sprint 9 / CLI)
  * -------------------------------------------------------------------------
- * Processes transactional recruitment communications (Email/WhatsApp),
- * AI candidate matching, and resume parsing asynchronously.
+ * Sends the queued emails to candidates (corporate mail server) and runs AI candidate matching, and resume parsing asynchronously.
  * Strictly implements ADR-0008: Concurrency control via SKIP LOCKED,
  * exponential retry backoff, and Dead-Letter Queue (DLQ) transitions.
+ *
+ * bin/scheduler.php runs it every minute. Emails queued more than three days ago are not sent any more,
+ * so a queue that stood still never surprises candidates with old news.
  *
  * Usage:
  *   php bin/recruitment_worker.php --once
@@ -20,6 +22,8 @@ if (file_exists(__DIR__ . '/../vendor/autoload.php')) {
 }
 require_once __DIR__ . '/../app/core/Database.php';
 require_once __DIR__ . '/../app/services/recruitment/RecruitmentAiService.php';
+require_once __DIR__ . '/../app/services/recruitment/CandidateMailer.php';
+require_once __DIR__ . '/../app/services/EmailService.php';
 
 class RecruitmentQueueWorker {
 
@@ -31,13 +35,20 @@ class RecruitmentQueueWorker {
     private string $workerId;
     private int $batchSize;
     private int $maxAttempts;
+    private ?CandidateMailer $mailer;
 
-    public function __construct(?PDO $db = null, int $batchSize = self::DEFAULT_BATCH_SIZE, int $maxAttempts = self::DEFAULT_MAX_ATTEMPTS) {
+    /** Emails waiting longer than this are left out. */
+    public const EMAIL_MAX_AGE_DAYS = 3;
+    /** A job still 'processing' after this long belongs to a worker that died. */
+    private const STUCK_MINUTES = 15;
+
+    public function __construct(?PDO $db = null, int $batchSize = self::DEFAULT_BATCH_SIZE, int $maxAttempts = self::DEFAULT_MAX_ATTEMPTS, ?CandidateMailer $mailer = null) {
         $this->db = $db ?? Database::getInstance()->getConnection();
         $this->aiService = new RecruitmentAiService();
         $this->workerId = gethostname() . ':' . getmypid();
         $this->batchSize = max(1, $batchSize);
         $this->maxAttempts = max(1, $maxAttempts);
+        $this->mailer = $mailer;
     }
 
     /**
@@ -47,6 +58,12 @@ class RecruitmentQueueWorker {
     public function processBatch(): int {
         $driver = $this->db->getAttribute(PDO::ATTR_DRIVER_NAME);
         $nowExpr = ($driver === 'sqlite') ? "datetime('now')" : "NOW()";
+
+        $ago = fn(string $amount, string $unit) => $driver === 'sqlite' ? "datetime('now', '-{$amount} {$unit}')" : "DATE_SUB(NOW(), INTERVAL {$amount} {$unit})";
+        $this->db->exec("UPDATE recruitment_queue SET status = CASE WHEN attempts + 1 >= {$this->maxAttempts} THEN 'dlq' ELSE 'pending' END, attempts = attempts + 1,
+                                last_error = 'The worker stopped while handling this job.', locked_at = NULL, locked_by = NULL
+                         WHERE status = 'processing' AND locked_at < " . $ago((string) self::STUCK_MINUTES, 'MINUTE'));
+        $staleSql = 'created_at < ' . $ago((string) self::EMAIL_MAX_AGE_DAYS, 'DAY');
 
         $ownsTx = false;
         if (!$this->db->inTransaction()) {
@@ -58,7 +75,7 @@ class RecruitmentQueueWorker {
             // Reserve pending jobs with SKIP LOCKED concurrency where supported
             $skipLocked = ($driver === 'mysql') ? "FOR UPDATE SKIP LOCKED" : "";
             $sql = "
-                SELECT queue_id, job_type, payload_json, attempts 
+                SELECT queue_id, job_type, payload_json, attempts, {$staleSql} AS is_stale
                 FROM recruitment_queue
                 WHERE status = 'pending' AND scheduled_at <= {$nowExpr}
                 ORDER BY queue_id ASC
@@ -120,25 +137,10 @@ class RecruitmentQueueWorker {
         $nowExpr = ($driver === 'sqlite') ? "datetime('now')" : "NOW()";
 
         try {
-            switch ($jobType) {
-                case 'application_acknowledgement':
-                    $this->handleApplicationAcknowledgement($payload);
-                    break;
-
-                case 'interview_scheduled':
-                    $this->handleInterviewScheduled($payload);
-                    break;
-
-                case 'assessment_invitation':
-                    $this->handleAssessmentInvitation($payload);
-                    break;
-
-                case 'offer_released':
-                    $this->handleOfferReleased($payload);
-                    break;
-
-                case 'employee_welcome':
-                    $this->handleEmployeeWelcome($payload);
+            $note = null;
+            switch (isset(CandidateMailer::MESSAGES[$jobType]) ? 'email' : $jobType) {
+                case 'email':
+                    $note = $this->sendEmail($jobType, $payload, !empty($job['is_stale']));
                     break;
 
                 case 'ai_resume_parse':
@@ -150,19 +152,19 @@ class RecruitmentQueueWorker {
                     break;
 
                 default:
-                    // Generic notification or pass-through
-                    break;
+                    $note = 'Nothing handles this job type.';
             }
 
             // Mark job as completed
             $stmtSuccess = $this->db->prepare("
                 UPDATE recruitment_queue
-                SET status = 'completed', attempts = :att, last_error = NULL,
+                SET status = 'completed', attempts = :att, last_error = :note,
                     locked_at = NULL, locked_by = NULL
                 WHERE queue_id = :id
             ");
             $stmtSuccess->execute([
                 ':att' => $attempts,
+                ':note' => $note,
                 ':id'  => $queueId
             ]);
 
@@ -227,41 +229,16 @@ class RecruitmentQueueWorker {
     // INDIVIDUAL JOB DISPATCH HANDLERS
     // =========================================================================
 
-    private function handleApplicationAcknowledgement(array $payload): void {
-        // Dispatches candidate application acknowledgement
-        $email = $payload['candidate_email'] ?? $payload['email'] ?? null;
-        if (empty($email)) {
-            throw new InvalidArgumentException("Missing recipient candidate email.");
+    /** Why the email was left out, or null when it was sent. */
+    private function sendEmail(string $jobType, array $payload, bool $isStale): ?string {
+        if ($isStale) {
+            return 'Not sent: it waited more than ' . self::EMAIL_MAX_AGE_DAYS . ' days in the queue.';
         }
-        // Simulation / EmailService integration
-    }
-
-    private function handleInterviewScheduled(array $payload): void {
-        $interviewId = (int)($payload['interview_id'] ?? 0);
-        if ($interviewId <= 0) {
-            throw new InvalidArgumentException("Invalid interview_id in payload.");
+        if (!$this->mailer) {
+            throw new RuntimeException('No mail sender was given to this worker.');
         }
-    }
-
-    private function handleAssessmentInvitation(array $payload): void {
-        $assignmentId = (int)($payload['assignment_id'] ?? 0);
-        if ($assignmentId <= 0) {
-            throw new InvalidArgumentException("Invalid assignment_id in payload.");
-        }
-    }
-
-    private function handleOfferReleased(array $payload): void {
-        $offerId = (int)($payload['offer_id'] ?? 0);
-        if ($offerId <= 0) {
-            throw new InvalidArgumentException("Invalid offer_id in payload.");
-        }
-    }
-
-    private function handleEmployeeWelcome(array $payload): void {
-        $employeeId = (int)($payload['employee_id'] ?? 0);
-        if ($employeeId <= 0) {
-            throw new InvalidArgumentException("Invalid employee_id in payload.");
-        }
+        $reason = $this->mailer->deliver($jobType, $payload);
+        return $reason === null ? null : "Not sent: {$reason}";
     }
 
     private function handleAiResumeParse(array $payload): void {
@@ -324,7 +301,9 @@ if (php_sapi_name() === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') ===
     $batchSize = isset($options['batch']) ? max(1, (int)$options['batch']) : RecruitmentQueueWorker::DEFAULT_BATCH_SIZE;
     $sleepSeconds = isset($options['sleep']) ? max(1, (int)$options['sleep']) : 2;
 
-    $worker = new RecruitmentQueueWorker(null, $batchSize);
+    $db = Database::getInstance()->getConnection();
+    $mailer = new CandidateMailer($db, [EmailService::class, 'send'], EmailService::getConfig());
+    $worker = new RecruitmentQueueWorker($db, $batchSize, RecruitmentQueueWorker::DEFAULT_MAX_ATTEMPTS, $mailer);
 
     if ($isDaemon) {
         echo "[INFO] Starting Recruitment Queue Worker daemon (PID: " . getmypid() . ")..." . PHP_EOL;

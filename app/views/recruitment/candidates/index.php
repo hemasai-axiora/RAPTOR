@@ -4,7 +4,7 @@
  * -------------------------------------------------------------------------
  */
 ?>
-<div class="container-fluid py-4">
+<div class="ats container-fluid py-4">
     <!-- Header Breadcrumb & Actions -->
     <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
         <div>
@@ -19,11 +19,13 @@
         </div>
         <div class="d-flex gap-2">
             <a href="index.php?route=recruitment_application/index" class="btn btn-outline-primary">
-                <i class="bi bi-kanban me-1"></i> ATS Kanban Pipeline
+                <i class="fa-solid fa-table-columns me-1"></i> ATS Kanban Pipeline
             </a>
+            <?php if (PermissionService::can('recruitment', 'candidate.create')): ?>
             <a href="index.php?route=recruitment_candidate/create" class="btn btn-primary">
-                <i class="bi bi-person-plus-fill me-1"></i> Add Candidate
+                <i class="fa-solid fa-user-plus me-1"></i> Add Candidate
             </a>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -36,7 +38,7 @@
                 <div class="col-md-4">
                     <label class="form-label small fw-semibold">Search Candidates</label>
                     <div class="input-group">
-                        <span class="input-group-text bg-transparent border-end-0"><i class="bi bi-search text-muted"></i></span>
+                        <span class="input-group-text bg-transparent border-end-0"><i class="fa-solid fa-magnifying-glass text-muted"></i></span>
                         <input type="text" name="search" class="form-control border-start-0" 
                                placeholder="Search by name, email, phone, or skill..." 
                                value="<?= htmlspecialchars($filters['search'] ?? '') ?>">
@@ -52,6 +54,7 @@
                         <option value="referral" <?= ($filters['source'] ?? '') === 'referral' ? 'selected' : '' ?>>Referral</option>
                         <option value="direct" <?= ($filters['source'] ?? '') === 'direct' ? 'selected' : '' ?>>Direct Intake</option>
                         <option value="agency" <?= ($filters['source'] ?? '') === 'agency' ? 'selected' : '' ?>>Agency</option>
+                        <option value="other" <?= ($filters['source'] ?? '') === 'other' ? 'selected' : '' ?>>Other</option>
                     </select>
                 </div>
 
@@ -71,7 +74,7 @@
                 </div>
 
                 <div class="col-md-2 d-flex gap-2">
-                    <button type="submit" class="btn btn-dark w-100"><i class="bi bi-funnel me-1"></i> Filter</button>
+                    <button type="submit" class="btn btn-primary w-100"><i class="fa-solid fa-filter me-1"></i> Filter</button>
                     <a href="index.php?route=recruitment_candidate/index" class="btn btn-outline-secondary">Reset</a>
                 </div>
             </form>
@@ -100,7 +103,7 @@
                     <?php if (empty($candidates)): ?>
                         <tr>
                             <td colspan="7" class="text-center py-5 text-muted">
-                                <i class="bi bi-people display-6 d-block mb-2"></i>
+                                <i class="fa-solid fa-users display-6 d-block mb-2"></i>
                                 No candidate profiles found matching current filters.
                             </td>
                         </tr>
@@ -125,7 +128,7 @@
                                 </td>
                                 <td>
                                     <div class="fw-semibold"><?= htmlspecialchars($c['current_designation'] ?: 'Applicant') ?></div>
-                                    <div class="small text-muted"><?= htmlspecialchars($c['current_company'] ?: 'Self-Employed / Independent') ?></div>
+                                    <div class="small text-muted"><?= htmlspecialchars($c['current_company'] ?: 'Company not given') ?></div>
                                 </td>
                                 <td>
                                     <span class="badge bg-light text-dark border"><?= (float)$c['total_experience_years'] ?> Yrs</span>
@@ -148,12 +151,13 @@
                                 </td>
                                 <td>
                                     <span class="badge bg-primary-subtle text-primary border border-primary-subtle">
-                                        <?= (int)$c['applications_count'] ?> active
+                                        <?= (int)$c['active_applications_count'] ?> active</span>
+                                    <span class="small text-muted">of <?= (int)$c['applications_count'] ?>
                                     </span>
                                 </td>
                                 <td class="text-end pe-4">
                                     <a href="index.php?route=recruitment_candidate/show/<?= $c['candidate_id'] ?>" class="btn btn-sm btn-outline-primary me-1" title="View Candidate 360">
-                                        <i class="bi bi-eye me-1"></i> Profile
+                                        <i class="fa-solid fa-eye me-1"></i> Profile
                                     </a>
                                 </td>
                             </tr>
@@ -162,6 +166,14 @@
                 </tbody>
             </table>
         </div>
+        <?php if ($pages > 1): $link = static fn(int $p) => 'index.php?' . htmlspecialchars(http_build_query(['route' => 'recruitment_candidate/index', 'page' => $p] + $filters)); ?>
+        <nav class="card-footer bg-transparent d-flex justify-content-between align-items-center" aria-label="Candidate pages">
+            <span class="small text-muted">Page <?= $page ?> of <?= $pages ?></span>
+            <div class="btn-group">
+                <a class="btn btn-sm btn-outline-secondary <?= $page <= 1 ? 'disabled' : '' ?>" href="<?= $link(max(1, $page - 1)) ?>">Previous</a>
+                <a class="btn btn-sm btn-outline-secondary <?= $page >= $pages ? 'disabled' : '' ?>" href="<?= $link(min($pages, $page + 1)) ?>">Next</a>
+            </div>
+        </nav>
+        <?php endif; ?>
     </div>
 </div>
-

@@ -48,6 +48,32 @@ class RequisitionApprovalService {
     }
 
     /**
+     * May this person decide this approval step?
+     */
+    public static function canAction(array $step, string $userRole, int $userId): bool {
+        if (in_array($userRole, ['admin', 'ceo'], true)) {
+            return true;
+        }
+        if (!empty($step['approver_id']) && (int) $step['approver_id'] === $userId) {
+            return true;
+        }
+        return in_array($userRole, [
+            'department_head' => ['manager', 'team_leader', 'hr'],
+            'hr_manager'      => ['hr'],
+            'finance'         => ['finance'],
+        ][$step['approver_role']] ?? [], true);
+    }
+
+    /**
+     * Whoever raised a requisition cannot also decide its department head step; admin and CEO stand above that.
+     */
+    public static function isOwnRequest(array $step, array $requisition, string $userRole, int $userId): bool {
+        return ($step['approver_role'] ?? '') === 'department_head'
+            && (int) ($requisition['created_by'] ?? 0) === $userId
+            && !in_array($userRole, ['admin', 'ceo'], true);
+    }
+
+    /**
      * Actions an approval step (approve, reject, changes_requested).
      */
     public function actionApproval(
@@ -61,6 +87,16 @@ class RequisitionApprovalService {
     ): array {
         if (!in_array($decision, ['approved', 'rejected', 'changes_requested'], true)) {
             throw new InvalidArgumentException("Invalid approval decision: {$decision}");
+        }
+
+        // A rejected or withdrawn requisition can still hold later pending steps; they must not revive it.
+        $stmtStatus = $db->prepare('SELECT status FROM recruitment_requisitions WHERE requisition_id = :id');
+        $stmtStatus->execute([':id' => $requisitionId]);
+        if ($stmtStatus->fetchColumn() !== 'pending_approval') {
+            throw new RuntimeException('This requisition is not waiting for approval.');
+        }
+        if ($decision !== 'approved' && trim((string) $comments) === '') {
+            throw new InvalidArgumentException('Please say why, so the requester knows what to do next.');
         }
 
         // Fetch current active pending step
@@ -79,21 +115,9 @@ class RequisitionApprovalService {
         }
 
         // Verify authorization for this step
-        $isAuthorized = false;
-        if (in_array($userRole, ['admin', 'ceo'], true)) {
-            $isAuthorized = true;
-        } elseif ($currentStep['approver_role'] === 'department_head' && in_array($userRole, ['manager', 'team_leader', 'hr'], true)) {
-            $isAuthorized = true;
-        } elseif ($currentStep['approver_role'] === 'hr_manager' && in_array($userRole, ['hr'], true)) {
-            $isAuthorized = true;
-        } elseif ($currentStep['approver_role'] === 'finance' && in_array($userRole, ['finance', 'ceo'], true)) {
-            $isAuthorized = true;
-        } elseif (!empty($currentStep['approver_id']) && (int)$currentStep['approver_id'] === $userId) {
-            $isAuthorized = true;
-        }
-
-        if (!$isAuthorized) {
-            throw new RuntimeException("User does not have authorization to act as '{$currentStep['approver_role']}'.");
+        if (!self::canAction($currentStep, $userRole, $userId)) {
+            $waitingFor = ucwords(str_replace('_', ' ', (string) $currentStep['approver_role']));
+            throw new RuntimeException("This step is waiting for the {$waitingFor}; your role cannot decide it.");
         }
 
         // Action the current step
@@ -158,7 +182,7 @@ class RequisitionApprovalService {
      */
     public function getApprovalHistory(PDO $db, int $requisitionId): array {
         $stmt = $db->prepare("
-            SELECT a.approval_id, a.step_number, a.approver_role, a.status, a.comments, 
+            SELECT a.approval_id, a.step_number, a.approver_role, a.approver_id, a.status, a.comments, 
                    a.actioned_at, a.ip_address, u.name as actioned_by_name
             FROM recruitment_requisition_approvals a
             LEFT JOIN users u ON a.actioned_by = u.user_id

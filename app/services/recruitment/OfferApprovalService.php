@@ -84,6 +84,20 @@ class OfferApprovalService {
     }
 
     /**
+     * May this role decide this approval step?
+     */
+    public static function canAction(string $approverRole, string $userRole): bool {
+        if (in_array($userRole, ['admin', 'super_admin', 'ceo'], true)) {
+            return true;
+        }
+        return in_array($userRole, [
+            'department_head' => ['manager', 'team_leader', 'department_head'],
+            'hr_manager'      => ['hr', 'hr_manager'],
+            'ceo'             => ['finance', 'cfo'],
+        ][$approverRole] ?? [], true);
+    }
+
+    /**
      * Action an offer approval step.
      */
     public function actionApproval(
@@ -97,6 +111,14 @@ class OfferApprovalService {
         $decision = strtolower(trim($decision));
         if (!in_array($decision, ['approved', 'rejected', 'changes_requested'], true)) {
             throw new InvalidArgumentException("Decision must be 'approved', 'rejected', or 'changes_requested'.");
+        }
+        if ($decision !== 'approved' && trim((string)$comments) === '') {
+            throw new InvalidArgumentException('Please say why, so the person who prepared the offer knows what to do next.');
+        }
+        $stmtState = $db->prepare('SELECT status FROM recruitment_offers WHERE offer_id = :id');
+        $stmtState->execute([':id' => $offerId]);
+        if ($stmtState->fetchColumn() !== 'pending_approval') {
+            throw new RuntimeException('This offer is not waiting for approval.');
         }
 
         $db->beginTransaction();
@@ -119,16 +141,7 @@ class OfferApprovalService {
             $reqRole = $currentStep['approver_role'];
             $normalizedActorRole = strtolower($actorRole);
 
-            $authorized = false;
-            if (in_array($normalizedActorRole, ['admin', 'super_admin'], true)) {
-                $authorized = true;
-            } elseif ($reqRole === 'department_head' && in_array($normalizedActorRole, ['manager', 'department_head', 'ceo'], true)) {
-                $authorized = true;
-            } elseif ($reqRole === 'hr_manager' && in_array($normalizedActorRole, ['hr', 'hr_manager', 'ceo'], true)) {
-                $authorized = true;
-            } elseif ($reqRole === 'ceo' && in_array($normalizedActorRole, ['ceo', 'finance', 'cfo'], true)) {
-                $authorized = true;
-            }
+            $authorized = self::canAction((string)$reqRole, $normalizedActorRole);
 
             if (!$authorized) {
                 throw new RuntimeException("Role '{$actorRole}' is not authorized to action step '{$reqRole}'.");
@@ -155,7 +168,8 @@ class OfferApprovalService {
             $stageService = new ApplicationStageService();
 
             if ($decision === 'rejected') {
-                $db->exec("UPDATE recruitment_offers SET status = 'rejected', decision_reason = " . $db->quote($comments ?? 'Rejected') . ", updated_at = CURRENT_TIMESTAMP WHERE offer_id = " . (int)$offerId);
+                $db->prepare("UPDATE recruitment_offers SET status = 'rejected', decision_reason = :reason, updated_at = CURRENT_TIMESTAMP WHERE offer_id = :id")
+                   ->execute([':reason' => $comments ?? 'Rejected', ':id' => $offerId]);
                 $stageService->transitionStage($db, (int)$offer['application_id'], 'rejected', $actorUserId, 'OFFER_REJECTED_BY_APPROVER', $comments);
 
                 $db->commit();
@@ -163,7 +177,8 @@ class OfferApprovalService {
             }
 
             if ($decision === 'changes_requested') {
-                $db->exec("UPDATE recruitment_offers SET status = 'changes_requested', decision_reason = " . $db->quote($comments ?? 'Changes requested') . ", updated_at = CURRENT_TIMESTAMP WHERE offer_id = " . (int)$offerId);
+                $db->prepare("UPDATE recruitment_offers SET status = 'changes_requested', decision_reason = :reason, updated_at = CURRENT_TIMESTAMP WHERE offer_id = :id")
+                   ->execute([':reason' => $comments ?? 'Changes requested', ':id' => $offerId]);
 
                 $db->commit();
                 return ['success' => true, 'offer_status' => 'changes_requested', 'all_approved' => false];

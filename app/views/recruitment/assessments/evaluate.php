@@ -4,7 +4,7 @@
  * -------------------------------------------------------------------------
  */
 ?>
-<div class="container-fluid py-4">
+<div class="ats container-fluid py-4">
     <!-- Breadcrumb -->
     <nav aria-label="breadcrumb" class="mb-3">
         <ol class="breadcrumb">
@@ -23,7 +23,7 @@
                         <h3 class="fw-bold mb-0"><?= htmlspecialchars($sub['assessment_title']) ?></h3>
                         <span class="badge bg-primary text-capitalize"><?= htmlspecialchars(str_replace('_', ' ', $sub['assessment_type'])) ?></span>
                         <?php if ($sub['status'] === 'submitted_late'): ?>
-                            <span class="badge bg-warning text-dark"><i class="bi bi-clock-history me-1"></i>Submitted Late</span>
+                            <span class="badge bg-warning text-dark"><i class="fa-solid fa-clock-rotate-left me-1"></i>Submitted Late</span>
                         <?php else: ?>
                             <span class="badge bg-light text-dark border text-capitalize"><?= htmlspecialchars($sub['status']) ?></span>
                         <?php endif; ?>
@@ -61,17 +61,17 @@
         <div class="col-lg-7">
             <div class="card border-0 shadow-sm mb-4">
                 <div class="card-header bg-transparent py-3">
-                    <h5 class="fw-bold mb-0"><i class="bi bi-file-earmark-code text-primary me-2"></i> Candidate Submission Deliverables</h5>
+                    <h5 class="fw-bold mb-0"><i class="fa-solid fa-file-code text-primary me-2"></i> Candidate Submission Deliverables</h5>
                 </div>
                 <div class="card-body p-4">
                     <div class="mb-4">
                         <label class="form-label small fw-semibold text-muted d-block">Repository / Deliverable URL</label>
                         <?php if (!empty($sub['submission_url'])): ?>
                             <div class="input-group">
-                                <span class="input-group-text bg-white"><i class="bi bi-link-45deg"></i></span>
+                                <span class="input-group-text bg-white"><i class="fa-solid fa-link"></i></span>
                                 <input type="text" class="form-control bg-white" readonly value="<?= htmlspecialchars($sub['submission_url']) ?>">
                                 <a href="<?= htmlspecialchars($sub['submission_url']) ?>" target="_blank" rel="noopener" class="btn btn-outline-primary">
-                                    <i class="bi bi-box-arrow-up-right me-1"></i> Open Repository
+                                    <i class="fa-solid fa-arrow-up-right-from-square me-1"></i> Open Repository
                                 </a>
                             </div>
                         <?php else: ?>
@@ -93,7 +93,7 @@
         <div class="col-lg-5">
             <div class="card border-0 shadow-sm">
                 <div class="card-header bg-transparent py-3">
-                    <h5 class="fw-bold mb-0"><i class="bi bi-check2-circle text-success me-2"></i> Evaluator Grading Scorecard</h5>
+                    <h5 class="fw-bold mb-0"><i class="fa-solid fa-circle-check text-success me-2"></i> Evaluator Grading Scorecard</h5>
                 </div>
                 <div class="card-body p-4">
                     <form method="POST" action="index.php?route=recruitment_assessment/grade">
@@ -117,7 +117,7 @@
                         <div class="d-flex justify-content-end gap-2">
                             <a href="index.php?route=recruitment_assessment/index" class="btn btn-outline-secondary">Cancel</a>
                             <button type="submit" class="btn btn-primary px-4">
-                                <i class="bi bi-check-circle me-1"></i> Submit Score & Advance
+                                <i class="fa-solid fa-circle-check me-1"></i> Submit Score & Advance
                             </button>
                         </div>
                     </form>

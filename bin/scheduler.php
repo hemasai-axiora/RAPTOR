@@ -41,6 +41,11 @@ $jobs = [
         'file' => 'cron_wishes.php',
         'desc' => 'Send approved festival wishes'
     ],
+    'recruitment_worker' => [
+        'schedule' => '* * * * *',
+        'file' => 'recruitment_worker.php',
+        'desc' => 'Email candidates about applications, interviews and offers'
+    ],
     'cron_attendance_daily' => [
         'schedule' => '10 1 * * *',
         'file' => 'cron_attendance_daily.php',

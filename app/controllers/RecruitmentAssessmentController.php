@@ -8,19 +8,17 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/../core/RecruitmentAccess.php';
+
 require_once __DIR__ . '/../services/recruitment/AssessmentService.php';
 
 class RecruitmentAssessmentController extends Controller {
+    use RecruitmentAccess;
 
     private AssessmentService $assessmentService;
 
     public function __construct() {
-        $this->requireAuth();
-
-        if (!Policy::canAccessRecruitment()) {
-            http_response_code(403);
-            die("Access Denied: You do not have permission to access Recruitment Assessments.");
-        }
+        $this->requireRecruitment();
 
         $this->assessmentService = new AssessmentService();
     }
@@ -29,10 +27,11 @@ class RecruitmentAssessmentController extends Controller {
      * Assessment catalog & submissions overview.
      */
     public function index(): void {
+        $this->need('assessment.manage');
         $db = Database::getInstance()->getConnection();
 
         $statusFilter = $_GET['status'] ?? '';
-        $submissions = $this->assessmentService->listSubmissions($db, ['status' => $statusFilter]);
+        $submissions = $this->assessmentService->listSubmissions($db, ['status' => $statusFilter, 'scope' => $this->recruitmentScope()]);
         $templates   = $this->assessmentService->listAssessments($db, false);
 
         // Fetch active applications for assignment dropdown
@@ -41,7 +40,9 @@ class RecruitmentAssessmentController extends Controller {
             FROM recruitment_applications a
             JOIN recruitment_candidates c ON a.candidate_id = c.candidate_id
             JOIN recruitment_jobs j ON a.job_id = j.job_id
-            WHERE a.current_stage NOT IN ('rejected', 'withdrawn', 'hired')
+            JOIN recruitment_requisitions r ON r.requisition_id = j.requisition_id
+            WHERE a.current_stage IN ('applied', 'screening', 'shortlisted', 'assessment', 'technical_interview', 'hr_interview', 'final_interview')
+              AND " . RecruitmentScope::requisition($this->recruitmentScope()) . "
             ORDER BY a.application_id DESC
         ");
         $activeApplications = $stmtApps->fetchAll(PDO::FETCH_ASSOC) ?: [];
@@ -63,7 +64,8 @@ class RecruitmentAssessmentController extends Controller {
      * Create a new assessment template definition.
      */
     public function store(): void {
-        $this->validateCsrf();
+        $this->requirePost('recruitment/assessments');
+        $this->need('assessment.manage');
 
         $db = Database::getInstance()->getConnection();
 
@@ -79,10 +81,9 @@ class RecruitmentAssessmentController extends Controller {
 
         try {
             $this->assessmentService->createAssessment($db, $payload);
-            $this->redirect('index.php?route=recruitment_assessment/index#templates');
+            $this->done('recruitment/assessments', 'Assessment template created.');
         } catch (Throwable $e) {
-            http_response_code(400);
-            die("Error creating assessment: " . htmlspecialchars($e->getMessage()));
+            $this->failed('recruitment/assessments', $e);
         }
     }
 
@@ -90,7 +91,8 @@ class RecruitmentAssessmentController extends Controller {
      * Assign assessment to candidate application.
      */
     public function assign(): void {
-        $this->validateCsrf();
+        $this->requirePost('recruitment/assessments');
+        $this->need('assessment.manage');
 
         $db = Database::getInstance()->getConnection();
         $userId = (int)$_SESSION['user_id'];
@@ -100,16 +102,15 @@ class RecruitmentAssessmentController extends Controller {
         $dueDate       = trim((string)($_POST['due_date'] ?? ''));
 
         if ($assessmentId <= 0 || $applicationId <= 0 || empty($dueDate)) {
-            $this->redirect('index.php?route=recruitment_assessment/index');
-            return;
+            $this->failed('recruitment/assessments', 'Please choose a candidate, an assessment and a due date.');
         }
 
+        $this->requireInScope($db, 'application', $applicationId);
         try {
             $this->assessmentService->assignAssessment($db, $assessmentId, $applicationId, $dueDate, $userId);
-            $this->redirect('index.php?route=recruitment_assessment/index');
+            $this->done('recruitment/assessments', 'Assessment assigned.');
         } catch (Throwable $e) {
-            http_response_code(400);
-            die("Error assigning assessment: " . htmlspecialchars($e->getMessage()));
+            $this->failed('recruitment/assessments', $e);
         }
     }
 
@@ -127,9 +128,10 @@ class RecruitmentAssessmentController extends Controller {
         $submission = $this->assessmentService->getSubmissionById($db, $submissionId);
 
         if (!$submission) {
-            http_response_code(404);
-            die("Submission #{$submissionId} not found.");
+            $this->notFound('Submission');
         }
+        $this->need('assessment.manage');
+        $this->requireInScope($db, 'application', (int) $submission['application_id']);
 
         $data = [
             'title'      => "Grade Assessment: {$submission['first_name']} {$submission['last_name']} | Raptor ATS",
@@ -145,7 +147,8 @@ class RecruitmentAssessmentController extends Controller {
      * Submit grade & evaluation feedback for candidate submission.
      */
     public function grade(): void {
-        $this->validateCsrf();
+        $this->requirePost('recruitment/assessments');
+        $this->need('assessment.manage');
 
         $db = Database::getInstance()->getConnection();
         $userId = (int)$_SESSION['user_id'];
@@ -155,16 +158,16 @@ class RecruitmentAssessmentController extends Controller {
         $comments     = trim((string)($_POST['evaluator_comments'] ?? ''));
 
         if ($submissionId <= 0) {
-            $this->redirect('index.php?route=recruitment_assessment/index');
-            return;
+            $this->notFound('Submission');
         }
 
+        $submission = $this->assessmentService->getSubmissionById($db, $submissionId);
+        $this->requireInScope($db, 'application', (int) ($submission['application_id'] ?? 0));
         try {
             $this->assessmentService->evaluateSubmission($db, $submissionId, $scoreAwarded, $comments, $userId);
-            $this->redirect("index.php?route=recruitment_assessment/evaluate/{$submissionId}");
+            $this->done("recruitment_assessment/evaluate/{$submissionId}", 'Grade saved.');
         } catch (Throwable $e) {
-            http_response_code(400);
-            die("Error grading submission: " . htmlspecialchars($e->getMessage()));
+            $this->failed('recruitment_assessment/evaluate/' . $submissionId, $e);
         }
     }
 }

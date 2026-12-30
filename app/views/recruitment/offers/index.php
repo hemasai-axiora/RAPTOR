@@ -4,7 +4,7 @@
  * -------------------------------------------------------------------------
  */
 ?>
-<div class="container-fluid py-4">
+<div class="ats container-fluid py-4">
     <!-- Header -->
     <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
         <div>
@@ -19,12 +19,16 @@
         </div>
 
         <div class="d-flex gap-2">
+            <?php if ($sees_board): ?>
             <a href="index.php?route=recruitment_application/index" class="btn btn-outline-primary">
-                <i class="bi bi-kanban me-1"></i> ATS Kanban
+                <i class="fa-solid fa-table-columns me-1"></i> ATS Kanban
             </a>
+            <?php endif; ?>
+            <?php if ($can_create): ?>
             <a href="index.php?route=recruitment_offer/create" class="btn btn-primary">
-                <i class="bi bi-file-earmark-plus me-1"></i> Create Offer Proposal
+                <i class="fa-solid fa-file-circle-plus me-1"></i> Create Offer Proposal
             </a>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -38,21 +42,24 @@
                     <label class="form-label small fw-semibold">Offer Status</label>
                     <select name="status" class="form-select">
                         <option value="">All Statuses</option>
-                        <option value="pending_approval" <?= ($status_filter ?? '') === 'pending_approval' ? 'selected' : '' ?>>Pending Approval</option>
-                        <option value="approved" <?= ($status_filter ?? '') === 'approved' ? 'selected' : '' ?>>Approved (Ready to Release)</option>
-                        <option value="released" <?= ($status_filter ?? '') === 'released' ? 'selected' : '' ?>>Released to Candidate</option>
-                        <option value="accepted" <?= ($status_filter ?? '') === 'accepted' ? 'selected' : '' ?>>Accepted</option>
-                        <option value="declined" <?= ($status_filter ?? '') === 'declined' ? 'selected' : '' ?>>Declined</option>
+                        <?php foreach ($statuses as $key => $label): ?>
+                        <option value="<?= $key ?>" <?= $status_filter === $key ? 'selected' : '' ?>><?= $label ?></option>
+                        <?php endforeach; ?>
                     </select>
                 </div>
 
                 <div class="col-md-4">
                     <label class="form-label small fw-semibold">Department</label>
-                    <input type="text" name="department" class="form-control" placeholder="e.g. Engineering, Sales" value="<?= htmlspecialchars($dept_filter ?? '') ?>">
+                    <select name="department" class="form-select">
+                        <option value="">All Departments</option>
+                        <?php foreach ($departments as $dept): ?>
+                        <option value="<?= htmlspecialchars($dept) ?>" <?= $dept_filter === $dept ? 'selected' : '' ?>><?= htmlspecialchars($dept) ?></option>
+                        <?php endforeach; ?>
+                    </select>
                 </div>
 
                 <div class="col-md-4 d-flex gap-2">
-                    <button type="submit" class="btn btn-dark w-100"><i class="bi bi-funnel me-1"></i> Filter Offers</button>
+                    <button type="submit" class="btn btn-primary w-100"><i class="fa-solid fa-filter me-1"></i> Filter Offers</button>
                     <a href="index.php?route=recruitment_offer/index" class="btn btn-outline-secondary">Reset</a>
                 </div>
             </form>
@@ -81,8 +88,8 @@
                     <?php if (empty($offers)): ?>
                         <tr>
                             <td colspan="7" class="text-center py-5 text-muted">
-                                <i class="bi bi-file-earmark-medical display-6 d-block mb-2"></i>
-                                No job offers generated yet.
+                                <i class="fa-solid fa-file-signature display-6 d-block mb-2"></i>
+                                <?= $status_filter !== '' || $dept_filter !== '' ? 'No offers match this filter.' : 'No job offers yet.' ?>
                             </td>
                         </tr>
                     <?php else: ?>
@@ -104,7 +111,7 @@
                                 <td>
                                     <?php if (!empty($o['is_salary_masked'])): ?>
                                         <span class="badge bg-light text-secondary border">
-                                            <i class="bi bi-lock-fill text-warning me-1"></i> Restricted (HR)
+                                            <i class="fa-solid fa-lock text-warning me-1"></i> Restricted (HR)
                                         </span>
                                     <?php else: ?>
                                         <span class="fw-bold text-dark">
@@ -122,18 +129,21 @@
                                         'accepted'          => 'bg-success',
                                         'approved'          => 'bg-primary',
                                         'released'          => 'bg-info',
-                                        'declined'          => 'bg-danger',
+                                        'declined', 'rejected' => 'bg-danger',
                                         'changes_requested' => 'bg-warning text-dark',
                                         default             => 'bg-secondary'
                                     };
                                     ?>
                                     <span class="badge <?= $stClass ?> text-capitalize">
-                                        <?= htmlspecialchars(str_replace('_', ' ', $o['status'])) ?>
+                                        <?= htmlspecialchars($statuses[$o['status']] ?? str_replace('_', ' ', $o['status'])) ?>
                                     </span>
+                                    <?php if ($o['status'] === 'pending_approval' && !empty($o['waiting_for'])): ?>
+                                    <div class="small text-muted"><?= OfferApprovalService::canAction($o['waiting_for'], $role) ? '<strong>Needs your decision</strong>' : 'Next: ' . htmlspecialchars(ucwords(str_replace('_', ' ', $o['waiting_for']))) ?></div>
+                                    <?php endif; ?>
                                 </td>
                                 <td class="text-end pe-4">
                                     <a href="index.php?route=recruitment_offer/show/<?= $o['offer_id'] ?>" class="btn btn-sm btn-outline-primary">
-                                        <i class="bi bi-eye me-1"></i> View Offer 360
+                                        <i class="fa-solid fa-eye me-1"></i> View
                                     </a>
                                 </td>
                             </tr>

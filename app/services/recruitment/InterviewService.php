@@ -8,6 +8,9 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/RecruitmentScope.php';
+require_once __DIR__ . '/ApplicationStageService.php';
+
 class InterviewService {
 
     public const TYPES = [
@@ -22,6 +25,16 @@ class InterviewService {
         'in_person'  => 'In-Person (On-Site)',
         'telephone'  => 'Telephone Interview'
     ];
+
+    /** Stage an application moves to when an interview of this type is booked. */
+    private const STAGE_FOR_TYPE = [
+        'technical'  => 'technical_interview',
+        'functional' => 'technical_interview',
+        'hr'         => 'hr_interview',
+        'leadership' => 'final_interview'
+    ];
+
+    private const STAGE_ORDER = ['applied', 'screening', 'shortlisted', 'assessment', 'technical_interview', 'hr_interview', 'final_interview'];
 
     /**
      * Check if a candidate has an overlapping interview booking.
@@ -140,6 +153,7 @@ class InterviewService {
             throw new InvalidArgumentException("Application ID, start time, and end time are required.");
         }
 
+        $panelUserIds = array_values(array_unique(array_filter(array_map('intval', $panelUserIds))));
         if (empty($panelUserIds)) {
             throw new InvalidArgumentException("At least one interviewer must be assigned to the interview panel.");
         }
@@ -160,6 +174,9 @@ class InterviewService {
         }
 
         $candidateId = (int)$app['candidate_id'];
+        if (in_array($app['current_stage'], ['hired', 'rejected', 'withdrawn', 'offer_declined'], true)) {
+            throw new InvalidArgumentException('This application is closed, so no interview can be booked for it.');
+        }
 
         // Enforce zero-collision conflict detection
         $conflicts = $this->checkConflicts($db, $candidateId, $panelUserIds, $scheduledStart, $scheduledEnd);
@@ -174,6 +191,13 @@ class InterviewService {
         $meetingLink = trim((string)($data['meeting_link'] ?? ''));
         $location    = trim((string)($data['location_details'] ?? ''));
         $timezone    = trim((string)($data['timezone'] ?? 'Asia/Kolkata'));
+        if (!isset(self::TYPES[$type]) || !isset(self::MODES[$mode])) {
+            throw new InvalidArgumentException('Please choose a valid interview type and mode.');
+        }
+        if ($meetingLink !== '' && !preg_match('#^https?://#i', $meetingLink)) {
+            throw new InvalidArgumentException('The meeting link must start with http:// or https://.');
+        }
+        $roundName = $roundName !== '' ? $roundName : "Round {$roundNumber} Interview";
 
         $db->beginTransaction();
         try {
@@ -218,6 +242,14 @@ class InterviewService {
                     ':lead' => $isFirst ? 1 : 0
                 ]);
                 $isFirst = false;
+            }
+
+            // Booking an interview moves the candidate forward on the board, never back.
+            $target = array_search(self::STAGE_FOR_TYPE[$type], self::STAGE_ORDER, true);
+            $current = array_search($app['current_stage'], self::STAGE_ORDER, true);
+            if ($current !== false && $current < $target) {
+                (new ApplicationStageService())->transitionStage($db, $applicationId, self::STAGE_FOR_TYPE[$type], $coordinatorUserId,
+                    'INTERVIEW_SCHEDULED', "Scheduled {$roundName}.");
             }
 
             // Enqueue invitation email in recruitment_queue
@@ -269,6 +301,9 @@ class InterviewService {
         if (!$interview) {
             throw new RuntimeException("Interview #{$interviewId} not found.");
         }
+        if (!in_array($interview['status'], ['scheduled', 'rescheduled', 'no_show'], true)) {
+            throw new RuntimeException('Only an upcoming interview can be moved.');
+        }
 
         $panelIds = array_column($interview['panel'], 'interviewer_user_id');
         $conflicts = $this->checkConflicts($db, (int)$interview['candidate_id'], $panelIds, $newStart, $newEnd, $interviewId);
@@ -282,24 +317,52 @@ class InterviewService {
                 reschedule_reason = :reason, status = 'rescheduled', updated_at = CURRENT_TIMESTAMP
             WHERE interview_id = :id
         ");
-        return $stmt->execute([
+        $stmt->execute([
             ':sstart' => $newStart,
             ':send'   => $newEnd,
             ':reason' => $reason,
             ':id'     => $interviewId
         ]);
+        $this->queueEmail($db, 'interview_rescheduled', ['interview_id' => $interviewId, 'scheduled_start' => $newStart]);
+        return true;
+    }
+
+    /** bin/recruitment_worker.php emails the candidate. */
+    private function queueEmail(PDO $db, string $type, array $payload): void {
+        $db->prepare("INSERT INTO recruitment_queue (job_type, payload_json, status, scheduled_at, created_at)
+                      VALUES (:type, :payload, 'pending', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+           ->execute([':type' => $type, ':payload' => json_encode($payload)]);
     }
 
     /**
      * Cancel an interview.
      */
     public function cancelInterview(PDO $db, int $interviewId, string $reason, int $actorUserId): bool {
+        $this->endInterview($db, $interviewId, 'cancelled', $reason);
+        $this->queueEmail($db, 'interview_cancelled', ['interview_id' => $interviewId]);
+        return true;
+    }
+
+    /**
+     * The candidate did not turn up. The interview can still be moved to a new time.
+     */
+    public function markNoShow(PDO $db, int $interviewId, string $reason): bool {
+        return $this->endInterview($db, $interviewId, 'no_show', $reason);
+    }
+
+    private function endInterview(PDO $db, int $interviewId, string $status, string $reason): bool {
+        $check = $db->prepare('SELECT status FROM recruitment_interviews WHERE interview_id = :id');
+        $check->execute([':id' => $interviewId]);
+        if (!in_array($check->fetchColumn(), ['scheduled', 'rescheduled'], true)) {
+            throw new RuntimeException('Only an upcoming interview can be changed.');
+        }
         $stmt = $db->prepare("
             UPDATE recruitment_interviews 
-            SET status = 'cancelled', reschedule_reason = :reason, updated_at = CURRENT_TIMESTAMP
+            SET status = :status, reschedule_reason = :reason, updated_at = CURRENT_TIMESTAMP
             WHERE interview_id = :id
         ");
         return $stmt->execute([
+            ':status' => $status,
             ':reason' => $reason,
             ':id'     => $interviewId
         ]);
@@ -352,13 +415,24 @@ class InterviewService {
         string $startDate,
         string $endDate,
         ?int $interviewerId = null,
-        ?string $department = null
+        ?string $department = null,
+        ?array $scopeUserIds = null,
+        ?int $orOnPanelOf = null,
+        bool $includeCancelled = false
     ): array {
+        // People also see interviews they sit on, even for another team's requisition.
+        $scopeSql = RecruitmentScope::requisition($scopeUserIds);
+        if ($scopeUserIds !== null && $orOnPanelOf) {
+            $scopeSql = "({$scopeSql} OR EXISTS (SELECT 1 FROM recruitment_interview_panel sp WHERE sp.interview_id = i.interview_id AND sp.interviewer_user_id = " . (int) $orOnPanelOf . '))';
+        }
         $conditions = [
             "i.scheduled_start >= :start",
             "i.scheduled_start <= :end",
-            "i.status NOT IN ('cancelled')"
+            $scopeSql
         ];
+        if (!$includeCancelled) {
+            $conditions[] = "i.status NOT IN ('cancelled')";
+        }
         $params = [
             ':start' => $startDate . ' 00:00:00',
             ':end'   => $endDate . ' 23:59:59'
@@ -385,6 +459,7 @@ class InterviewService {
             JOIN recruitment_applications a ON i.application_id = a.application_id
             JOIN recruitment_candidates c ON a.candidate_id = c.candidate_id
             JOIN recruitment_jobs j ON a.job_id = j.job_id
+            JOIN recruitment_requisitions r ON r.requisition_id = j.requisition_id
             WHERE {$whereSql}
             ORDER BY i.scheduled_start ASC
         ");
@@ -394,7 +469,8 @@ class InterviewService {
         // Attach panel member names to each event
         foreach ($interviews as &$iv) {
             $stmtP = $db->prepare("
-                SELECT u.name, p.is_lead 
+                SELECT u.user_id, u.name, p.is_lead,
+                       EXISTS (SELECT 1 FROM recruitment_interview_feedback f WHERE f.interview_id = p.interview_id AND f.interviewer_user_id = p.interviewer_user_id) AS has_submitted
                 FROM recruitment_interview_panel p
                 JOIN users u ON p.interviewer_user_id = u.user_id
                 WHERE p.interview_id = :id
