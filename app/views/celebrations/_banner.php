@@ -19,11 +19,11 @@ if (!$hasBirthdays && !$hasHolidays) { return; }
     <span class="cel-cake" aria-hidden="true"><i class="fa-solid fa-cake-candles"></i></span>
     <div>
         <?php if ($celMine): ?>
-            <h2>Happy birthday, <?php echo htmlspecialchars($_SESSION['user_name'] ?? 'you'); ?>!</h2>
-            <p>Wishing you a wonderful day and a great year ahead.<?php echo $celNames !== '' ? " You share it with {$celNames}." : ''; ?></p>
+            <h2>Today We Celebrate You, <?php echo htmlspecialchars($_SESSION['user_name'] ?? 'you'); ?>!</h2>
+            <p>Happy birthday! Wishing you a wonderful day and a great year ahead.<?php echo $celNames !== '' ? " You share it with {$celNames}." : ''; ?></p>
         <?php else: ?>
-            <h2>Happy birthday, <?php echo $celNames; ?>!</h2>
-            <p>Join us in wishing them a wonderful day and a great year ahead.</p>
+            <h2>Today We Celebrate <?php echo $celNames; ?>!</h2>
+            <p>Happy birthday! Join us in wishing them a wonderful day and a great year ahead.</p>
         <?php endif; ?>
     </div>
 </section>
