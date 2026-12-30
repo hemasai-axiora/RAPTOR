@@ -26,13 +26,20 @@ class AttendanceController extends Controller {
         }
         $userId = (int) $_SESSION['user_id'];
         $today  = $this->att->getToday($userId);
+        $topPerformers = [];
+        try {
+            $topPerformers = $this->model('Performance')->topPerformers(3, 'weekly');
+        } catch (Throwable $e) {
+            $topPerformers = [];
+        }
         $data = [
-            'title'       => 'My Attendance | Raptor CRM',
-            'active_tab'  => 'attendance',
-            'today'       => $today,
-            'has_consent' => $this->att->hasConsent($userId),
-            'shift'       => $this->att->getShiftForUser($userId, $this->att->currentWorkDate($userId)),
-            'open_break'  => $today ? $this->att->getOpenBreak($today->attendance_id) : null,
+            'title'          => 'My Attendance | Raptor CRM',
+            'active_tab'     => 'attendance',
+            'today'          => $today,
+            'has_consent'    => $this->att->hasConsent($userId),
+            'shift'          => $this->att->getShiftForUser($userId, $this->att->currentWorkDate($userId)),
+            'open_break'     => $today ? $this->att->getOpenBreak($today->attendance_id) : null,
+            'top_performers' => $topPerformers,
         ] + $this->model('Celebration')->forPage();
         $this->viewWithLayout('attendance/index', 'main', $data);
     }

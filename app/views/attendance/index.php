@@ -234,7 +234,8 @@ $fileUrl = function ($key) { return 'index.php?route=file/show&key=' . urlencode
             $upcoming_holidays = array_slice($upcoming_holidays ?? [], 0, 2);
         ?>
         <div class="mb-3"><?php include APPROOT . '/views/celebrations/_birthdays.php'; ?></div>
-        <div><?php include APPROOT . '/views/celebrations/_holidays.php'; ?></div>
+        <div class="mb-3"><?php include APPROOT . '/views/celebrations/_holidays.php'; ?></div>
+        <div><?php include APPROOT . '/views/celebrations/_top_performers.php'; ?></div>
     </div>
 </div>
 
