@@ -304,9 +304,36 @@ class Task extends Model {
         return $count;
     }
 
+    public function respondToAssignment(int $taskId, int $userId, string $decision): bool {
+        if (!in_array($decision, ['accepted', 'declined'], true)) {
+            return false;
+        }
+        $this->query("UPDATE tasks SET acceptance_status = :dec
+                      WHERE task_id = :id AND assigned_to_user_id = :uid
+                        AND COALESCE(is_archived, 0) = 0 AND COALESCE(is_draft, 0) = 0");
+        $this->bind(':dec', $decision);
+        $this->bind(':id', $taskId);
+        $this->bind(':uid', $userId);
+        return $this->execute() && $this->rowCount() > 0;
+    }
+
+    public function setDraft(int $taskId, bool $draft): bool {
+        if ($draft) {
+            $this->query("UPDATE tasks SET is_draft = 1, board_status = 'backlog'
+                          WHERE task_id = :id AND status = 'pending'
+                            AND COALESCE(acceptance_status, 'pending') <> 'accepted'
+                            AND COALESCE(is_archived, 0) = 0");
+        } else {
+            $this->query("UPDATE tasks SET is_draft = 0
+                          WHERE task_id = :id AND COALESCE(is_archived, 0) = 0");
+        }
+        $this->bind(':id', $taskId);
+        return $this->execute() && $this->rowCount() > 0;
+    }
+
     private function buildWhere(?array $visibleUserIds, array $filters): array {
-        $where = ['COALESCE(t.is_archived, 0) = 0'];
-        $params = [];
+        $where = ['COALESCE(t.is_archived, 0) = 0', 'COALESCE(t.is_draft, 0) = :is_draft'];
+        $params = [':is_draft' => !empty($filters['draft']) ? 1 : 0];
 
         if ($visibleUserIds !== null) {
             if (!$visibleUserIds) {
